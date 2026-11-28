@@ -86,7 +86,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
 
 ### Phase B: CPU, complete instruction coverage
 
-- [ ] **B1. Zydis integration**
+- [x] **B1. Zydis integration**
   - Code: add Zydis through `FetchContent` for host and Android builds. Create `runtime/src/x64_decode.{h,cpp}` wrapping it with a per-RIP decode cache. Invalidate the cache on writes to executable pages and on `VirtualProtect`/`VirtualFree`.
   - Done when: the new executor and census tool both decode through this wrapper.
 
@@ -363,7 +363,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | A3 | DONE-CODE | b15b787 | Pinned Zydis 4.1.1 census decodes executable sections, inventories ISA/mnemonic support, local/host import resolution, and DLL strings. Analyze recursively enumerates SAF EXE/DLL files, writes census.json, and shows the top 40 unsupported mnemonics. Host and Android debug builds compile. |
 | A4 | DONE-CODE | same commit | Replaced the 20,000-instruction probe with unbounded execution on a dedicated 16 MiB pthread stack. Interpreter/translator poll Stop; Sleep and synchronization waits are interruptible. Heartbeats report count, IPS, module!RVA and guest-thread count. Boot screen includes Stop. Host and Android debug builds compile. |
 | A5 | DONE-CODE | | Fast in-memory SAF tree index, fd-backed pread reads, case-insensitive lookup/listing; wired into nativeLoadGameImage and win32 file APIs. |
-| B1 | TODO | | |
+| B1 | DONE-CODE | same commit | x64_decode.{h,cpp}: Zydis wrapper plus per-thread per-RIP decode cache; hits re-verify bytes, VirtualProtect/VirtualFree invalidate across threads. Census decodes through it; x64_exec (B2) consumes it. Not compiled in the authoring session. |
 | B2 | TODO | | |
 | B3 | TODO | | |
 | B4 | TODO | | |

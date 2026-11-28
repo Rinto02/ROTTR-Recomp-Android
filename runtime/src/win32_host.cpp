@@ -6,6 +6,7 @@
 #include "rottr/guest_mem.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_decode.h"
 #include "rottr/win32_host.h"
 #include "rottr/saf_fs.h"
 #include <algorithm>
@@ -985,6 +986,9 @@ extern "C" uint64_t host_VirtualFree(uint64_t addr, uint64_t size,
     int result = rottr_VirtualFree(reinterpret_cast<void*>(addr),
                                     static_cast<size_t>(size),
                                     static_cast<uint32_t>(freeType));
+    // Freed or decommitted code must not be served from the decode cache.
+    // MEM_RELEASE passes size 0 (whole region), which invalidates everything.
+    if (result) x64DecodeInvalidateRange(addr, size);
     return static_cast<uint64_t>(result);
 }
 
@@ -995,6 +999,7 @@ extern "C" uint64_t host_VirtualProtect(uint64_t addr, uint64_t size,
     int result = rottr_VirtualProtect(reinterpret_cast<void*>(addr),
                                        static_cast<size_t>(size),
                                        static_cast<uint32_t>(newProt), &old);
+    if (result) x64DecodeInvalidateRange(addr, size);
     if (result && oldProtPtr) {
         // Write old protection back to guest memory - not possible without
         // guest memory context. Skip for now.

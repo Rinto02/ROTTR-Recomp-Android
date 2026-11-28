@@ -2,6 +2,7 @@
 
 #include "rottr/pe_inspect.h"
 #include "rottr/x64_bridge.h"
+#include "rottr/x64_decode.h"
 
 #include <Zydis/Zydis.h>
 
@@ -268,12 +269,6 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
 
 void scanCode(ImageData& image, std::map<std::pair<std::string, std::string>, InstructionCount>& counts,
               ImageSummary& summary) {
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64,
-                                       ZYDIS_STACK_WIDTH_64))) {
-        ++summary.decodeErrors;
-        return;
-    }
     for (const PeSection& section : image.report.sections) {
         if (!section.executable || section.fileOffset >= image.input->bytes.size()) continue;
         const size_t available = image.input->bytes.size() - section.fileOffset;
@@ -281,15 +276,15 @@ void scanCode(ImageData& image, std::map<std::pair<std::string, std::string>, In
         const uint8_t* data = image.input->bytes.data() + section.fileOffset;
         size_t offset = 0;
         while (offset < length) {
-            ZydisDecodedInstruction instruction;
-            ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
-            const ZyanStatus status = ZydisDecoderDecodeFull(
-                &decoder, data + offset, length - offset, &instruction, operands);
-            if (!ZYAN_SUCCESS(status) || instruction.length == 0) {
+            X64Instruction decoded{};
+            const X64DecodeStatus status =
+                x64DecodeBytes(data + offset, length - offset, decoded);
+            if (status != X64DecodeStatus::Ok) {
                 ++summary.decodeErrors;
                 ++offset;
                 continue;
             }
+            const ZydisDecodedInstruction& instruction = decoded.info;
             const char* mnemonicValue = ZydisMnemonicGetString(instruction.mnemonic);
             const char* extensionValue = ZydisISAExtGetString(instruction.meta.isa_ext);
             const std::string mnemonic = mnemonicValue == nullptr ? "unknown" : mnemonicValue;

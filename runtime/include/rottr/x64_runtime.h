@@ -14,6 +14,9 @@ enum class X64StopReason : uint8_t {
     ReadOnlyMemory, UnsupportedInstruction, InvalidCpuState
 };
 
+// Longest legal x86-64 instruction.
+constexpr size_t kX64MaxInstructionBytes = 15;
+
 struct X64GuestMemory {
     uint64_t base = 0;
     uint8_t* data = nullptr;
