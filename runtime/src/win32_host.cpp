@@ -2492,6 +2492,10 @@ namespace rottr {
 
 bool isExitRequested() { return g_exitRequested.load(); }
 uint32_t getExitCode() { return g_exitCode; }
+void resetExitRequest() {
+    g_exitCode = 0;
+    g_exitRequested.store(false);
+}
 
 void registerRegistryHostModule();
 void registerWindowHostModule();

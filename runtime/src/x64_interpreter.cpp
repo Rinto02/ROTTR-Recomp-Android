@@ -1,6 +1,7 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_decoder.h"
 #include "rottr/x64_bridge.h"
+#include "rottr/boot_report.h"
 
 #include <array>
 #include <atomic>
@@ -1432,6 +1433,7 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
         }
         if (!ripUpdated) cpu.rip = decoder.next();
         executed++;
+        updateBootReportInstructionCount(executed);
     }
     result.instructionsExecuted = executed;
     return result;

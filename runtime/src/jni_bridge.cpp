@@ -22,8 +22,10 @@
 #include <vector>
 
 #include "rottr/guest_mem.h"
+#include "rottr/boot_report.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_bridge.h"
 #include "rottr/vulkan_renderer.h"
 #include "rottr/win32_host.h"
 
@@ -46,6 +48,8 @@ ANativeWindow* g_window = nullptr;
 std::unique_ptr<rottr::VulkanRenderer> g_renderer;
 std::thread g_thread;
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_vulkanReady{false};
+std::atomic<uint64_t> g_reportedFrames{0};
 int g_stagesDone = 1;
 
 struct GuestMemoryDeleter {
@@ -85,6 +89,15 @@ std::mutex g_guestImageMutex;
 std::unique_ptr<GuestImageState> g_guestImage;
 uint64_t g_guestImageGeneration = 0;
 
+std::string vulkanReportState() {
+    rottr::updateBootReportVulkanState(g_vulkanReady.load(),
+                                       g_reportedFrames.load());
+    return std::string(g_vulkanReady.load() ? "renderer_initialized" :
+                                             "renderer_not_initialized") +
+           ", presented_frames=" +
+           std::to_string(g_reportedFrames.load());
+}
+
 void render_loop(rottr::VulkanRenderer* renderer) {
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
@@ -97,10 +110,16 @@ void render_loop(rottr::VulkanRenderer* renderer) {
             break;
         }
         if (now - lastReport >= std::chrono::seconds(5)) {
-            LOGI("frames presented: %llu", static_cast<unsigned long long>(renderer->presentedFrames()));
+            const uint64_t presented = renderer->presentedFrames();
+            g_reportedFrames.store(presented);
+            rottr::updateBootReportVulkanState(true, presented);
+            LOGI("frames presented: %llu", static_cast<unsigned long long>(presented));
             lastReport = now;
         }
     }
+    g_reportedFrames.store(renderer->presentedFrames());
+    rottr::updateBootReportVulkanState(g_vulkanReady.load(),
+                                       g_reportedFrames.load());
     LOGI("Vulkan render thread stopped; frames presented=%llu",
          static_cast<unsigned long long>(renderer->presentedFrames()));
 }
@@ -110,6 +129,8 @@ void stop_rendering() {
     if (wasRunning) LOGI("Stopping Vulkan renderer");
     g_running.store(false);
     if (g_thread.joinable()) g_thread.join();
+    g_vulkanReady.store(false);
+    rottr::updateBootReportVulkanState(false, g_reportedFrames.load());
     g_renderer.reset();  // destroys Vulkan objects before the window is released
     if (g_window != nullptr) {
         ANativeWindow_release(g_window);
@@ -161,6 +182,9 @@ bool start_rendering(ANativeWindow* window) {
     }
     renderer->setStagesDone(g_stagesDone);
     g_renderer = std::move(renderer);
+    g_reportedFrames.store(0);
+    g_vulkanReady.store(true);
+    rottr::updateBootReportVulkanState(true, 0);
     g_running.store(true);
     g_thread = std::thread(render_loop, g_renderer.get());
     LOGI("Vulkan renderer initialized successfully");
@@ -269,7 +293,9 @@ const char* stop_reason_name(rottr::X64StopReason reason) {
 }
 
 std::string attempt_guest_startup(GuestImageState& state,
-                                  rottr::PeImage* mainImage) {
+                                  rottr::PeImage* mainImage,
+                                  rottr::BootReportSession& reportSession,
+                                  rottr::BootReportData& reportData) {
     constexpr size_t kStackSize = 1U << 20U;
     constexpr size_t kPageSize = ROTTR_GUEST_PAGE_SIZE;
     constexpr uint64_t kInstructionBudget = 20000;
@@ -282,8 +308,12 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* peb = allocate_guest_region(state, kPageSize);
     void* tlsVector = allocate_guest_region(state, tlsVectorSize);
     if (stack == nullptr || teb == nullptr || peb == nullptr ||
-        tlsVector == nullptr)
+        tlsVector == nullptr) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail =
+                "Could not allocate the guest stack, PEB/TEB, or TLS vector.";
         return "Guest process startup failed: could not allocate stack, PEB/TEB, or TLS vector.\n";
+    }
 
     const uint64_t tebAddress = reinterpret_cast<uintptr_t>(teb);
     const uint64_t pebAddress = reinterpret_cast<uintptr_t>(peb);
@@ -295,8 +325,11 @@ std::string attempt_guest_startup(GuestImageState& state,
         rottr_guest_write(state.memory.get(), tebAddress + 0x60U,
                           &pebAddress, sizeof(pebAddress)) != 0 ||
         !state.modules->initializeThreadTLS(
-                tlsAddress, tlsSlotCount, state.tlsBlocks))
+                tlsAddress, tlsSlotCount, state.tlsBlocks)) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail = "Could not initialize the guest TEB and static TLS.";
         return "Guest process startup failed: could not initialize TEB and static TLS.\n";
+    }
 
     const uintptr_t guestBase =
             reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));
@@ -310,12 +343,35 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr_cpu_reset(&cpu, mainImage->entryPoint(), stackTop);
     cpu.gsBase = tebAddress;
 
-    if (!state.modules->callEntryPoints(cpu, guest))
+    rottr::resetExitRequest();
+    reportSession.beginGuestExecution(cpu, guest, *state.modules);
+    if (!state.modules->callEntryPoints(cpu, guest)) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "dll_entry_point_failed";
+        reportData.detail =
+                "A dependency TLS callback or DllMain could not complete.";
+        rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
         return "Guest process startup stopped: a dependency TLS callback or "
                "DllMain could not complete.\n";
+    }
 
     const rottr::X64RunResult result =
             rottr::runX64Backend(cpu, guest, kInstructionBudget);
+    reportSession.endGuestExecution();
+    reportData.stopReason = rottr::isExitRequested()
+                                    ? "guest_exit"
+                                    : stop_reason_name(result.reason);
+    reportData.detail = result.detail;
+    reportData.instructionsExecuted = result.instructionsExecuted;
+    reportData.faultAddress = result.faultAddress;
+    if (rottr::isExitRequested()) {
+        reportData.hasExitCode = true;
+        reportData.exitCode = rottr::getExitCode();
+        reportData.detail += " Guest ExitProcess code=" +
+                             std::to_string(reportData.exitCode) + ".";
+    }
+    reportData.vulkanState = vulkanReportState();
+    rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
     const bool budgetExhausted =
             result.instructionsExecuted >= kInstructionBudget;
     std::string report =
@@ -332,6 +388,8 @@ std::string attempt_guest_startup(GuestImageState& state,
             const std::string missing = image->missingImportAt(result.faultAddress);
             if (!missing.empty()) {
                 report += ", unresolved import " + missing;
+                reportData.stopReason = "unresolved import trap";
+                reportData.unresolvedImportsHit.push_back(missing);
                 break;
             }
         }
@@ -364,8 +422,35 @@ Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
 
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
-        JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree) {
+        JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
+        jstring reportDirectory) {
     LOGI("Starting guest PE mapping and bounded entry-point probe");
+    std::string logDirectory;
+    if (reportDirectory != nullptr) {
+        const char* path = env->GetStringUTFChars(reportDirectory, nullptr);
+        if (path != nullptr) {
+            logDirectory = path;
+            env->ReleaseStringUTFChars(reportDirectory, path);
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+    rottr::BootReportSession bootReportSession(logDirectory);
+    if (!bootReportSession.ready())
+        LOGE("Boot report unavailable: %s", bootReportSession.error().c_str());
+    rottr::BootReportData bootReportData;
+    bootReportData.vulkanState = vulkanReportState();
+    const auto failLoad = [&](const std::string& reason,
+                              const std::string& detail) -> jstring {
+        bootReportData.stopReason = reason;
+        bootReportData.detail = detail;
+        bootReportData.vulkanState = vulkanReportState();
+        if (!bootReportSession.finish(bootReportData))
+            LOGE("Could not write boot report: %s",
+                 bootReportSession.error().c_str());
+        const std::string response = "0\n" + detail + "\n";
+        return env->NewStringUTF(response.c_str());
+    };
     uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(g_guestImageMutex);
@@ -374,13 +459,14 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
     }
     try {
         if (resolver == nullptr || tree == nullptr)
-            return env->NewStringUTF("0\nGame folder access is unavailable.\n");
+            return failLoad("storage_unavailable",
+                            "Game folder access is unavailable.");
 
         std::vector<uint8_t> executableBytes;
         std::string error;
         if (!read_fd(fd, executableBytes, error))
-            return env->NewStringUTF(
-                    ("0\nCould not read ROTTR.exe: " + error + "\n").c_str());
+            return failLoad("executable_read_failed",
+                            "Could not read ROTTR.exe: " + error);
         LOGI("Read ROTTR.exe (%zu bytes); resolving PE imports and available DLLs",
              executableBytes.size());
 
@@ -388,15 +474,16 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         state->memory.reset(
                 rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE));
         if (!state->memory)
-            return env->NewStringUTF("0\nCould not reserve guest address space.\n");
+            return failLoad("guest_memory_reservation_failed",
+                            "Could not reserve guest address space.");
         state->modules =
                 std::make_unique<rottr::PeModuleRegistry>(state->memory.get());
 
         jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
         if (folderClass == nullptr || env->ExceptionCheck()) {
             env->ExceptionClear();
-            return env->NewStringUTF(
-                    "0\nAndroid game-folder reader is unavailable.\n");
+            return failLoad("android_storage_reader_unavailable",
+                            "Android game-folder reader is unavailable.");
         }
         const jmethodID readMethod = env->GetStaticMethodID(
                 folderClass, "readNamedFile",
@@ -405,7 +492,8 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         if (readMethod == nullptr || env->ExceptionCheck()) {
             env->ExceptionClear();
             env->DeleteLocalRef(folderClass);
-            return env->NewStringUTF("0\nAndroid DLL reader is unavailable.\n");
+            return failLoad("android_dependency_reader_unavailable",
+                            "Android DLL reader is unavailable.");
         }
 
         std::string storageFailure;
@@ -440,16 +528,16 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
              rottr::describePeLoadError(loadStatus));
         if (loadStatus != rottr::PeLoadError::None) {
             env->DeleteLocalRef(folderClass);
-            return env->NewStringUTF(
-                    (std::string("0\nPE image load failed: ") +
-                     rottr::describePeLoadError(loadStatus) + "\n").c_str());
+            return failLoad("pe_image_load_failed",
+                            std::string("PE image load failed: ") +
+                                    rottr::describePeLoadError(loadStatus));
         }
         rottr::PeImage* mainImage =
                 state->modules->addImage(std::move(executable), "ROTTR.exe");
         if (mainImage == nullptr) {
             env->DeleteLocalRef(folderClass);
-            return env->NewStringUTF(
-                    "0\nCould not retain the loaded ROTTR.exe image.\n");
+            return failLoad("guest_module_registry_failed",
+                            "Could not retain the loaded ROTTR.exe image.");
         }
 
         std::string report =
@@ -457,7 +545,8 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
         {
             GuestModuleRegistryScope registryScope(state->modules.get());
-            report += attempt_guest_startup(*state, mainImage);
+            report += attempt_guest_startup(
+                    *state, mainImage, bootReportSession, bootReportData);
         }
         if (!storageFailure.empty()) report += storageFailure + "\n";
         state->modules->setFileOpener({});
@@ -497,14 +586,23 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         {
             std::lock_guard<std::mutex> lock(g_guestImageMutex);
             if (generation != g_guestImageGeneration)
-                return env->NewStringUTF("0\nGuest image load cancelled.\n");
+                return failLoad("guest_image_load_cancelled",
+                                "Guest image load cancelled.");
             g_guestImage = std::move(state);
         }
+        bootReportData.detail = report;
+        bootReportData.vulkanState = vulkanReportState();
+        if (!bootReportSession.finish(bootReportData))
+            LOGE("Could not write boot report: %s",
+                 bootReportSession.error().c_str());
+        else
+            LOGI("Machine-readable boot report saved: %s",
+                 bootReportSession.reportPath().c_str());
         return env->NewStringUTF(("1\n" + report).c_str());
     } catch (const std::bad_alloc&) {
         LOGE("Guest PE image load ran out of memory");
-        return env->NewStringUTF(
-                "0\nNot enough memory to map the executable and dependencies.\n");
+        return failLoad("out_of_memory",
+                        "Not enough memory to map the executable and dependencies.");
     }
 }
 

@@ -48,9 +48,10 @@ public final class NativeBridge {
     }
 
     /** Loads the selected executable/dependencies and returns a bounded startup probe report. */
-    public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder) {
+    public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder,
+                                       String reportDirectory) {
         return sNativeAvailable
-                ? nativeLoadGameImage(fd, resolver, gameFolder)
+                ? nativeLoadGameImage(fd, resolver, gameFolder, reportDirectory)
                 : "0\nNative library unavailable\n";
     }
 
@@ -59,7 +60,7 @@ public final class NativeBridge {
     }
 
     private static native String nativeLoadGameImage(
-            int fd, ContentResolver resolver, Uri gameFolder);
+            int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
     private static native void nativeReleaseGameImage();
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);

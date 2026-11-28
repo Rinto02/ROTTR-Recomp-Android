@@ -1,4 +1,6 @@
 #include "rottr/arm64_translator_runtime.h"
+
+#include "rottr/boot_report.h"
 #include "rottr/arm64_code_buffer.h"
 
 #include <algorithm>
@@ -40,11 +42,13 @@ X64RunResult runX64Translated(rottr_cpu& cpu, const X64GuestMemory& memory,
             BlockFn fn = reinterpret_cast<BlockFn>(native.entry());
             fn(&cpu);
             executed += block.instructionCount;
+            updateBootReportInstructionCount(executed);
             continue;
         }
 
         X64RunResult step = runX64Interpreter(cpu, memory, 1);
         executed += step.instructionsExecuted;
+        updateBootReportInstructionCount(executed);
         const bool interpreterStopped =
             step.instructionsExecuted == 0 ||
             step.reason == X64StopReason::Halted ||

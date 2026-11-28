@@ -254,6 +254,12 @@ public final class LogUtils {
 
     public static synchronized File getLogFile() { return logFile; }
 
+    public static synchronized File getLogDirectory() {
+        if (logFile != null) return logFile.getParentFile();
+        return appContext == null
+                ? null : new File(appContext.getFilesDir(), LOG_DIR_NAME);
+    }
+
     public static synchronized boolean isRootStorageAvailable() {
         return canWriteRootStorage();
     }

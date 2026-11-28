@@ -208,6 +208,7 @@ public:
     PeImage* mainModule() const;
     PeImage* findModule(const std::string& name) const;
     PeImage* findModuleByBase(uint64_t base) const;
+    std::string moduleName(const PeImage* image) const;
     bool resolveModuleExport(uint64_t base, const std::string& name,
                              uint16_t ordinal, bool byOrdinal,
                              uint64_t& address);

@@ -81,6 +81,7 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
 // Process exit (step 31).
 bool isExitRequested();
 uint32_t getExitCode();
+void resetExitRequest();
 
 constexpr int kHostCallStackSlots = 8;
 

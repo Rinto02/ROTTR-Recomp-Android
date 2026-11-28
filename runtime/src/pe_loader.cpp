@@ -696,6 +696,14 @@ PeImage* PeModuleRegistry::findModuleByBase(uint64_t base) const {
     return nullptr;
 }
 
+std::string PeModuleRegistry::moduleName(const PeImage* image) const {
+    if (image == nullptr) return {};
+    for (const Module& module : modules_) {
+        if (module.image.get() == image) return module.name;
+    }
+    return {};
+}
+
 bool PeModuleRegistry::resolveModuleExport(uint64_t base,
                                           const std::string& name,
                                           uint16_t ordinal, bool byOrdinal,

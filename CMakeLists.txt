@@ -17,6 +17,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decoder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_interpreter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_bridge.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/boot_report.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_window.cpp

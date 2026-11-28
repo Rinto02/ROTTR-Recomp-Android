@@ -136,8 +136,13 @@ public class MainActivity extends Activity {
                                  getContentResolver().openFileDescriptor(exe, "r")) {
                         if (file == null) throw new java.io.IOException("file could not be opened");
                         LogUtils.i(TAG, "Starting native guest image load and entry-point probe");
+                        java.io.File reportDirectory = LogUtils.getLogDirectory();
+                        if (reportDirectory == null)
+                            throw new java.io.IOException(
+                                    "diagnostics directory is unavailable");
                         String result = NativeBridge.loadGameImage(
-                                file.getFd(), getContentResolver(), folder);
+                                file.getFd(), getContentResolver(), folder,
+                                reportDirectory.getAbsolutePath());
                         loaded = result.startsWith("1\n");
                         report = result.substring(result.indexOf('\n') + 1);
                         LogUtils.i(TAG, "Native guest image load finished; mapped="
