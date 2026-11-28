@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <mutex>
 
 namespace rottr {
@@ -94,6 +95,7 @@ const char* describePeLoadError(PeLoadError error) {
         case PeLoadError::UnsupportedRelocation: return "unsupported relocation type";
         case PeLoadError::InvalidImportTable: return "invalid import table";
         case PeLoadError::InvalidExportTable: return "invalid export table";
+        case PeLoadError::InvalidTlsDirectory: return "invalid TLS directory";
         case PeLoadError::NotLoaded: return "image not loaded";
     }
     return "unknown loader error";
@@ -124,6 +126,7 @@ PeImage& PeImage::operator=(PeImage&& other) noexcept {
     tlsCallbacks_ = other.tlsCallbacks_;
     tlsDirectorySize_ = other.tlsDirectorySize_;
     tlsZeroFill_ = other.tlsZeroFill_;
+    staticTlsSlotIndex_ = other.staticTlsSlotIndex_;
     sections_ = std::move(other.sections_);
     imports_ = std::move(other.imports_);
     missingImports_ = std::move(other.missingImports_);
@@ -154,6 +157,7 @@ void PeImage::reset() {
     tlsCallbacks_ = 0;
     tlsDirectorySize_ = 0;
     tlsZeroFill_ = 0;
+    staticTlsSlotIndex_ = 0xffffffffU;
     sections_.clear();
     imports_.clear();
     missingImports_.clear();
@@ -367,16 +371,6 @@ PeLoadError PeImage::load(rottr_guest_mem* memory, const uint8_t* file, size_t f
     exportDirRva_ = directoryRvas[kExportDirectory];
     exportDirSize_ = directories[kExportDirectory];
 
-    if (directoryRvas[kTlsDirectory] != 0 && directories[kTlsDirectory] >= 40) {
-        uint64_t tlsAddress = base_ + directoryRvas[kTlsDirectory];
-        read(tlsAddress, &tlsStart_, sizeof(tlsStart_));
-        read(tlsAddress + 8U, &tlsEnd_, sizeof(tlsEnd_));
-        read(tlsAddress + 16U, &tlsIndex_, sizeof(tlsIndex_));
-        read(tlsAddress + 24U, &tlsCallbacks_, sizeof(tlsCallbacks_));
-        read(tlsAddress + 32U, &tlsZeroFill_, sizeof(tlsZeroFill_));
-        tlsDirectorySize_ = directories[kTlsDirectory];
-    }
-
     // Step 10: DIR64 relocations. Delta is computed from the actual load base;
     // a zero delta is a no-op, but the table is still validated.
     if (options.applyRelocations) {
@@ -419,6 +413,38 @@ PeLoadError PeImage::load(rottr_guest_mem* memory, const uint8_t* file, size_t f
                 cursor += blockSize;
             }
         }
+    }
+
+    if (directoryRvas[kTlsDirectory] != 0 ||
+        directories[kTlsDirectory] != 0) {
+        const uint32_t tlsRva = directoryRvas[kTlsDirectory];
+        const uint32_t tlsSize = directories[kTlsDirectory];
+        if (tlsRva == 0 || tlsSize < 40 ||
+            static_cast<uint64_t>(tlsRva) + tlsSize > imageSize_)
+            return PeLoadError::InvalidTlsDirectory;
+        const uint64_t tlsAddress = base_ + tlsRva;
+        uint64_t rawStart = 0;
+        uint64_t rawEnd = 0;
+        uint64_t indexAddress = 0;
+        uint64_t callbacksAddress = 0;
+        if (!read(tlsAddress, &rawStart, sizeof(rawStart)) ||
+            !read(tlsAddress + 8U, &rawEnd, sizeof(rawEnd)) ||
+            !read(tlsAddress + 16U, &indexAddress, sizeof(indexAddress)) ||
+            !read(tlsAddress + 24U, &callbacksAddress,
+                  sizeof(callbacksAddress)) ||
+            !read(tlsAddress + 32U, &tlsZeroFill_, sizeof(tlsZeroFill_)))
+            return PeLoadError::InvalidTlsDirectory;
+        if ((rawStart == 0) != (rawEnd == 0) ||
+            !normalizeTlsAddress(rawStart, true, tlsStart_) ||
+            !normalizeTlsAddress(rawEnd, true, tlsEnd_) ||
+            !normalizeTlsAddress(indexAddress, false, tlsIndex_) ||
+            !normalizeTlsAddress(callbacksAddress, false, tlsCallbacks_) ||
+            (tlsStart_ != 0 && tlsEnd_ < tlsStart_))
+            return PeLoadError::InvalidTlsDirectory;
+        tlsDirectorySize_ = tlsSize;
+        std::vector<uint64_t> callbacks;
+        if (!readTlsCallbackAddresses(callbacks))
+            return PeLoadError::InvalidTlsDirectory;
     }
 
     // Step 13: exports are parsed before imports so a DLL can satisfy another
@@ -818,24 +844,198 @@ bool PeModuleRegistry::callEntryPoints(rottr_cpu& cpu,
     for (PeImage* image : initializationOrder()) {
         if (image == nullptr || !image->isDll()) continue;
         uint64_t result = 0;
-        if (!image->callDllMain(cpu, memory, kDllProcessAttach, result) ||
+        if (!runTlsCallbacks(image, cpu, memory) ||
+            !image->callDllMain(cpu, memory, kDllProcessAttach, result) ||
             result == 0)
             return false;
     }
     return true;
 }
 
+bool PeModuleRegistry::runTlsCallbacks(PeImage* image, rottr_cpu& cpu,
+                                      const X64GuestMemory& memory) {
+    return image != nullptr && image->runTlsCallbacks(cpu, memory);
+}
+
+bool PeModuleRegistry::initializeThreadTLS(
+        uint64_t tlsVectorAddress, size_t slotCount,
+        std::vector<uint64_t>& allocations) {
+    allocations.clear();
+    constexpr size_t kMaxTlsSlots = 65536;
+    if (memory_ == nullptr || slotCount == 0 || slotCount > kMaxTlsSlots ||
+        slotCount > std::numeric_limits<size_t>::max() / sizeof(uint64_t))
+        return false;
+    const size_t vectorSize = slotCount * sizeof(uint64_t);
+    rottr_mem_result checked{};
+    if (rottr_guest_check(memory_, static_cast<uintptr_t>(tlsVectorAddress),
+                          vectorSize, ROTTR_MEM_WRITE, &checked) != 1)
+        return false;
+    std::vector<uint64_t> zeroedVector(slotCount, 0);
+    if (rottr_guest_write(memory_, static_cast<uintptr_t>(tlsVectorAddress),
+                          zeroedVector.data(), vectorSize) != 0)
+        return false;
+
+    uint32_t nextSlotIndex = 0;
+    for (Module& module : modules_) {
+        PeImage* image = module.image.get();
+        if (image == nullptr || !image->hasTls()) continue;
+        if (image->staticTlsSlotIndex_ == 0xffffffffU) {
+            if (nextSlotIndex == 0xffffffffU) {
+                releaseThreadTLS(allocations);
+                allocations.clear();
+                return false;
+            }
+            image->staticTlsSlotIndex_ = nextSlotIndex;
+        }
+        const uint32_t slotIndex = image->staticTlsSlotIndex_;
+        if (slotIndex >= slotCount) {
+            releaseThreadTLS(allocations);
+            allocations.clear();
+            return false;
+        }
+        nextSlotIndex = std::max(nextSlotIndex, slotIndex + 1U);
+        uint64_t allocation = 0;
+        if (!image->initializeStaticTls(slotIndex, tlsVectorAddress,
+                                        slotCount, allocation)) {
+            releaseThreadTLS(allocations);
+            allocations.clear();
+            return false;
+        }
+        allocations.push_back(allocation);
+    }
+    return true;
+}
+
+bool PeModuleRegistry::releaseThreadTLS(
+        const std::vector<uint64_t>& allocations) const {
+    if (memory_ == nullptr && !allocations.empty()) return false;
+    bool released = true;
+    for (uint64_t allocation : allocations) {
+        if (allocation != 0 &&
+            rottr_guest_release_region(
+                    memory_, reinterpret_cast<void*>(
+                                     static_cast<uintptr_t>(allocation)),
+                    0) != 0)
+            released = false;
+    }
+    return released;
+}
+
+bool PeImage::normalizeTlsAddress(uint64_t value, bool allowImageEnd,
+                                 uint64_t& address) const {
+    address = 0;
+    if (value == 0) return true;
+    const uint64_t maximumOffset = allowImageEnd ? imageSize_ : imageSize_ - 1U;
+    if (value >= base_ && value - base_ <= maximumOffset) {
+        address = value;
+        return true;
+    }
+    if (value >= preferredBase_ && value - preferredBase_ <= maximumOffset) {
+        const uint64_t offset = value - preferredBase_;
+        if (offset > UINT64_MAX - base_) return false;
+        address = base_ + offset;
+        return true;
+    }
+    if (value <= maximumOffset) {
+        if (value > UINT64_MAX - base_) return false;
+        address = base_ + value;
+        return true;
+    }
+    return false;
+}
+
+bool PeImage::initializeStaticTls(uint32_t slotIndex,
+                                  uint64_t tlsVectorAddress,
+                                  size_t slotCount,
+                                  uint64_t& allocation) const {
+    allocation = 0;
+    constexpr uint64_t kMaxTlsBlockSize = 64ULL * 1024ULL * 1024ULL;
+    if (!loaded_ || !hasTls() || memory_ == nullptr || tlsIndex_ == 0 ||
+        slotIndex >= slotCount ||
+        (tlsStart_ == 0 && tlsEnd_ != 0) ||
+        tlsEnd_ < tlsStart_)
+        return false;
+    const uint64_t rawSize = tlsEnd_ - tlsStart_;
+    const uint64_t totalSize = rawSize + static_cast<uint64_t>(tlsZeroFill_);
+    if (totalSize < rawSize || totalSize > kMaxTlsBlockSize) return false;
+    const uint64_t allocationSize = std::max<uint64_t>(totalSize, 1);
+    if (allocationSize >
+                std::numeric_limits<size_t>::max() -
+                        (ROTTR_GUEST_PAGE_SIZE - 1U) ||
+        slotIndex > (UINT64_MAX - tlsVectorAddress) / sizeof(uint64_t))
+        return false;
+    const uint64_t slotAddress =
+            tlsVectorAddress + static_cast<uint64_t>(slotIndex) * sizeof(uint64_t);
+    rottr_mem_result checked{};
+    if (rottr_guest_check(memory_, static_cast<uintptr_t>(slotAddress),
+                          sizeof(uint64_t), ROTTR_MEM_WRITE, &checked) != 1 ||
+        rottr_guest_check(memory_, static_cast<uintptr_t>(tlsIndex_),
+                          sizeof(slotIndex), ROTTR_MEM_WRITE, &checked) != 1)
+        return false;
+
+    std::vector<uint8_t> initialData(static_cast<size_t>(totalSize), 0);
+    if (rawSize != 0 &&
+        !read(tlsStart_, initialData.data(), static_cast<size_t>(rawSize)))
+        return false;
+
+    const std::size_t commitSize = static_cast<std::size_t>(
+            (allocationSize + ROTTR_GUEST_PAGE_SIZE - 1U) &
+            ~(static_cast<uint64_t>(ROTTR_GUEST_PAGE_SIZE) - 1U));
+    void* region = rottr_guest_reserve_region(
+            memory_, nullptr, static_cast<size_t>(allocationSize));
+    if (region == nullptr) return false;
+    const uint64_t blockAddress = reinterpret_cast<uintptr_t>(region);
+    if (rottr_guest_commit_pages(memory_, static_cast<uintptr_t>(blockAddress),
+                                 commitSize) != 0 ||
+        (!initialData.empty() &&
+         rottr_guest_write(memory_, static_cast<uintptr_t>(blockAddress),
+                           initialData.data(), initialData.size()) != 0)) {
+        rottr_guest_release_region(memory_, region, 0);
+        return false;
+    }
+
+    const uint64_t blockPointer = blockAddress;
+    if (rottr_guest_write(memory_, static_cast<uintptr_t>(tlsIndex_),
+                          &slotIndex, sizeof(slotIndex)) != 0 ||
+        rottr_guest_write(memory_, static_cast<uintptr_t>(slotAddress),
+                          &blockPointer, sizeof(blockPointer)) != 0) {
+        rottr_guest_release_region(memory_, region, 0);
+        return false;
+    }
+    allocation = blockAddress;
+    return true;
+}
+
 std::vector<uint64_t> PeImage::tlsCallbackAddresses() const {
     std::vector<uint64_t> result;
-    if (!hasTls() || tlsCallbacks_ == 0) return result;
-    // Read the null-terminated array of 8-byte callback addresses (each an RVA).
-    for (uint64_t off = 0;; off += 8ULL) {
-        uint64_t addr = 0;
-        if (!read(base_ + tlsCallbacks_ + off, &addr, sizeof(addr))) break;
-        if (addr == 0) break;
-        result.push_back(base_ + addr);  // Convert RVA to guest VA
-    }
+    if (!readTlsCallbackAddresses(result)) result.clear();
     return result;
+}
+
+bool PeImage::readTlsCallbackAddresses(
+        std::vector<uint64_t>& addresses) const {
+    addresses.clear();
+    if (!hasTls() || tlsCallbacks_ == 0) return true;
+    // The PE stores callback VAs; accept RVAs and preferred-base VAs in
+    // synthetic fixtures too, while normalizing them to the loaded image.
+    if (tlsCallbacks_ < base_ || tlsCallbacks_ - base_ >= imageSize_)
+        return false;
+    const uint64_t available =
+            imageSize_ - (tlsCallbacks_ - base_);
+    bool terminated = false;
+    for (uint64_t off = 0; off + sizeof(uint64_t) <= available;
+         off += sizeof(uint64_t)) {
+        uint64_t addr = 0;
+        if (!read(tlsCallbacks_ + off, &addr, sizeof(addr))) return false;
+        if (addr == 0) {
+            terminated = true;
+            break;
+        }
+        uint64_t callbackAddress = 0;
+        if (!normalizeTlsAddress(addr, false, callbackAddress)) return false;
+        addresses.push_back(callbackAddress);
+    }
+    return terminated;
 }
 
 bool PeImage::runTlsCallbacks(rottr_cpu& cpu,

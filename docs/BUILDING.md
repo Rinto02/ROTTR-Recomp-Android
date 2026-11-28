@@ -12,7 +12,7 @@ From `android/`:
 
 The APK is normally written under `android/build/outputs/apk/debug/`. Check the actual build output or a manually dispatched workflow run before reporting an APK as built.
 
-The repository's GitHub Actions workflow must remain manual-only (`workflow_dispatch`). Do not add push or pull-request triggers.
+The GitHub Actions workflow runs on pushes and pull requests targeting `main`, and can also be started with `workflow_dispatch`. It runs the host test suite, builds Android ARM64, and publishes APK and Windows test-program artifacts.
 
 A successful APK build verifies compilation and packaging only. It does not verify that ROTTR executes or renders.
 
@@ -46,6 +46,8 @@ The repository contains a limited, bounds-checked x86-64 interpreter and a parti
 The host bridge follows the Windows x64 register, shadow-space and stack-argument layout; callbacks reserve home space and restore caller CPU state. `LoadLibraryA`/`GetProcAddress` resolve registered host API modules, but do not load guest DLLs dynamically.
 
 The Android ARM64 build compiles this path, but it does not verify generated-code execution on a device. Translation coverage is partial, and there is no complete Windows process startup, API/runtime or DirectX COM implementation. `hasWindowsX64ExecutionBackend()` correctly remains false.
+
+PE static TLS templates can be copied into per-thread guest blocks with `PeModuleRegistry::initializeThreadTLS`; the caller supplies and connects each TEB TLS vector and releases returned blocks at thread exit. `callEntryPoints` invokes DLL TLS callbacks before `DllMain`. The host TLS test exercises relocated TLS VAs, zero-fill, separate thread blocks and the `GS:[0x58]` lookup pattern. CI also builds an MSVC static-TLS fixture; neither check establishes device execution.
 
 ## Graphics compiler dependency
 

@@ -31,6 +31,7 @@ enum class PeLoadError : uint8_t {
     UnsupportedRelocation,
     InvalidImportTable,
     InvalidExportTable,
+    InvalidTlsDirectory,
     NotLoaded
 };
 
@@ -130,8 +131,8 @@ public:
     // trap thunk. An empty string means the address is not a trap.
     std::string missingImportAt(uint64_t address) const;
 
-    // TLS directory (data directory 9). VAs are image-relative virtual
-    // addresses; all fields are zero when the image has no TLS directory.
+    // TLS directory (data directory 9). Address fields are normalized to the
+    // loaded guest image; all fields are zero when there is no TLS directory.
     bool hasTls() const { return tlsDirectorySize_ != 0; }
     uint64_t tlsStart() const { return tlsStart_; }
     uint64_t tlsEnd() const { return tlsEnd_; }
@@ -158,6 +159,12 @@ public:
     std::string describe() const;
 
 private:
+    bool normalizeTlsAddress(uint64_t value, bool allowImageEnd,
+                             uint64_t& address) const;
+    bool readTlsCallbackAddresses(std::vector<uint64_t>& addresses) const;
+    bool initializeStaticTls(uint32_t slotIndex, uint64_t tlsVectorAddress,
+                             size_t slotCount, uint64_t& allocation) const;
+
     friend class PeModuleRegistry;
 
     rottr_guest_mem* memory_ = nullptr;
@@ -179,6 +186,7 @@ private:
     uint64_t tlsCallbacks_ = 0;
     uint32_t tlsDirectorySize_ = 0;
     uint32_t tlsZeroFill_ = 0;
+    uint32_t staticTlsSlotIndex_ = 0xffffffffU;
 
     std::vector<PeSectionInfo> sections_;
     std::vector<PeImportRequest> imports_;
@@ -211,6 +219,13 @@ public:
     // Returns false if any callback faults.
     bool runTlsCallbacks(PeImage* image, rottr_cpu& cpu,
                          const X64GuestMemory& memory);
+
+    // Creates one thread's static TLS blocks and stores their addresses in
+    // the caller-provided TEB TLS vector. The caller owns the vector storage
+    // and must release returned block allocations when the thread exits.
+    bool initializeThreadTLS(uint64_t tlsVectorAddress, size_t slotCount,
+                             std::vector<uint64_t>& allocations);
+    bool releaseThreadTLS(const std::vector<uint64_t>& allocations) const;
 
     // Step 17: Call each loaded DLL's DllMain with DLL_PROCESS_ATTACH in
     // dependency order. Returns false if an entry point faults or rejects load.

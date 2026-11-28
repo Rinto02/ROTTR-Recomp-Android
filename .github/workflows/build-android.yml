@@ -133,3 +133,27 @@ jobs:
             sha256sum "$apk"
             "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
           done
+
+  msvc-tls:
+    name: Build MSVC static TLS fixture
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and verify static TLS fixture
+        shell: cmd
+        run: |
+          setlocal EnableDelayedExpansion
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS_DIR=%%i"
+          call "!VS_DIR!\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /W4 /WX /O2 /Fe:tests\windows\rottr-msvc-tls.exe tests\windows\rottr_tls_test.c
+          dumpbin /headers tests\windows\rottr-msvc-tls.exe | findstr /C:"Thread Storage Directory"
+
+      - name: Upload MSVC TLS executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rottr-msvc-tls-test-exe
+          path: tests/windows/rottr-msvc-tls.exe
+          if-no-files-found: error
+          retention-days: 30
