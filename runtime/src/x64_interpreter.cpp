@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iomanip>
 #include <limits>
+#include <mutex>
 #include <sstream>
 
 #if defined(__ANDROID__)
@@ -25,6 +26,34 @@ constexpr uint64_t kFlagAuxiliary = 1ULL << 4;
 constexpr uint64_t kFlagZero = 1ULL << 6;
 constexpr uint64_t kFlagSign = 1ULL << 7;
 constexpr uint64_t kFlagOverflow = 1ULL << 11;
+constexpr size_t kGuestMemoryLockGranule = 8;
+constexpr size_t kGuestMemoryLockCount = 256;
+std::array<std::mutex, kGuestMemoryLockCount> g_guestMemoryLocks;
+
+// Overlapping accesses share at least one granule lock; ordering lock indices
+// keeps unaligned multi-granule accesses deadlock-free.
+class GuestMemoryAccessLock {
+public:
+    GuestMemoryAccessLock(size_t offset, size_t size) {
+        const size_t first = (offset / kGuestMemoryLockGranule) %
+                             kGuestMemoryLockCount;
+        const size_t last = ((offset + size - 1U) / kGuestMemoryLockGranule) %
+                            kGuestMemoryLockCount;
+        if (first == last) {
+            firstLock_ = std::unique_lock<std::mutex>(g_guestMemoryLocks[first]);
+        } else if (first < last) {
+            firstLock_ = std::unique_lock<std::mutex>(g_guestMemoryLocks[first]);
+            secondLock_ = std::unique_lock<std::mutex>(g_guestMemoryLocks[last]);
+        } else {
+            firstLock_ = std::unique_lock<std::mutex>(g_guestMemoryLocks[last]);
+            secondLock_ = std::unique_lock<std::mutex>(g_guestMemoryLocks[first]);
+        }
+    }
+
+private:
+    std::unique_lock<std::mutex> firstLock_;
+    std::unique_lock<std::mutex> secondLock_;
+};
 
 bool conditionTrue(const rottr_cpu& cpu, unsigned condition) {
     const bool cf = (cpu.rflags & kFlagCarry) != 0;
@@ -76,8 +105,10 @@ bool isAtomicSize(size_t size) {
 // free of data races. Unaligned accesses fall back to memcpy (x86 permits them
 // but they cannot participate in guest atomic operations).
 [[maybe_unused]] bool readGuest(const X64GuestMemory& memory, uint64_t address, void* out, size_t size) {
-    if (!contains(memory, address, size)) return false;
-    uint8_t* p = memory.data + static_cast<size_t>(address - memory.base);
+    if (size == 0 || size > 8 || !contains(memory, address, size)) return false;
+    const size_t offset = static_cast<size_t>(address - memory.base);
+    GuestMemoryAccessLock accessLock(offset, size);
+    uint8_t* p = memory.data + offset;
     if (isAtomicSize(size) && (address % size) == 0) {
         switch (size) {
             case 1: *static_cast<uint8_t*>(out) =
@@ -97,8 +128,12 @@ bool isAtomicSize(size_t size) {
 
 [[maybe_unused]] bool writeGuest(const X64GuestMemory& memory, uint64_t address,
                 const void* value, size_t size) {
-    if (!memory.writable || !contains(memory, address, size)) return false;
-    uint8_t* p = memory.data + static_cast<size_t>(address - memory.base);
+    if (!memory.writable || size == 0 || size > 8 ||
+        !contains(memory, address, size))
+        return false;
+    const size_t offset = static_cast<size_t>(address - memory.base);
+    GuestMemoryAccessLock accessLock(offset, size);
+    uint8_t* p = memory.data + offset;
     if (isAtomicSize(size) && (address % size) == 0) {
         switch (size) {
             case 1: __atomic_store_n(reinterpret_cast<uint8_t*>(p),
@@ -140,8 +175,26 @@ bool guestAtomicRmw(const X64GuestMemory& memory, uint64_t address,
                     AtomicOp op, uint64_t value, size_t size, uint64_t& old) {
     if (!memory.writable || !contains(memory, address, size) || !isAtomicSize(size))
         return false;
-    if ((address % size) != 0) return false;  // C++ atomics require alignment
-    void* p = memory.data + static_cast<size_t>(address - memory.base);
+    const size_t offset = static_cast<size_t>(address - memory.base);
+    GuestMemoryAccessLock accessLock(offset, size);
+    void* p = memory.data + offset;
+    if ((address % size) != 0) {
+        old = 0;
+        std::memcpy(&old, p, size);
+        const uint64_t mask = size == 8 ? ~0ULL : (1ULL << (size * 8U)) - 1U;
+        uint64_t updated = 0;
+        switch (op) {
+            case AtomicOp::Add: updated = old + value; break;
+            case AtomicOp::Sub: updated = old - value; break;
+            case AtomicOp::Or: updated = old | value; break;
+            case AtomicOp::And: updated = old & value; break;
+            case AtomicOp::Xor: updated = old ^ value; break;
+            case AtomicOp::Exchange: updated = value; break;
+        }
+        updated &= mask;
+        std::memcpy(p, &updated, size);
+        return true;
+    }
     switch (size) {
         case 1: return atomicRmwT<uint8_t>(op, p, value, old);
         case 2: return atomicRmwT<uint16_t>(op, p, value, old);
@@ -157,8 +210,16 @@ bool guestAtomicCmpxchg(const X64GuestMemory& memory, uint64_t address,
                         uint64_t& old, bool& matched) {
     if (!memory.writable || !contains(memory, address, size) || !isAtomicSize(size))
         return false;
-    if ((address % size) != 0) return false;
-    void* p = memory.data + static_cast<size_t>(address - memory.base);
+    const size_t offset = static_cast<size_t>(address - memory.base);
+    GuestMemoryAccessLock accessLock(offset, size);
+    void* p = memory.data + offset;
+    if ((address % size) != 0) {
+        old = 0;
+        std::memcpy(&old, p, size);
+        matched = old == expected;
+        if (matched) std::memcpy(p, &desired, size);
+        return true;
+    }
     auto run = [&](auto tag) {
         using T = decltype(tag);
         T exp = static_cast<T>(expected);

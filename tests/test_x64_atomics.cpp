@@ -28,11 +28,11 @@ constexpr size_t kMemSize = 0x2000;
 // 1. Single-thread semantics for the atomic read-modify-write instructions.
 // ---------------------------------------------------------------------------
 bool singleThreadSemantics() {
-    // mov rbx,0x10d0; mov qword [rbx],10; mov rax,5; xchg [rbx],rax;
+    // mov rbx,0x10d3; mov qword [rbx],10; mov rax,5; xchg [rbx],rax;
     // mov rcx,1; xadd [rbx],rcx; cmpxchg [rbx],rcx; mov rax,6; mov rdx,99;
     // cmpxchg [rbx],rdx; mov rsi,[rbx]; hlt
     constexpr uint8_t code[] = {
-        0x48,0xbb,0xd0,0x10,0,0,0,0,0,0,
+        0x48,0xbb,0xd3,0x10,0,0,0,0,0,0,
         0x48,0xc7,0x03,0x0a,0,0,0,
         0x48,0xb8,5,0,0,0,0,0,0,0,
         0x48,0x87,0x03,
@@ -53,7 +53,7 @@ bool singleThreadSemantics() {
     auto result = runX64ForTest(cpu, guest, 64);
 
     uint64_t memValue = 0;
-    std::memcpy(&memValue, memory.data() + 0x10d0 - kBase, sizeof(memValue));
+    std::memcpy(&memValue, memory.data() + 0x10d3 - kBase, sizeof(memValue));
 
     if (!expect(result.reason == rottr::X64StopReason::Halted,
                 "atomic semantics program must halt"))
@@ -122,6 +122,46 @@ bool multithreadedCounter() {
     if (!expect(counter == expected, "LOCK ADD counter must lose no increments")) {
         std::fprintf(stderr, "  got %llu expected %llu\n",
                      (unsigned long long)counter, (unsigned long long)expected);
+        return false;
+    }
+    return true;
+}
+
+bool multithreadedUnalignedCounter() {
+    constexpr uint64_t kUnalignedCounterAddress = 0x1103;
+    constexpr uint8_t code[] = {
+        0x48,0xbb,0x03,0x11,0,0,0,0,0,0,
+        0xf0,0x48,0x83,0x03,0x01,
+        0x48,0xff,0xc9,
+        0x75,0xf6,
+        0xf4,
+    };
+    std::vector<uint8_t> memory(kMemSize, 0);
+    std::memcpy(memory.data(), code, sizeof(code));
+    const rottr::X64GuestMemory guest{kBase, memory.data(), memory.size(), true, true};
+
+    constexpr uint64_t kIterations = 20000;
+    constexpr int kThreads = 4;
+    CounterJob job{guest, kIterations};
+    std::vector<pthread_t> threads(kThreads);
+    for (int i = 0; i < kThreads; ++i) {
+        if (pthread_create(&threads[i], nullptr, counterWorker, &job) != 0) {
+            std::fprintf(stderr, "FAIL: pthread_create for unaligned counter\n");
+            return false;
+        }
+    }
+    for (int i = 0; i < kThreads; ++i) pthread_join(threads[i], nullptr);
+
+    uint64_t counter = 0;
+    std::memcpy(&counter,
+                memory.data() + kUnalignedCounterAddress - kBase,
+                sizeof(counter));
+    const uint64_t expected = kIterations * kThreads;
+    if (!expect(counter == expected,
+                "unaligned LOCK ADD counter must lose no increments")) {
+        std::fprintf(stderr, "  got %llu expected %llu\n",
+                     (unsigned long long)counter,
+                     (unsigned long long)expected);
         return false;
     }
     return true;
@@ -199,7 +239,8 @@ bool storeBufferLitmus() {
 int main() {
     if (!singleThreadSemantics()) return 1;
     if (!multithreadedCounter()) return 1;
+    if (!multithreadedUnalignedCounter()) return 1;
     if (!storeBufferLitmus()) return 1;
-    std::puts("OK (xchg/xadd/cmpxchg semantics, lock counter, mfence litmus)");
+    std::puts("OK (unaligned xchg/xadd/cmpxchg, lock counters, mfence litmus)");
     return 0;
 }
