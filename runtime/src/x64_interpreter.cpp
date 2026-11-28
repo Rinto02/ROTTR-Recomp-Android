@@ -255,7 +255,7 @@ void updateArithmeticFlags(rottr_cpu& cpu, uint64_t result, uint64_t operand1,
     cpu.rflags &= ~kArithmeticFlags;
 
     if (result == 0) cpu.rflags |= kFlagZero;
-    if (static_cast<int64_t>(static_cast<intptr_t>(result)) < 0) cpu.rflags |= kFlagSign;
+    if (result & (1ULL << (size * 8 - 1))) cpu.rflags |= kFlagSign;
     if (computeParity(result, size)) cpu.rflags |= kFlagParity;
 
     if (sub) {
@@ -270,8 +270,8 @@ void updateArithmeticFlags(rottr_cpu& cpu, uint64_t result, uint64_t operand1,
         if (sum < operand1) cpu.rflags |= kFlagCarry;
         uint64_t aflags = operand1 ^ operand2 ^ result;
         if (aflags & (1ULL << 4)) cpu.rflags |= kFlagAuxiliary;
-        if (((!(operand1 ^ operand2)) & (1ULL << (size * 8 - 1))) &&
-            ((operand1 ^ result) & (1ULL << (size * 8 - 1))))
+        const uint64_t signBit = 1ULL << (size * 8 - 1);
+        if ((~(operand1 ^ operand2) & (operand1 ^ result) & signBit) != 0)
             cpu.rflags |= kFlagOverflow;
     }
 }

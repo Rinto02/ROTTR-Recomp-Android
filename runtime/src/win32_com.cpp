@@ -20,7 +20,6 @@ namespace rottr {
 namespace {
 
 constexpr uint64_t kSOk = 0;
-constexpr uint64_t kSFalse = 1;
 constexpr uint64_t kENoInterface = 0x80004002ULL;
 constexpr uint64_t kEInvalidArg = 0x80070057ULL;
 constexpr uint64_t kClassNotRegistered = 0x80040154ULL;

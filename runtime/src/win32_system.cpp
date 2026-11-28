@@ -14,9 +14,6 @@
 namespace rottr {
 namespace {
 
-constexpr uint32_t kErrorSuccess = 0;
-constexpr uint32_t kErrorFileNotFound = 2;
-
 void writeU16(uint8_t* base, size_t offset, uint16_t value) {
     std::memcpy(base + offset, &value, sizeof(value));
 }

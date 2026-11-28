@@ -232,7 +232,7 @@ extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint6
 
 extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    return reinterpret_cast<uint64_t>(pthread_self());
+    return static_cast<uint64_t>(pthread_self());
 }
 
 extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
