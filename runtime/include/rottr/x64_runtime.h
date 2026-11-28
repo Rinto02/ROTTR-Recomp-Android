@@ -32,6 +32,10 @@ struct X64RunResult {
 // Unsupported encodings stop execution; they are never silently treated as NOPs.
 X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
                                uint64_t instructionBudget);
+// Production execution entry used by guest callbacks. Selects ARM64 DBT on
+// AArch64 and the reference interpreter elsewhere.
+X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
+                           uint64_t instructionBudget);
 bool hasX64InstructionInterpreter();
 
 // A CPU interpreter alone is not a complete Windows x86-64 execution runtime.

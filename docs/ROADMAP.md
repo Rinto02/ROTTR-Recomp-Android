@@ -1,6 +1,6 @@
 # Project roadmap and implementation status
 
-**Reconciled:** 2026-11-27  
+**Reconciled:** 2026-11-28
 **Overall status:** foundational native Android work; no verified ROTTR gameplay.
 
 This file is the project status source of truth. Status describes code present in the repository, not plans, authored-but-unrun tests, or assumptions.
@@ -22,7 +22,7 @@ This file is the project status source of truth. Status describes code present i
 | Game directory selection | Android launcher/storage selection code | Basic UI path exists; no game boot |
 | PE inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection implemented; no PE loader |
 | x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime header and CMake test target | Limited subset implemented; host suite and native differential ADD/logic/compare tests pass. |
-| x86-64 → AArch64 DBT/JIT | ADR 0002 only | Selected, not implemented |
+| x86-64 → AArch64 DBT/JIT | Partial translator, block cache, and `runX64Backend` callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
 | Windows PE loader | No complete image mapper/relocator/TLS/import pipeline | Not started |
 | Windows API / NT layer | Some stubs and basic structures | Insufficient; not game compatible |
 | Guest DLL loading | No complete guest module/dependency loader | Not started |
@@ -68,12 +68,15 @@ PE inspection is not PE loading or execution. DRM and store ownership checks mus
 
 ## M2 — CPU execution and Windows runtime
 
-**Status: PARTIAL interpreter; DBT SELECTED, NOT IMPLEMENTED**
+**Status: PARTIAL interpreter and DBT**
 
 Present:
 - Guest CPU state includes 16 GPRs, RIP, RFLAGS and XMM storage.
 - Bounds-checked x86-64 interpreter with a limited instruction subset.
-- CMake target and authored test source for the interpreter; `tests/test_x64_interpreter` passes on host.
+- Partial x86-64-to-AArch64 translator and translated block cache.
+- Production callback dispatch uses the translator on AArch64 and the interpreter on other hosts; unsupported translated instructions fall back to the interpreter.
+- Guest callback execution has a one-million-instruction limit to prevent non-terminating callbacks from hanging the host.
+- Host CTest suite passed on 2026-11-28; architecture-specific ARM64 execution tests are skipped on x86-64 hosts.
 - ADR 0002 selects a project-owned x86-64-to-AArch64 DBT/JIT as the intended primary performance path.
 
 Interpreter coverage in source includes a subset of:
@@ -90,15 +93,14 @@ Limitations:
 - This is not a complete x86-64 ISA; SIMD/FPU, broad system instructions, atomics, exceptions and many encodings are not implemented.
 - Legacy high-byte register encodings and other edge semantics may remain unsupported; inspect source/tests before extending coverage.
 - The test file passes on host (`ctest` green for `test_x64_interpreter`).
-- There is no reusable production decoder/IR pipeline, AArch64 emitter, executable-memory manager, W^X code allocator, translated block cache or DBT execution entry point.
-- No x86-64 guest code has been demonstrated executing through an ARM64 translated backend on device.
+- Translation and interpreter coverage remain incomplete; guest code has not been demonstrated executing through the ARM64 translated backend on the target device.
+- Callback dispatch is not equivalent to process startup: complete PE loading, Windows API coverage, game DLL dependencies and DirectX COM integration remain missing.
 
 Next:
-1. Extract a length-safe decoder/IR boundary shared by the reference interpreter and translator.
-2. Implement a minimal AArch64 emitter and correct guest-state/host-ABI handling.
-3. Add safe executable-memory lifecycle, instruction-cache maintenance and W^X policy.
-4. Add block cache, code invalidation and safe interpreter fallback.
-5. Differential-test translated blocks against the interpreter, then run the same corpus on Android ARM64.
+1. Run translated execution and differential tests on Android ARM64, including callback and fallback cases.
+2. Expand instruction coverage from measured game import/code requirements and differential-test changes against the interpreter.
+3. Continue PE process startup and Windows API/DLL support with explicit unsupported-import failures.
+4. Integrate Direct3D guest COM calls with the Vulkan renderer before claiming game rendering.
 
 **Do not call this NCE:** the guest ISA differs from the host ISA. The intended mechanism is DBT/JIT translation to native ARM64 instructions.
 

@@ -147,6 +147,17 @@ int main() {
         return 1;
     }
 
+    constexpr std::array<uint8_t, 2> kGuestLoopCode = {0xeb, 0xfe};
+    uintptr_t loopAddr = base + 0x2100;
+    rottr_guest_write(mem, loopAddr, kGuestLoopCode.data(), kGuestLoopCode.size());
+    const uint64_t loopHandle = rottr::registerGuestCallback(loopAddr);
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.gpr[4] = base + 0x3000;
+    if (!expect(!rottr::callGuestProc(loopHandle, cpu, guest, 0, 0, 0, 0, cbResult),
+                "non-terminating guest callback must stop at its instruction limit")) {
+        return 1;
+    }
+
     rottr_guest_release(mem);
     std::puts("OK");
     return 0;

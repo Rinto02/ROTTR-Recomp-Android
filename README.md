@@ -2,7 +2,7 @@
 
 A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raider (ROTTR), with Vulkan rendering and Android-native controls.
 
-> **Current result: not playable.** The repository contains an Android app foundation, read-only PE inspection, a diagnostic Vulkan presentation path, partial D3D11/Vulkan graphics primitives, and a limited x86-64 interpreter. The game is not executing on Android. No AArch64 DBT/JIT exists yet, and no actual ROTTR frame has been rendered.
+> **Current result: not playable.** The repository contains an Android app foundation, read-only PE inspection, a diagnostic Vulkan presentation path, partial D3D11/Vulkan graphics primitives, a limited x86-64 interpreter, and a partial AArch64 DBT wired into guest callbacks. The game is not executing on Android, and no actual ROTTR frame has been rendered.
 
 ## Evidence-based status
 
@@ -11,8 +11,8 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 | Android app / ARM64 packaging | Android Gradle module, JNI and native ARM64 build configuration | ARM64 debug APK built successfully on 2026-11-28; device execution not verified |
 | Game folder selection | Android storage picker / launcher code | Implemented foundation; does not boot game |
 | PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection; not a loader |
-| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; 49-test host suite passes, including native differential arithmetic checks |
-| x86-64 → ARM64 DBT/JIT | No decoder-to-IR translator, AArch64 emitter or executable code cache | Not implemented; selected architecture only |
+| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; host CTest suite passes (architecture-dependent skips apply), including native differential arithmetic checks |
+| x86-64 → ARM64 DBT/JIT | Partial translator, block cache, and production callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
 | PE32+ loading | No complete image mapping, relocations, TLS and import loader | Not implemented |
 | Windows API / NT compatibility | A few stubs and abstractions only | Not sufficient for ROTTR |
 | DLL/dependency loading | No complete guest module loader | Not implemented |
@@ -31,7 +31,7 @@ The selected graphics backend direction and integration gates are in [ADR 0003](
 
 ROTTR is a Windows AMD64 executable; Android runs ARM64. This is **not same-ISA native code execution (NCE)**. The selected long-term CPU strategy is a project-owned x86-64-to-AArch64 dynamic binary translator (DBT/JIT) with a native code cache. The existing limited interpreter is retained as a correctness reference and temporary fallback.
 
-**Important:** the DBT/JIT is a design decision only. No AArch64 translator, executable-memory manager or translated-code cache has been implemented. See [ADR 0002](docs/adr/0002-aarch64-dbt-primary.md).
+**Important:** the DBT/JIT is partial. Guest callback execution selects the translated backend on ARM64, with interpreter fallback for unsupported code; this does not provide complete x86-64 execution or a Windows process runtime. The ARM64 translated path has not yet been verified on the target device. See [ADR 0002](docs/adr/0002-aarch64-dbt-primary.md).
 
 ## Intended product architecture
 

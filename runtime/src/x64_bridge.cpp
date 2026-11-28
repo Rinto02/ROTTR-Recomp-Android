@@ -1,5 +1,6 @@
 #include "rottr/x64_bridge.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -137,9 +138,14 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
     // Set guest RIP to the callback entry and run until it returns to the
     // sentinel (or faults/halts).
     cpu.rip = guestAddr;
-    const uint64_t kBudget = 4096;
-    while (true) {
-        auto result = runX64Interpreter(cpu, memory, kBudget);
+    constexpr uint64_t kBudgetPerRun = 4096;
+    constexpr uint64_t kMaxCallbackInstructions = 1'000'000;
+    uint64_t instructionsExecuted = 0;
+    while (instructionsExecuted < kMaxCallbackInstructions) {
+        const uint64_t budget = std::min(
+            kBudgetPerRun, kMaxCallbackInstructions - instructionsExecuted);
+        auto result = runX64Backend(cpu, memory, budget);
+        instructionsExecuted += result.instructionsExecuted;
         if (result.reason == rottr::X64StopReason::Halted) {
             outResult = cpu.gpr[0];
             return true;
@@ -157,9 +163,12 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
         if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
             return false;
         }
-        // Budget exhausted; continue running.
-        (void)result;
+        if (result.reason != rottr::X64StopReason::InstructionBudgetExceeded ||
+            result.instructionsExecuted == 0) {
+            return false;
+        }
     }
+    return false;
 }
 
 }  // namespace rottr

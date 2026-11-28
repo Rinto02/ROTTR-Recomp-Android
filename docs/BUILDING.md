@@ -39,9 +39,11 @@ Set `ANDROID_NDK_HOME` to a compatible installed NDK when required by the preset
 
 ## Current CPU backend status
 
-The repository contains a limited, bounds-checked x86-64 interpreter and an associated test source/CTest target. The supported subset is not a complete x86-64 implementation. The test source being present does not mean it has passed a build or test run.
+The repository contains a limited, bounds-checked x86-64 interpreter and a partial x86-64-to-AArch64 dynamic translator with translated block caching. The supported subset is not a complete x86-64 implementation.
 
-The selected primary direction is project-owned x86-64-to-AArch64 DBT/JIT. As of this documentation snapshot, there is no AArch64 code emitter, executable-memory manager, translated block cache or on-device DBT execution path. The interpreter remains the only implemented x86-64 instruction execution code in the repository.
+`runX64Backend` selects the translator on AArch64 and the interpreter on other hosts. Guest callbacks (including PE TLS and DLL entry callbacks) use this dispatch. Unsupported translated operations use the existing interpreter fallback. Callback execution is bounded to one million guest instructions.
+
+The Android ARM64 build compiles this path, but it does not verify generated-code execution on a device. Translation coverage is partial, and there is no complete Windows process startup, API/runtime or DirectX COM implementation. `hasWindowsX64ExecutionBackend()` correctly remains false.
 
 ## Graphics compiler dependency
 
@@ -50,7 +52,7 @@ DXBC inspection is available without vkd3d-shader. DXBC-to-SPIR-V compilation is
 ## What tests mean
 
 - Host unit tests validate only the code paths they cover, when actually run.
-- Android builds validate compilation and packaging, not Windows x86-64 execution.
+- Android builds validate compilation and packaging, not translated-code execution or Windows x86-64 game compatibility.
 - Neither proves complete D3D11 compatibility, actual ROTTR draw submission or playable gameplay.
 - Device validation must record device, Android version, GPU driver, game build, scene, logs and reproducible steps.
 
