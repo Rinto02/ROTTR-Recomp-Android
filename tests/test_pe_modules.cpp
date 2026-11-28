@@ -4,6 +4,7 @@
 
 #include "pe_fixture.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -196,6 +197,9 @@ int main() {
     if (!expect(registry.refCount("base.dll") == 2,
                 "base.dll reference count must include explicit and dependent loads"))
         return 1;
+    if (!expect(registry.loadModule("not-present.dll", &error) == nullptr,
+                "missing dependency must not report a loaded module"))
+        return 1;
     if (!expect(registry.findModule("base.dll") != nullptr,
                 "base.dll must be findable"))
         return 1;
@@ -257,6 +261,17 @@ int main() {
     rottr::PeImage* mainImage = registry.addImage(std::move(exe), "main.exe");
     if (!expect(mainImage != nullptr, "main EXE must register"))
         return 1;
+    const std::vector<rottr::PeImage*> dependencyOrder =
+            registry.initializationOrder();
+    const auto depOrder = std::find(dependencyOrder.begin(),
+                                    dependencyOrder.end(), dep);
+    const auto mainOrder = std::find(dependencyOrder.begin(),
+                                     dependencyOrder.end(), mainImage);
+    if (!expect(depOrder != dependencyOrder.end() &&
+                        mainOrder != dependencyOrder.end() &&
+                        depOrder < mainOrder,
+                "main EXE initialization must follow its imported DLLs"))
+        return 1;
 
     const uintptr_t guestBase = reinterpret_cast<uintptr_t>(rottr_guest_base(memory));
     constexpr size_t guestSize = 32ULL << 20U;
@@ -283,6 +298,11 @@ int main() {
     std::vector<rottr::PeImage*> order = registry.initializationOrder();
     if (!expect(order.size() >= 3, "initialization order must include all modules"))
         return 1;
+    for (const rottr::PeImage* image : order) {
+        if (!expect(image->loaded(),
+                    "failed dependency placeholders must not enter init order"))
+            return 1;
+    }
     size_t baseIdx = 0, depIdx = 0;
     for (size_t i = 0; i < order.size(); ++i) {
         if (order[i] == base) baseIdx = i;

@@ -14,7 +14,7 @@ import android.widget.TextView;
 public final class BootScreen extends FrameLayout implements SurfaceHolder.Callback {
     private final TextView report;
     private final StringBuilder lines = new StringBuilder();
-    private String vulkanLine = "Vulkan: starting";
+    private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
 
     public BootScreen(Activity activity, Runnable onBack) {
         super(activity);
@@ -62,7 +62,7 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         LogUtils.i("ROTTR-Boot", "Surface " + width + "x" + height);
         boolean running = NativeBridge.setSurface(holder.getSurface());
-        vulkanLine = running ? "Vulkan: renderer running"
+        vulkanLine = running ? "Vulkan presentation test running (ROTTR not rendering)"
                 : "Vulkan: failed to start (see the log in ROTTR-logs)";
         LogUtils.i("ROTTR-Boot", vulkanLine);
         refresh();

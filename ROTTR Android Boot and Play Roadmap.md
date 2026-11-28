@@ -105,9 +105,9 @@ The current host is x86-64. In this audit CTest skips all six tests that execute
 
 ## Phase H: Boot the game
 
-62. Load `ROTTR.exe` and all its DLLs without running it. **Partial:** Android's Play path now maps the EXE and available DLL dependencies from the selected game folder using `PeImage`/`PeModuleRegistry`, resolves implemented host imports, and reports unresolved import traps. It does not execute the entry point; missing dependencies/imports and complete coverage remain blockers.
+62. Load `ROTTR.exe` and all its DLLs without running it. **Partial:** Android's Play path maps the EXE and available DLL dependencies from the selected game folder using `PeImage`/`PeModuleRegistry`, resolves implemented host imports, and reports unresolved import traps. Missing dependencies/imports and complete coverage remain blockers.
 63. Make Steam and EOS work legitimately with real components. **Pass:** ownership is verified normally. If impossible, stop here.
-64. Run to the entry point and C runtime start. **Pass:** execution reaches the game's main function.
+64. Run to the entry point and C runtime start. **Partial:** Android initializes a minimal stack, PEB/TEB and static TLS, invokes loaded DLL process-attach callbacks, then probes the EXE entry for at most 20,000 x86-64 instructions and reports the stop RIP/reason. This is diagnostic only; complete Windows startup and reaching the game's main function are not verified.
 65. Repeat: run, take the first failure, write a small test that reproduces it, fix it. **Pass:** the game creates its window.
 66. Create the D3D11 device. **Pass:** game's first present reaches the screen.
 67. Play intro video through Bink using the user's own DLL. **Pass:** video displays correctly.

@@ -47,15 +47,7 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeSetStagesDone(count);
     }
 
-    /**
-     * Read-only header check of an open Windows executable; safe on a background thread.
-     * The first line of the result is "1" if it passed, otherwise "0".
-     */
-    public static String inspectExe(int fd) {
-        return sNativeAvailable ? nativeInspectExe(fd) : "0\nNative library unavailable\n";
-    }
-
-    /** Maps the selected executable and available imported DLLs; does not execute guest code. */
+    /** Loads the selected executable/dependencies and returns a bounded startup probe report. */
     public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder) {
         return sNativeAvailable
                 ? nativeLoadGameImage(fd, resolver, gameFolder)
@@ -66,7 +58,6 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeReleaseGameImage();
     }
 
-    private static native String nativeInspectExe(int fd);
     private static native String nativeLoadGameImage(
             int fd, ContentResolver resolver, Uri gameFolder);
     private static native void nativeReleaseGameImage();

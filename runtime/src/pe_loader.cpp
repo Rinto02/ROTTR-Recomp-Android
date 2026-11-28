@@ -680,6 +680,12 @@ PeImage* PeModuleRegistry::addImage(std::unique_ptr<PeImage> image,
     module.name = normalize(name);
     module.image = std::move(image);
     module.refs = 1;
+    for (const PeImportRequest& import : module.image->imports()) {
+        const std::string dependency = normalize(import.module);
+        if (std::find(module.dependencies.begin(), module.dependencies.end(),
+                      dependency) == module.dependencies.end())
+            module.dependencies.push_back(dependency);
+    }
     PeImage* result = module.image.get();
     modules_.push_back(std::move(module));
     return result;
@@ -832,7 +838,9 @@ std::vector<PeImage*> PeModuleRegistry::initializationOrder() const {
         }
         active[index] = 0;
         visited[index] = 1;
-        if (modules_[index].image != nullptr) order.push_back(modules_[index].image.get());
+        if (modules_[index].image != nullptr &&
+            modules_[index].image->loaded())
+            order.push_back(modules_[index].image.get());
     };
     for (size_t i = 0; i < modules_.size(); ++i) visit(i);
     return order;

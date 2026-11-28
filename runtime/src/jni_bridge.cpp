@@ -8,6 +8,7 @@
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_android.h>
 
+#include <algorithm>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -22,7 +23,6 @@
 
 #include "rottr/guest_mem.h"
 #include "rottr/pe_loader.h"
-#include "rottr/pe_inspect.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/vulkan_renderer.h"
 
@@ -56,6 +56,18 @@ struct GuestMemoryDeleter {
 struct GuestImageState {
     std::unique_ptr<rottr_guest_mem, GuestMemoryDeleter> memory;
     std::unique_ptr<rottr::PeModuleRegistry> modules;
+    std::vector<uint64_t> tlsBlocks;
+    std::vector<void*> processRegions;
+
+    ~GuestImageState() {
+        if (modules && !tlsBlocks.empty())
+            modules->releaseThreadTLS(tlsBlocks);
+        modules.reset();
+        if (memory) {
+            for (void* region : processRegions)
+                rottr_guest_release_region(memory.get(), region, 0);
+        }
+    }
 };
 
 std::mutex g_guestImageMutex;
@@ -148,7 +160,7 @@ bool read_fd(int fd, std::vector<uint8_t>& bytes, std::string& error) {
     constexpr off_t kMaxBytes = 512 * 1024 * 1024;
     struct stat info{};
     if (fstat(fd, &info) != 0 || info.st_size <= 0 || info.st_size > kMaxBytes) {
-        LOGE("PE inspection rejected input: cannot size it, empty, or larger than 512 MiB");
+        LOGE("Executable load rejected input: cannot size it, empty, or larger than 512 MiB");
         error = "Cannot size the file, or it is empty or over 512 MiB.";
         return false;
     }
@@ -162,26 +174,13 @@ bool read_fd(int fd, std::vector<uint8_t>& bytes, std::string& error) {
     while (done < bytes.size()) {
         const ssize_t n = pread(fd, bytes.data() + done, bytes.size() - done, static_cast<off_t>(done));
         if (n <= 0) {
-            LOGE("PE inspection read failed at offset %zu", done);
+            LOGE("Executable read failed at offset %zu", done);
             error = "Could not read the complete file.";
             return false;
         }
         done += static_cast<size_t>(n);
     }
     return true;
-}
-
-// Reads the whole file behind fd (which stays owned by the caller) and checks its headers.
-std::string inspect_fd(int fd, bool& passed) {
-    std::vector<uint8_t> bytes;
-    std::string error;
-    if (!read_fd(fd, bytes, error))
-        return "Header check failed: " + error + "\n";
-    LOGI("Read-only PE inspection started: %zu bytes", bytes.size());
-    const rottr::PeReport report = rottr::inspectPe(bytes.data(), bytes.size());
-    passed = report.passed();
-    LOGI("Read-only PE inspection completed: %s", passed ? "passed" : "failed");
-    return rottr::describePe(report);
 }
 
 bool read_saf_module(JNIEnv* env, jclass folderClass, jmethodID readMethod,
@@ -227,6 +226,120 @@ bool read_saf_module(JNIEnv* env, jclass folderClass, jmethodID readMethod,
     return true;
 }
 
+void* allocate_guest_region(GuestImageState& state, size_t size) {
+    void* region = rottr_guest_reserve_region(state.memory.get(), nullptr, size);
+    if (region == nullptr) return nullptr;
+    const size_t committed =
+            (size + ROTTR_GUEST_PAGE_SIZE - 1U) &
+            ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
+    if (rottr_guest_commit_pages(
+                state.memory.get(), reinterpret_cast<uintptr_t>(region),
+                committed) != 0) {
+        rottr_guest_release_region(state.memory.get(), region, 0);
+        return nullptr;
+    }
+    state.processRegions.push_back(region);
+    return region;
+}
+
+const char* stop_reason_name(rottr::X64StopReason reason) {
+    switch (reason) {
+        case rottr::X64StopReason::Halted: return "halted";
+        case rottr::X64StopReason::Returned: return "returned";
+        case rottr::X64StopReason::InstructionBudgetExceeded:
+            return "instruction budget exceeded";
+        case rottr::X64StopReason::InvalidMemory: return "invalid memory";
+        case rottr::X64StopReason::ReadOnlyMemory: return "read-only memory";
+        case rottr::X64StopReason::UnsupportedInstruction:
+            return "unsupported instruction";
+        case rottr::X64StopReason::InvalidCpuState: return "invalid CPU state";
+    }
+    return "unknown";
+}
+
+std::string attempt_guest_startup(GuestImageState& state,
+                                  rottr::PeImage* mainImage) {
+    constexpr size_t kStackSize = 1U << 20U;
+    constexpr size_t kPageSize = ROTTR_GUEST_PAGE_SIZE;
+    constexpr uint64_t kInstructionBudget = 20000;
+    const size_t tlsSlotCount =
+            std::max<size_t>(1, state.modules->moduleCount());
+    const size_t tlsVectorSize = tlsSlotCount * sizeof(uint64_t);
+
+    void* stack = allocate_guest_region(state, kStackSize);
+    void* teb = allocate_guest_region(state, kPageSize);
+    void* peb = allocate_guest_region(state, kPageSize);
+    void* tlsVector = allocate_guest_region(state, tlsVectorSize);
+    if (stack == nullptr || teb == nullptr || peb == nullptr ||
+        tlsVector == nullptr)
+        return "Guest process startup failed: could not allocate stack, PEB/TEB, or TLS vector.\n";
+
+    const uint64_t tebAddress = reinterpret_cast<uintptr_t>(teb);
+    const uint64_t pebAddress = reinterpret_cast<uintptr_t>(peb);
+    const uint64_t tlsAddress = reinterpret_cast<uintptr_t>(tlsVector);
+    if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
+                          &tebAddress, sizeof(tebAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x58U,
+                          &tlsAddress, sizeof(tlsAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x60U,
+                          &pebAddress, sizeof(pebAddress)) != 0 ||
+        !state.modules->initializeThreadTLS(
+                tlsAddress, tlsSlotCount, state.tlsBlocks))
+        return "Guest process startup failed: could not initialize TEB and static TLS.\n";
+
+    const uintptr_t guestBase =
+            reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));
+    rottr::X64GuestMemory guest{
+            guestBase,
+            static_cast<uint8_t*>(rottr_guest_base(state.memory.get())),
+            ROTTR_GUEST_DEFAULT_RANGE_SIZE, true, true};
+    rottr_cpu cpu{};
+    const uint64_t stackTop =
+            reinterpret_cast<uintptr_t>(stack) + kStackSize - sizeof(uint64_t);
+    rottr_cpu_reset(&cpu, mainImage->entryPoint(), stackTop);
+    cpu.gsBase = tebAddress;
+
+    if (!state.modules->callEntryPoints(cpu, guest))
+        return "Guest process startup stopped: a dependency TLS callback or "
+               "DllMain could not complete.\n";
+
+    const rottr::X64RunResult result =
+            rottr::runX64Backend(cpu, guest, kInstructionBudget);
+    const bool budgetExhausted =
+            result.instructionsExecuted >= kInstructionBudget;
+    std::string report =
+            "Guest entry attempt: executed " +
+            std::to_string(result.instructionsExecuted) +
+            " x86-64 instructions; stop reason=" +
+            std::string(stop_reason_name(result.reason)) + ", RIP=0x";
+    char rip[32];
+    std::snprintf(rip, sizeof(rip), "%llx",
+                  static_cast<unsigned long long>(cpu.rip));
+    report += rip;
+    if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
+        for (rottr::PeImage* image : state.modules->initializationOrder()) {
+            const std::string missing = image->missingImportAt(result.faultAddress);
+            if (!missing.empty()) {
+                report += ", unresolved import " + missing;
+                break;
+            }
+        }
+        if (!result.detail.empty()) report += "\n" + result.detail;
+    } else if (budgetExhausted ||
+               result.reason == rottr::X64StopReason::InstructionBudgetExceeded) {
+        report += " (instruction budget exhausted)";
+    } else if (result.reason == rottr::X64StopReason::Halted) {
+        report += " (guest executed HLT)";
+    } else if (result.reason == rottr::X64StopReason::InvalidMemory) {
+        report += ", fault address=0x";
+        std::snprintf(rip, sizeof(rip), "%llx",
+                      static_cast<unsigned long long>(result.faultAddress));
+        report += rip;
+    }
+    report += "\n";
+    return report;
+}
+
 }  // namespace
 
 extern "C" {
@@ -237,14 +350,6 @@ Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
     return env->NewStringUTF(status.c_str());
 }
 
-
-// Returns "1\n<report>" if the check passed, otherwise "0\n<report>". Report text is ASCII.
-JNIEXPORT jstring JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeInspectExe(JNIEnv* env, jclass, jint fd) {
-    bool passed = false;
-    const std::string text = inspect_fd(fd, passed);
-    return env->NewStringUTF(((passed ? "1\n" : "0\n") + text).c_str());
-}
 
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
@@ -355,8 +460,11 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
             if (shown == 8) break;
         }
         if (!storageFailure.empty()) report += storageFailure + "\n";
-        report += "Entry point not executed: imports, process startup, CPU coverage, "
-                  "and DirectX runtime are still incomplete.\n";
+        state->modules->setFileOpener({});
+        report += attempt_guest_startup(*state, mainImage);
+        report += "This is a bounded startup probe, not gameplay: unresolved imports, "
+                  "complete Windows process services, CPU coverage, and the D3D11/DXGI "
+                  "to Vulkan COM bridge are still incomplete.\n";
         LOGI("Guest PE images mapped=%zu imports=%zu unresolved=%zu",
              images.size(), importCount, unresolvedCount);
         {
