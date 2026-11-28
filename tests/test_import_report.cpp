@@ -35,7 +35,8 @@ std::vector<uint8_t> importFixture() {
     put<uint64_t>(builder.file, 0x1108, 0x2410U);
     put<uint64_t>(builder.file, 0x1110, 0x2420U);
     put<uint64_t>(builder.file, 0x1118, 0x8000000000000017ULL);  // ordinal 23
-    put<uint64_t>(builder.file, 0x1120, 0);
+    put<uint64_t>(builder.file, 0x1120, 0x2450U);
+    put<uint64_t>(builder.file, 0x1128, 0);
     // Hint/name entries at RVA 0x2400 -> raw 0x1400.
     put<uint16_t>(builder.file, 0x1400, 0);
     text(builder.file, 0x1402, "Sleep");
@@ -43,6 +44,8 @@ std::vector<uint8_t> importFixture() {
     text(builder.file, 0x1412, "GetSystemTime");
     put<uint16_t>(builder.file, 0x1420, 0);
     text(builder.file, 0x1422, "DefinitelyMissing");
+    put<uint16_t>(builder.file, 0x1450, 0);
+    text(builder.file, 0x1452, "SleepConditionVariableCS");
     builder.directory(1, 0x2000, 20);
     return builder.build();
 }
@@ -54,7 +57,7 @@ int main() {
     const std::vector<uint8_t> file = importFixture();
     const rottr::ImportReport report = rottr::buildImportReport(file.data(), file.size());
     if (!expect(report.ok(), "report must parse the import table")) return 1;
-    if (!expect(report.entries.size() == 4, "report must contain all four imports"))
+    if (!expect(report.entries.size() == 5, "report must contain all five imports"))
         return 1;
 
     const rottr::ImportEntry& sleep = report.entries[0];
@@ -68,6 +71,11 @@ int main() {
                     systemTime.status == rottr::ImportStatus::Tested,
                 "GetSystemTime must be classified tested"))
         return 1;
+    const rottr::ImportEntry& conditionWait = report.entries[4];
+    if (!expect(conditionWait.function.name == "SleepConditionVariableCS" &&
+                    conditionWait.status == rottr::ImportStatus::Tested,
+                "condition-variable APIs with regression coverage must be classified tested"))
+        return 1;
     const rottr::ImportEntry& missing = report.entries[2];
     if (!expect(missing.function.name == "DefinitelyMissing" &&
                     missing.status == rottr::ImportStatus::Missing,
@@ -78,7 +86,7 @@ int main() {
                     ordinal.status == rottr::ImportStatus::Missing,
                 "unknown ordinal import must be classified missing"))
         return 1;
-    if (!expect(report.tested == 2 && report.implemented == 0 &&
+    if (!expect(report.tested == 3 && report.implemented == 0 &&
                     report.missing == 2,
                 "report counts must match the classified imports"))
         return 1;

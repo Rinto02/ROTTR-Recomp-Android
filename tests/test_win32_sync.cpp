@@ -69,6 +69,22 @@ uint64_t host_ReleaseSRWLockExclusive(uint64_t lockPtr, uint64_t, uint64_t,
 uint64_t host_ReleaseSRWLockShared(uint64_t lockPtr, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t);
+uint64_t host_InitializeConditionVariable(uint64_t conditionPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t);
+uint64_t host_SleepConditionVariableCS(uint64_t conditionPtr, uint64_t csPtr,
+                                       uint64_t timeout, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t);
+uint64_t host_SleepConditionVariableSRW(uint64_t conditionPtr, uint64_t lockPtr,
+                                        uint64_t timeout, uint64_t flags,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t);
+uint64_t host_WakeConditionVariable(uint64_t conditionPtr, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t);
+uint64_t host_WakeAllConditionVariable(uint64_t conditionPtr, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t);
 }  // namespace rottr
 }
 
@@ -111,6 +127,99 @@ struct SrwTryResults {
     uint64_t shared = 0;
     uint64_t invalidRelease = 0;
 };
+
+struct ConditionWaitInfo {
+    uint64_t condition = 0;
+    uint64_t lock = 0;
+    std::atomic<int>* ready = nullptr;
+    uint64_t result = 0;
+    bool useSrw = false;
+    bool shared = false;
+};
+
+static void* conditionWaiter(void* arg) {
+    auto* info = static_cast<ConditionWaitInfo*>(arg);
+    if (info->useSrw) {
+        if (info->shared)
+            rottr::host_AcquireSRWLockShared(
+                    info->lock, 0, 0, 0, 0, 0, 0, 0);
+        else
+            rottr::host_AcquireSRWLockExclusive(
+                    info->lock, 0, 0, 0, 0, 0, 0, 0);
+    } else {
+        rottr::host_EnterCriticalSection(
+                info->lock, 0, 0, 0, 0, 0, 0, 0);
+    }
+    ++(*info->ready);
+    info->result = info->useSrw
+            ? rottr::host_SleepConditionVariableSRW(
+                      info->condition, info->lock, 1000,
+                      info->shared ? 1 : 0, 0, 0, 0, 0)
+            : rottr::host_SleepConditionVariableCS(
+                      info->condition, info->lock, 1000, 0, 0, 0, 0, 0);
+    if (info->useSrw) {
+        if (info->shared)
+            rottr::host_ReleaseSRWLockShared(
+                    info->lock, 0, 0, 0, 0, 0, 0, 0);
+        else
+            rottr::host_ReleaseSRWLockExclusive(
+                    info->lock, 0, 0, 0, 0, 0, 0, 0);
+    } else {
+        rottr::host_LeaveCriticalSection(
+                info->lock, 0, 0, 0, 0, 0, 0, 0);
+    }
+    return nullptr;
+}
+
+static bool runConditionWaitCase(uint64_t condition, uint64_t lock,
+                                 bool useSrw, bool shared, int waiterCount,
+                                 bool wakeAll) {
+    std::atomic<int> ready{0};
+    std::vector<ConditionWaitInfo> infos(static_cast<size_t>(waiterCount));
+    std::vector<pthread_t> threads(static_cast<size_t>(waiterCount));
+    for (int i = 0; i < waiterCount; ++i) {
+        infos[static_cast<size_t>(i)] = {
+                condition, lock, &ready, 0, useSrw, shared};
+        if (pthread_create(&threads[static_cast<size_t>(i)], nullptr,
+                           conditionWaiter,
+                           &infos[static_cast<size_t>(i)]) != 0)
+            return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(2);
+    while (ready.load() != waiterCount &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    if (ready.load() != waiterCount) return false;
+
+    if (useSrw) {
+        if (!rottr::host_AcquireSRWLockExclusive(
+                    lock, 0, 0, 0, 0, 0, 0, 0))
+            return false;
+        if (wakeAll)
+            rottr::host_WakeAllConditionVariable(
+                    condition, 0, 0, 0, 0, 0, 0, 0);
+        else
+            rottr::host_WakeConditionVariable(
+                    condition, 0, 0, 0, 0, 0, 0, 0);
+        rottr::host_ReleaseSRWLockExclusive(lock, 0, 0, 0, 0, 0, 0, 0);
+    } else {
+        if (!rottr::host_EnterCriticalSection(
+                    lock, 0, 0, 0, 0, 0, 0, 0))
+            return false;
+        if (wakeAll)
+            rottr::host_WakeAllConditionVariable(
+                    condition, 0, 0, 0, 0, 0, 0, 0);
+        else
+            rottr::host_WakeConditionVariable(
+                    condition, 0, 0, 0, 0, 0, 0, 0);
+        rottr::host_LeaveCriticalSection(lock, 0, 0, 0, 0, 0, 0, 0);
+    }
+    for (auto& thread : threads) pthread_join(thread, nullptr);
+    for (const auto& info : infos)
+        if (info.result != 1) return false;
+    return true;
+}
 
 static void* trySrwWhileExclusive(void* arg) {
     auto* results = static_cast<SrwTryResults*>(arg);
@@ -222,6 +331,51 @@ int main() {
     if (!expect(rottr::host_InitializeCriticalSection(g_cs, 0, 0, 0,
                                                       0, 0, 0, 0) != 0,
                 "InitializeCriticalSection for stress test must succeed"))
+        return 1;
+
+    // ---- Condition variables: timeout, critical sections, and SRW modes ----
+    constexpr uint64_t kConditionOne = 0x4000;
+    constexpr uint64_t kConditionAll = 0x4008;
+    constexpr uint64_t kConditionSrwExclusive = 0x4010;
+    constexpr uint64_t kConditionSrwShared = 0x4018;
+    if (!expect(rottr::host_InitializeConditionVariable(
+                        kConditionOne, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_InitializeConditionVariable(
+                                kConditionAll, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_InitializeConditionVariable(
+                                kConditionSrwExclusive, 0, 0, 0, 0, 0,
+                                0, 0) != 0 &&
+                        rottr::host_InitializeConditionVariable(
+                                kConditionSrwShared, 0, 0, 0, 0, 0,
+                                0, 0) != 0,
+                "InitializeConditionVariable must succeed"))
+        return 1;
+
+    rottr::host_EnterCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_EnterCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
+    const uint64_t timedWait = rottr::host_SleepConditionVariableCS(
+            kConditionOne, g_cs, 1, 0, 0, 0, 0, 0);
+    const uint64_t timeoutError =
+            rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    const uint64_t firstLeave =
+            rottr::host_LeaveCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
+    const uint64_t secondLeave =
+            rottr::host_LeaveCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(timedWait == 0 && timeoutError == 1460 &&
+                        firstLeave != 0 && secondLeave != 0,
+                "timed condition wait must report timeout and restore recursive CS ownership") ||
+        !expect(runConditionWaitCase(kConditionOne, g_cs, false, false, 1,
+                                     false),
+                "WakeConditionVariable must resume one CS waiter") ||
+        !expect(runConditionWaitCase(kConditionAll, g_cs, false, false, 2,
+                                     true),
+                "WakeAllConditionVariable must resume all CS waiters") ||
+        !expect(runConditionWaitCase(kConditionSrwExclusive, g_srwLock, true,
+                                     false, 1, false),
+                "condition waits must release and reacquire an exclusive SRW lock") ||
+        !expect(runConditionWaitCase(kConditionSrwShared, g_srwLock, true,
+                                     true, 2, true),
+                "condition waits must release and reacquire shared SRW locks"))
         return 1;
 
     constexpr uint64_t kWaitObject0 = 0;

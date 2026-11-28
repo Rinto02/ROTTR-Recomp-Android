@@ -30,6 +30,9 @@
 
 namespace rottr {
 
+extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+
 struct EventEntry;
 struct MutexEntry;
 struct SemEntry;
@@ -91,7 +94,19 @@ uint64_t allocFileHandle(const char* path, const char* mode) {
 }  // namespace
 
 // ---- Critical sections ----
-std::map<uint64_t, pthread_mutex_t*> g_criticalSections;
+struct CriticalSectionEntry {
+    pthread_mutex_t native{};
+    std::mutex stateMutex;
+    pthread_t owner{};
+    unsigned recursion = 0;
+    bool initialized = false;
+
+    ~CriticalSectionEntry() {
+        if (initialized) pthread_mutex_destroy(&native);
+    }
+};
+
+std::map<uint64_t, std::shared_ptr<CriticalSectionEntry>> g_criticalSections;
 std::mutex g_criticalSectionsMutex;
 
 // ---- Slim reader/writer locks ----
@@ -151,6 +166,103 @@ bool removeSharedOwner(SrwLockEntry& entry, pthread_t owner) {
         }
     }
     return false;
+}
+
+}  // namespace
+
+// ---- Condition variables ----
+struct ConditionVariableEntry {
+    pthread_mutex_t mutex{};
+    pthread_cond_t cond{};
+    bool mutexInitialized = false;
+    bool condInitialized = false;
+
+    ~ConditionVariableEntry() {
+        if (condInitialized) pthread_cond_destroy(&cond);
+        if (mutexInitialized) pthread_mutex_destroy(&mutex);
+    }
+};
+
+std::map<uint64_t, std::shared_ptr<ConditionVariableEntry>> g_conditionVariables;
+std::mutex g_conditionVariablesMutex;
+
+namespace {
+
+std::shared_ptr<ConditionVariableEntry> getConditionVariable(uint64_t address) {
+    if (address == 0) return {};
+    std::lock_guard<std::mutex> lock(g_conditionVariablesMutex);
+    auto& entry = g_conditionVariables[address];
+    if (!entry) {
+        entry = std::make_shared<ConditionVariableEntry>();
+        if (pthread_mutex_init(&entry->mutex, nullptr) != 0) {
+            entry.reset();
+            g_conditionVariables.erase(address);
+            return {};
+        }
+        entry->mutexInitialized = true;
+        if (pthread_cond_init(&entry->cond, nullptr) != 0) {
+            entry.reset();
+            g_conditionVariables.erase(address);
+            return {};
+        }
+        entry->condInitialized = true;
+    }
+    return entry;
+}
+
+bool waitCondition(const std::shared_ptr<ConditionVariableEntry>& condition,
+                   uint64_t timeout) {
+    int result = 0;
+    if (timeout == 0xffffffffULL) {
+        result = pthread_cond_wait(&condition->cond, &condition->mutex);
+    } else {
+        timespec deadline{};
+        if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return false;
+        deadline.tv_sec += static_cast<time_t>(timeout / 1000U);
+        deadline.tv_nsec += static_cast<long>(timeout % 1000U) * 1000000L;
+        if (deadline.tv_nsec >= 1000000000L) {
+            ++deadline.tv_sec;
+            deadline.tv_nsec -= 1000000000L;
+        }
+        result = pthread_cond_timedwait(&condition->cond, &condition->mutex,
+                                        &deadline);
+    }
+    if (result == ETIMEDOUT) {
+        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    if (result != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    return true;
+}
+
+bool releaseCriticalSectionForWait(
+        const std::shared_ptr<CriticalSectionEntry>& criticalSection,
+        unsigned& recursion) {
+    {
+        std::lock_guard<std::mutex> lock(criticalSection->stateMutex);
+        if (criticalSection->recursion == 0 ||
+            !pthread_equal(criticalSection->owner, pthread_self()))
+            return false;
+        recursion = criticalSection->recursion;
+        criticalSection->recursion = 0;
+        criticalSection->owner = pthread_t{};
+    }
+    for (unsigned i = 0; i < recursion; ++i)
+        if (pthread_mutex_unlock(&criticalSection->native) != 0) return false;
+    return true;
+}
+
+void reacquireCriticalSectionAfterWait(
+        const std::shared_ptr<CriticalSectionEntry>& criticalSection,
+        unsigned recursion) {
+    for (unsigned i = 0; i < recursion; ++i)
+        pthread_mutex_lock(&criticalSection->native);
+    std::lock_guard<std::mutex> lock(criticalSection->stateMutex);
+    criticalSection->owner = pthread_self();
+    criticalSection->recursion = recursion;
 }
 
 }  // namespace
@@ -959,10 +1071,20 @@ extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                                    uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
                                                    uint64_t) {
-    pthread_mutex_t* m = new pthread_mutex_t();
-    pthread_mutex_init(m, nullptr);
+    if (csPtr == 0) return 0;
+    auto entry = std::make_shared<CriticalSectionEntry>();
+    pthread_mutexattr_t attributes;
+    if (pthread_mutexattr_init(&attributes) != 0) return 0;
+    const int typeResult =
+            pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+    const int initResult = typeResult == 0
+            ? pthread_mutex_init(&entry->native, &attributes)
+            : typeResult;
+    pthread_mutexattr_destroy(&attributes);
+    if (initResult != 0) return 0;
+    entry->initialized = true;
     std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
-    g_criticalSections.emplace(csPtr, m);
+    if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) return 0;
     return 1;
 }
 
@@ -970,14 +1092,19 @@ extern "C" uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t) {
-    pthread_mutex_t* m = nullptr;
+    std::shared_ptr<CriticalSectionEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
         auto it = g_criticalSections.find(csPtr);
         if (it == g_criticalSections.end()) return 0;
-        m = it->second;
+        entry = it->second;
     }
-    pthread_mutex_lock(m);
+    if (pthread_mutex_lock(&entry->native) != 0) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0) entry->owner = pthread_self();
+        ++entry->recursion;
+    }
     return 1;
 }
 
@@ -985,14 +1112,21 @@ extern "C" uint64_t host_LeaveCriticalSection(uint64_t csPtr, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t) {
-    pthread_mutex_t* m = nullptr;
+    std::shared_ptr<CriticalSectionEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
         auto it = g_criticalSections.find(csPtr);
         if (it == g_criticalSections.end()) return 0;
-        m = it->second;
+        entry = it->second;
     }
-    pthread_mutex_unlock(m);
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0 ||
+            !pthread_equal(entry->owner, pthread_self()))
+            return 0;
+        if (--entry->recursion == 0) entry->owner = pthread_t{};
+    }
+    if (pthread_mutex_unlock(&entry->native) != 0) return 0;
     return 1;
 }
 
@@ -1003,10 +1137,99 @@ extern "C" uint64_t host_DeleteCriticalSection(uint64_t csPtr, uint64_t,
     std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
     auto it = g_criticalSections.find(csPtr);
     if (it == g_criticalSections.end()) return 0;
-    pthread_mutex_destroy(it->second);
-    delete it->second;
+    {
+        std::lock_guard<std::mutex> stateLock(it->second->stateMutex);
+        if (it->second->recursion != 0) return 0;
+    }
     g_criticalSections.erase(it);
     return 1;
+}
+
+extern "C" uint64_t host_InitializeConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    return getConditionVariable(conditionPtr) ? 1 : 0;
+}
+
+extern "C" uint64_t host_WakeConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition) return 0;
+    pthread_mutex_lock(&condition->mutex);
+    const int result = pthread_cond_signal(&condition->cond);
+    pthread_mutex_unlock(&condition->mutex);
+    return result == 0 ? 1 : 0;
+}
+
+extern "C" uint64_t host_WakeAllConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition) return 0;
+    pthread_mutex_lock(&condition->mutex);
+    const int result = pthread_cond_broadcast(&condition->cond);
+    pthread_mutex_unlock(&condition->mutex);
+    return result == 0 ? 1 : 0;
+}
+
+extern "C" uint64_t host_SleepConditionVariableCS(
+        uint64_t conditionPtr, uint64_t csPtr, uint64_t timeout,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    std::shared_ptr<CriticalSectionEntry> criticalSection;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        const auto it = g_criticalSections.find(csPtr);
+        if (it != g_criticalSections.end()) criticalSection = it->second;
+    }
+    if (!condition || !criticalSection) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    pthread_mutex_lock(&condition->mutex);
+    unsigned recursion = 0;
+    if (!releaseCriticalSectionForWait(criticalSection, recursion)) {
+        pthread_mutex_unlock(&condition->mutex);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool woke = waitCondition(condition, timeout);
+    pthread_mutex_unlock(&condition->mutex);
+    reacquireCriticalSectionAfterWait(criticalSection, recursion);
+    return woke ? 1 : 0;
+}
+
+extern "C" uint64_t host_SleepConditionVariableSRW(
+        uint64_t conditionPtr, uint64_t lockPtr, uint64_t timeout,
+        uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if ((flags & ~1ULL) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition || !getSrwLock(lockPtr)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool shared = (flags & 1U) != 0;
+    pthread_mutex_lock(&condition->mutex);
+    const uint64_t released = shared
+            ? host_ReleaseSRWLockShared(lockPtr, 0, 0, 0, 0, 0, 0, 0)
+            : host_ReleaseSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    if (!released) {
+        pthread_mutex_unlock(&condition->mutex);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool woke = waitCondition(condition, timeout);
+    pthread_mutex_unlock(&condition->mutex);
+    if (shared)
+        host_AcquireSRWLockShared(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    else
+        host_AcquireSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    return woke ? 1 : 0;
 }
 
 extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
@@ -1431,6 +1654,11 @@ void registerHostModules() {
         {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
         {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
         {"DeleteCriticalSection", reinterpret_cast<uint64_t>(&host_DeleteCriticalSection)},
+        {"InitializeConditionVariable", reinterpret_cast<uint64_t>(&host_InitializeConditionVariable)},
+        {"SleepConditionVariableCS", reinterpret_cast<uint64_t>(&host_SleepConditionVariableCS)},
+        {"SleepConditionVariableSRW", reinterpret_cast<uint64_t>(&host_SleepConditionVariableSRW)},
+        {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
+        {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
         {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
         {"SetEvent", reinterpret_cast<uint64_t>(&host_SetEvent)},
         {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
