@@ -230,6 +230,31 @@ private:
     Flow execBitScan(bool forward);
     Flow execString(StringKind kind, size_t size);
     Flow execCpuid();
+    Flow execAdcSbb(bool subtract);
+    Flow execNeg();
+    Flow execNot();
+    Flow execMul(bool signedMul, int operands);
+    Flow execDiv(bool signedDiv);
+    Flow execCbw();
+    Flow execBswap();
+    Flow execMovbe();
+    Flow execSetcc(ZydisMnemonic m);
+    Flow execCmovcc(ZydisMnemonic m);
+    Flow execLoop(bool condition);
+    Flow execJrcxz();
+    Flow execBt(ZydisMnemonic m);
+    Flow execPopcnt();
+    Flow execLzcnt();
+    Flow execTzcnt();
+    Flow execRolRor(bool rotateLeft, bool throughCarry);
+    Flow execShldShrd(bool shiftLeft);
+    Flow execUd2();
+    Flow execRdtscp();
+    Flow execLahfSahf(bool lahf);
+    Flow execFlagOps(ZydisMnemonic m);
+    Flow execEnter();
+    Flow execLeave();
+    Flow execPrefetch();
     Flow callHost(uint64_t target, uint64_t returnAddress);
 
     std::string formatUnsupported(const uint8_t* bytes, size_t length,
@@ -1034,6 +1059,725 @@ Executor::Flow Executor::execCpuid() {
     return Flow::Next;
 }
 
+// ---------------------------------------------------------------------------
+// B3 integer instruction families
+// ---------------------------------------------------------------------------
+
+Executor::Flow Executor::execAdcSbb(bool subtract) {
+    const ZydisDecodedOperand* ops = cur_.operands;
+    Loc dst, src;
+    if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+    const size_t size = dst.size;
+    const uint64_t mask = maskFor(size);
+    const uint64_t sign = signBitFor(size);
+    uint64_t a = 0, b = 0;
+    if (!load(dst, a) || !load(src, b)) return Flow::Fail;
+    a &= mask; b &= mask;
+    materialize();
+    const uint64_t cin = (cpu_.rflags & kFlagCarry) ? 1ULL : 0ULL;
+    unsigned __int128 wide = 0;
+    bool carry = false;
+    bool overflow = false;
+    uint64_t result = 0;
+    if (!subtract) {
+        wide = (unsigned __int128)a + b + cin;
+        result = static_cast<uint64_t>(wide) & mask;
+        carry = wide > mask;
+        overflow = (((a ^ result) & (b ^ result) & sign) != 0);
+    } else {
+        wide = (unsigned __int128)a - b - cin;
+        result = static_cast<uint64_t>(wide) & mask;
+        carry = (unsigned __int128)a < (unsigned __int128)b + cin;
+        overflow = (((a ^ b) & (a ^ result) & sign) != 0);
+    }
+    if (!store(dst, result)) return Flow::Fail;
+    uint64_t f = 0;
+    if (result == 0) f |= kFlagZero;
+    if ((result & sign) != 0) f |= kFlagSign;
+    if (parityEven(result)) f |= kFlagParity;
+    if (carry) f |= kFlagCarry;
+    if (overflow) f |= kFlagOverflow;
+    if (((a ^ b ^ result) & 0x10ULL) != 0) f |= kFlagAuxiliary;
+    cpu_.rflags = (cpu_.rflags & ~kArithmeticFlags) | f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execNeg() {
+    Loc dst;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    const size_t size = dst.size;
+    const uint64_t mask = maskFor(size);
+    const uint64_t sign = signBitFor(size);
+    uint64_t a = 0;
+    if (!load(dst, a)) return Flow::Fail;
+    a &= mask;
+    const uint64_t result = (0ULL - a) & mask;
+    if (!store(dst, result)) return Flow::Fail;
+    const bool carry = (a != 0);
+    const bool overflow = (a == sign);
+    uint64_t f = 0;
+    if (result == 0) f |= kFlagZero;
+    if ((result & sign) != 0) f |= kFlagSign;
+    if (parityEven(result)) f |= kFlagParity;
+    if (carry) f |= kFlagCarry;
+    if (overflow) f |= kFlagOverflow;
+    if ((a & 0x0fULL) != 0) f |= kFlagAuxiliary;
+    cpu_.rflags = (cpu_.rflags & ~kArithmeticFlags) | f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execNot() {
+    Loc dst;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    uint64_t a = 0;
+    if (!load(dst, a)) return Flow::Fail;
+    return store(dst, ~a & maskFor(dst.size)) ? Flow::Next : Flow::Fail;
+}
+
+Executor::Flow Executor::execMul(bool signedMul, int operands) {
+    const ZydisDecodedOperand* ops = cur_.operands;
+    // Simplified: handle common 1-operand MUL/IMUL using RAX accumulator.
+    Loc rmLoc;
+    if (!locate(ops[0], rmLoc)) return Flow::Fail;
+    uint64_t rm = 0;
+    if (!load(rmLoc, rm)) return Flow::Fail;
+    rm &= maskFor(rmLoc.size);
+    const size_t accSize = rmLoc.size;
+    const uint64_t accMask = maskFor(accSize);
+
+    if (operands == 1) {
+        uint64_t acc = cpu_.gpr[0] & accMask;
+        unsigned __int128 prod = 0;
+        if (signedMul) {
+            __int128 sa = signExtend(acc, accSize);
+            __int128 sb = signExtend(rm, accSize);
+            prod = (unsigned __int128)((__int128)sa * sb);
+        } else {
+            prod = (unsigned __int128)acc * rm;
+        }
+        const uint64_t low = static_cast<uint64_t>(prod) & accMask;
+        const uint64_t high = static_cast<uint64_t>(prod >> (accSize * 8U)) & accMask;
+        // store low to RAX (or AL/AX/EAX)
+        writeGpr(0, accSize, low);
+        if (accSize == 1) {
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xff00ULL) | ((high & 0xffULL) << 8); // AH
+        } else if (accSize == 2) {
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | (high & 0xffffULL); // DX
+        } else if (accSize == 4) {
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffffffULL) | (high & 0xffffffffULL); // EDX
+        } else {
+            cpu_.gpr[2] = high; // RDX
+        }
+        // flags
+        const bool cf = (high != (signedMul ? (low & signBitFor(accSize) ? accMask : 0) : 0));
+        materialize();
+        uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+        if (cf) f |= kFlagCarry | kFlagOverflow;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+
+    if (operands == 2) {
+        Loc dstLoc;
+        if (!locate(ops[0], dstLoc)) return Flow::Fail;
+        uint64_t dst = 0;
+        if (!load(dstLoc, dst)) return Flow::Fail;
+        dst &= maskFor(dstLoc.size);
+        const uint64_t src = rm & maskFor(dstLoc.size);
+        __int128 prod = signedMul ? (__int128)signExtend(dst, dstLoc.size) * (__int128)signExtend(src, dstLoc.size)
+                                 : (__int128)((unsigned __int128)dst * src);
+        const uint64_t result = static_cast<uint64_t>(prod) & maskFor(dstLoc.size);
+        const uint64_t high = static_cast<uint64_t>(prod >> (dstLoc.size * 8U)) & maskFor(dstLoc.size);
+        const bool overflow = (high != (signedMul && (result & signBitFor(dstLoc.size)) ? maskFor(dstLoc.size) : 0));
+        if (!store(dstLoc, result)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+        if (overflow) f |= kFlagCarry | kFlagOverflow;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+
+    if (operands == 3) {
+        Loc dstLoc;
+        if (!locate(ops[0], dstLoc)) return Flow::Fail;
+        uint64_t src1 = 0;
+        Loc srcLoc;
+        if (!locate(ops[1], srcLoc) || !load(srcLoc, src1)) return Flow::Fail;
+        src1 &= maskFor(dstLoc.size);
+        uint64_t imm = 0;
+        // third operand immediate
+        Loc immLoc;
+        // Zydis immediate is in ops[2].imm
+        imm = cur_.operands[2].imm.value;
+        imm &= maskFor(dstLoc.size);
+        __int128 prod = (__int128)signExtend(src1, dstLoc.size) * (__int128)signExtend(imm, dstLoc.size);
+        const uint64_t result = static_cast<uint64_t>(prod) & maskFor(dstLoc.size);
+        const uint64_t high = static_cast<uint64_t>(prod >> (dstLoc.size * 8U)) & maskFor(dstLoc.size);
+        const bool overflow = (high != (signedMul && (result & signBitFor(dstLoc.size)) ? maskFor(dstLoc.size) : 0));
+        if (!store(dstLoc, result)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+        if (overflow) f |= kFlagCarry | kFlagOverflow;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    return Flow::Fail;
+}
+
+Executor::Flow Executor::execDiv(bool signedDiv) {
+    const ZydisDecodedOperand* ops = cur_.operands;
+    Loc rmLoc;
+    if (!locate(ops[0], rmLoc)) return Flow::Fail;
+    uint64_t rm = 0;
+    if (!load(rmLoc, rm)) return Flow::Fail;
+    const size_t size = rmLoc.size;
+    const uint64_t mask = maskFor(size);
+    rm &= mask;
+    if (rm == 0) {
+        stop_ = X64StopReason::InvalidCpuState;
+        faultAddress_ = start_;
+        return Flow::Fail;
+    }
+    if (size == 1) {
+        const uint64_t dividend = cpu_.gpr[0] & 0xffffULL;
+        if (signedDiv) {
+            int16_t q = static_cast<int16_t>(dividend) / static_cast<int8_t>(rm);
+            uint8_t r = static_cast<int16_t>(dividend) % static_cast<int8_t>(rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (static_cast<uint8_t>(r) << 8) | static_cast<uint8_t>(q);
+        } else {
+            uint8_t q = static_cast<uint8_t>(dividend / rm);
+            uint8_t r = static_cast<uint8_t>(dividend % rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (r << 8) | q;
+        }
+        return Flow::Next;
+    }
+    if (size == 2) {
+        const uint64_t dividend = ((cpu_.gpr[2] & 0xffffULL) << 16) | (cpu_.gpr[0] & 0xffffULL);
+        if (signedDiv) {
+            int32_t q = static_cast<int32_t>(dividend) / static_cast<int16_t>(rm);
+            uint16_t r = static_cast<int32_t>(dividend) % static_cast<int16_t>(rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (q & 0xffffULL);
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | (r & 0xffffULL);
+        } else {
+            uint16_t q = static_cast<uint16_t>(dividend / rm);
+            uint16_t r = static_cast<uint16_t>(dividend % rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | q;
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | r;
+        }
+        return Flow::Next;
+    }
+    if (size == 4) {
+        const uint64_t dividend = ((cpu_.gpr[2] & 0xffffffffULL) << 32) | (cpu_.gpr[0] & 0xffffffffULL);
+        if (signedDiv) {
+            int64_t q = static_cast<int64_t>(dividend) / static_cast<int32_t>(rm);
+            uint32_t r = static_cast<int64_t>(dividend) % static_cast<int32_t>(rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffffffULL) | (static_cast<uint64_t>(q) & 0xffffffffULL);
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffffffULL) | (r & 0xffffffffULL);
+        } else {
+            uint32_t q = static_cast<uint32_t>(dividend / rm);
+            uint32_t r = static_cast<uint32_t>(dividend % rm);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffffffULL) | q;
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffffffULL) | r;
+        }
+        return Flow::Next;
+    }
+    // size 8
+    unsigned __int128 dividend = ((unsigned __int128)(cpu_.gpr[2]) << 64) | (cpu_.gpr[0]);
+    if (signedDiv) {
+        __int128 q = (__int128)dividend / (__int128)signExtend(rm, 8);
+        uint64_t r = (__int128)dividend % (__int128)signExtend(rm, 8);
+        cpu_.gpr[0] = static_cast<uint64_t>(q);
+        cpu_.gpr[2] = r;
+    } else {
+        uint64_t q = static_cast<uint64_t>(dividend / rm);
+        uint64_t r = static_cast<uint64_t>(dividend % rm);
+        cpu_.gpr[0] = q;
+        cpu_.gpr[2] = r;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execCbw() {
+    const ZydisMnemonic m = cur_.info.mnemonic;
+    if (m == ZYDIS_MNEMONIC_CBW) {
+        cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | signExtend(cpu_.gpr[0] & 0xffULL, 1);
+    } else if (m == ZYDIS_MNEMONIC_CWDE) {
+        cpu_.gpr[0] = signExtend(cpu_.gpr[0] & 0xffffULL, 2);
+    } else if (m == ZYDIS_MNEMONIC_CDQE) {
+        cpu_.gpr[0] = signExtend(cpu_.gpr[0] & 0xffffffffULL, 4);
+    } else if (m == ZYDIS_MNEMONIC_CWD) {
+        const uint64_t r = signExtend(cpu_.gpr[0] & 0xffffULL, 2);
+        cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | ((r >> 16) & 0xffffULL);
+    } else if (m == ZYDIS_MNEMONIC_CDQ) {
+        const uint64_t r = signExtend(cpu_.gpr[0] & 0xffffffffULL, 4);
+        cpu_.gpr[2] = (r >> 32) & 0xffffffffULL;
+        // keep upper bits? set full rdx
+        cpu_.gpr[2] = (cpu_.gpr[0] & (1ULL<<31)) ? 0xffffffff00000000ULL | (cpu_.gpr[2] & 0xffffffffULL) : (cpu_.gpr[2] & 0xffffffffULL);
+    } else if (m == ZYDIS_MNEMONIC_CQO) {
+        cpu_.gpr[2] = (cpu_.gpr[0] & (1ULL<<63)) ? ~0ULL : 0ULL;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execBswap() {
+    Loc dst;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    uint64_t v = 0;
+    if (!load(dst, v)) return Flow::Fail;
+    const size_t size = dst.size;
+    uint64_t r = 0;
+    if (size == 2) {
+        r = ((v & 0xffULL) << 8) | ((v >> 8) & 0xffULL);
+    } else if (size == 4) {
+        r = __builtin_bswap32(static_cast<uint32_t>(v));
+    } else if (size == 8) {
+        r = __builtin_bswap64(v);
+    } else {
+        return unsupported(), Flow::Fail;
+    }
+    return store(dst, r) ? Flow::Next : Flow::Fail;
+}
+
+Executor::Flow Executor::execMovbe() {
+    // MOVBE: load/store with byte swap
+    if (cur_.operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY) {
+        // store src to memory swapped
+        Loc src, dst;
+        if (!locate(cur_.operands[1], src) || !locate(cur_.operands[0], dst)) return Flow::Fail;
+        uint64_t v = 0;
+        if (!load(src, v)) return Flow::Fail;
+        // swap
+        uint64_t r = v;
+        if (dst.size == 2) r = ((v&0xff)<<8)|((v>>8)&0xff);
+        else if (dst.size == 4) r = __builtin_bswap32((uint32_t)v);
+        else if (dst.size == 8) r = __builtin_bswap64(v);
+        return store(dst, r) ? Flow::Next : Flow::Fail;
+    } else {
+        Loc dst, src;
+        if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+        uint64_t v = 0;
+        if (!load(src, v)) return Flow::Fail;
+        uint64_t r = v;
+        if (src.size == 2) r = ((v&0xff)<<8)|((v>>8)&0xff);
+        else if (src.size == 4) r = __builtin_bswap32((uint32_t)v);
+        else if (src.size == 8) r = __builtin_bswap64(v);
+        return store(dst, r) ? Flow::Next : Flow::Fail;
+    }
+}
+
+Executor::Flow Executor::execSetcc(ZydisMnemonic m) {
+    Loc dst;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    bool known = true;
+    // map setcc mnemonic to jcc condition by string? Use conditionTrue with corresponding Jcc?
+    // conditionTrue takes ZYDIS_MNEMONIC_J*; map.
+    ZydisMnemonic jcc = ZYDIS_MNEMONIC_JZ;
+    switch (m) {
+        case ZYDIS_MNEMONIC_SETO: jcc = ZYDIS_MNEMONIC_JO; break;
+        case ZYDIS_MNEMONIC_SETNO: jcc = ZYDIS_MNEMONIC_JNO; break;
+        case ZYDIS_MNEMONIC_SETB: jcc = ZYDIS_MNEMONIC_JB; break;
+        case ZYDIS_MNEMONIC_SETNB: jcc = ZYDIS_MNEMONIC_JNB; break;
+        case ZYDIS_MNEMONIC_SETZ: jcc = ZYDIS_MNEMONIC_JZ; break;
+        case ZYDIS_MNEMONIC_SETNZ: jcc = ZYDIS_MNEMONIC_JNZ; break;
+        case ZYDIS_MNEMONIC_SETBE: jcc = ZYDIS_MNEMONIC_JBE; break;
+        case ZYDIS_MNEMONIC_SETNBE: jcc = ZYDIS_MNEMONIC_JNBE; break;
+        case ZYDIS_MNEMONIC_SETS: jcc = ZYDIS_MNEMONIC_JS; break;
+        case ZYDIS_MNEMONIC_SETNS: jcc = ZYDIS_MNEMONIC_JNS; break;
+        case ZYDIS_MNEMONIC_SETP: jcc = ZYDIS_MNEMONIC_JP; break;
+        case ZYDIS_MNEMONIC_SETNP: jcc = ZYDIS_MNEMONIC_JNP; break;
+        case ZYDIS_MNEMONIC_SETL: jcc = ZYDIS_MNEMONIC_JL; break;
+        case ZYDIS_MNEMONIC_SETNL: jcc = ZYDIS_MNEMONIC_JNL; break;
+        case ZYDIS_MNEMONIC_SETLE: jcc = ZYDIS_MNEMONIC_JLE; break;
+        case ZYDIS_MNEMONIC_SETNLE: jcc = ZYDIS_MNEMONIC_JNLE; break;
+        default: break;
+    }
+    const bool cond = conditionTrue(jcc, known);
+    return store(dst, cond ? 1ULL : 0ULL) ? Flow::Next : Flow::Fail;
+}
+
+Executor::Flow Executor::execCmovcc(ZydisMnemonic m) {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+    ZydisMnemonic jcc = ZYDIS_MNEMONIC_JZ;
+    switch (m) {
+        case ZYDIS_MNEMONIC_CMOVO: jcc = ZYDIS_MNEMONIC_JO; break;
+        case ZYDIS_MNEMONIC_CMOVNO: jcc = ZYDIS_MNEMONIC_JNO; break;
+        case ZYDIS_MNEMONIC_CMOVB: jcc = ZYDIS_MNEMONIC_JB; break;
+        case ZYDIS_MNEMONIC_CMOVNB: jcc = ZYDIS_MNEMONIC_JNB; break;
+        case ZYDIS_MNEMONIC_CMOVZ: jcc = ZYDIS_MNEMONIC_JZ; break;
+        case ZYDIS_MNEMONIC_CMOVNZ: jcc = ZYDIS_MNEMONIC_JNZ; break;
+        case ZYDIS_MNEMONIC_CMOVBE: jcc = ZYDIS_MNEMONIC_JBE; break;
+        case ZYDIS_MNEMONIC_CMOVNBE: jcc = ZYDIS_MNEMONIC_JNBE; break;
+        case ZYDIS_MNEMONIC_CMOVS: jcc = ZYDIS_MNEMONIC_JS; break;
+        case ZYDIS_MNEMONIC_CMOVNS: jcc = ZYDIS_MNEMONIC_JNS; break;
+        case ZYDIS_MNEMONIC_CMOVP: jcc = ZYDIS_MNEMONIC_JP; break;
+        case ZYDIS_MNEMONIC_CMOVNP: jcc = ZYDIS_MNEMONIC_JNP; break;
+        case ZYDIS_MNEMONIC_CMOVL: jcc = ZYDIS_MNEMONIC_JL; break;
+        case ZYDIS_MNEMONIC_CMOVNL: jcc = ZYDIS_MNEMONIC_JNL; break;
+        case ZYDIS_MNEMONIC_CMOVLE: jcc = ZYDIS_MNEMONIC_JLE; break;
+        case ZYDIS_MNEMONIC_CMOVNLE: jcc = ZYDIS_MNEMONIC_JNLE; break;
+        default: break;
+    }
+    bool known = true;
+    if (conditionTrue(jcc, known)) {
+        uint64_t v = 0;
+        if (!load(src, v)) return Flow::Fail;
+        if (!store(dst, v)) return Flow::Fail;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execLoop(bool /*condition*/) {
+    // condition param unused; determine from mnemonic
+    const ZydisMnemonic m = cur_.info.mnemonic;
+    const bool checkZero = (m == ZYDIS_MNEMONIC_LOOPE || m == ZYDIS_MNEMONIC_LOOPNE);
+    uint64_t rcx = cpu_.gpr[1] & maskFor(8);
+    rcx = (rcx - 1) & maskFor(8);
+    cpu_.gpr[1] = (cpu_.gpr[1] & ~maskFor(8)) | (rcx & maskFor(8));
+    bool take = (rcx != 0);
+    if (checkZero) {
+        const bool zf = (flags() & kFlagZero) != 0;
+        if (m == ZYDIS_MNEMONIC_LOOPE) take = take && zf;
+        else take = take && !zf;
+    }
+    if (take) {
+        uint64_t target = 0;
+        if (!branchTarget(cur_.operands[0], target)) return Flow::Fail;
+        cpu_.rip = target;
+        return Flow::Jumped;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execJrcxz() {
+    if ((cpu_.gpr[1] & maskFor(8)) == 0) {
+        uint64_t target = 0;
+        if (!branchTarget(cur_.operands[0], target)) return Flow::Fail;
+        cpu_.rip = target;
+        return Flow::Jumped;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execBt(ZydisMnemonic m) {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    uint64_t bitBase = 0;
+    if (!load(dst, bitBase)) return Flow::Fail;
+    uint64_t bitIndex = 0;
+    if (cur_.info.operand_count_visible >= 2) {
+        if (!locate(cur_.operands[1], src) || !load(src, bitIndex)) return Flow::Fail;
+    }
+    const size_t size = dst.size;
+    const uint64_t mask = maskFor(size);
+    int64_t idx = static_cast<int64_t>(bitIndex);
+    // bit address calculation for memory operands
+    uint64_t memAddr = dst.addr;
+    if (dst.kind == Loc::Kind::Mem) {
+        const int64_t bitOffset = idx >> 3; // divide by 8
+        idx &= 7;
+        memAddr = dst.addr + bitOffset;
+        if (!inRange(memAddr, 1)) { memFault(memAddr); return Flow::Fail; }
+        uint8_t byte = 0;
+        if (!readMem(memAddr, &byte, 1)) { memFault(memAddr); return Flow::Fail; }
+        bitBase = byte;
+    } else {
+        idx &= (size * 8 - 1);
+    }
+    const bool cf = ((bitBase >> (idx & (size*8-1))) & 1ULL) != 0;
+    materialize();
+    if (cf) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+    if (m == ZYDIS_MNEMONIC_BTS || m == ZYDIS_MNEMONIC_BTR || m == ZYDIS_MNEMONIC_BTC) {
+        uint64_t bit = 1ULL << (idx & (size*8-1));
+        uint64_t newVal = bitBase;
+        if (m == ZYDIS_MNEMONIC_BTS) newVal |= bit;
+        else if (m == ZYDIS_MNEMONIC_BTR) newVal &= ~bit;
+        else newVal ^= bit;
+        if (dst.kind == Loc::Kind::Mem) {
+            uint8_t b = static_cast<uint8_t>(newVal & 0xffULL);
+            if (!writeMem(memAddr, &b, 1)) { memFault(memAddr); return Flow::Fail; }
+        } else {
+            if (!store(dst, newVal & mask)) return Flow::Fail;
+        }
+    }
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execPopcnt() {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+    uint64_t v = 0;
+    if (!load(src, v)) return Flow::Fail;
+    v &= maskFor(src.size);
+    const uint64_t c = static_cast<uint64_t>(__builtin_popcountll(v));
+    if (!store(dst, c)) return Flow::Fail;
+    materialize();
+    uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+    if (c == 0) f |= kFlagZero; else f &= ~kFlagZero;
+    f &= ~kFlagCarry; f &= ~kFlagOverflow;
+    cpu_.rflags = f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execLzcnt() {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+    uint64_t v = 0;
+    if (!load(src, v)) return Flow::Fail;
+    v &= maskFor(src.size);
+    uint64_t c = 0;
+    if (v == 0) c = src.size * 8;
+    else c = (src.size == 8) ? __builtin_clzll(v) : __builtin_clz((uint32_t)v) - (32 - (int)(src.size*8));
+    // simpler for 4 bytes:
+    if (src.size == 4) c = __builtin_clz((uint32_t)v);
+    if (src.size == 2) c = __builtin_clz((uint32_t)v) - 16;
+    if (src.size == 1) c = __builtin_clz((uint32_t)v) - 24;
+    if (!store(dst, c)) return Flow::Fail;
+    materialize();
+    uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+    if (v == 0) f |= kFlagZero; else f &= ~kFlagZero;
+    f &= ~kFlagCarry; f &= ~kFlagOverflow;
+    cpu_.rflags = f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execTzcnt() {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+    uint64_t v = 0;
+    if (!load(src, v)) return Flow::Fail;
+    v &= maskFor(src.size);
+    uint64_t c = 0;
+    if (v == 0) c = src.size * 8;
+    else c = __builtin_ctzll(v);
+    if (!store(dst, c)) return Flow::Fail;
+    materialize();
+    uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+    if (v == 0) f |= kFlagZero; else f &= ~kFlagZero;
+    f &= ~kFlagCarry; f &= ~kFlagOverflow;
+    cpu_.rflags = f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execRolRor(bool rotateLeft, bool throughCarry) {
+    Loc dst;
+    if (!locate(cur_.operands[0], dst)) return Flow::Fail;
+    const size_t size = dst.size;
+    const unsigned bits = static_cast<unsigned>(size * 8U);
+    const uint64_t mask = maskFor(size);
+    uint64_t count = 1;
+    if (cur_.info.operand_count_visible >= 2) {
+        Loc cloc;
+        if (!locate(cur_.operands[1], cloc) || !load(cloc, count)) return Flow::Fail;
+    }
+    count &= (size == 8 ? 63U : 31U);
+    uint64_t a = 0;
+    if (!load(dst, a)) return Flow::Fail;
+    a &= mask;
+    if (count == 0) {
+        // flags unchanged for zero count (except OF maybe)
+        return Flow::Next;
+    }
+    uint64_t result = 0;
+    materialize();
+    const bool cfOld = (cpu_.rflags & kFlagCarry) != 0;
+    if (throughCarry) {
+        const unsigned total = bits + 1;
+        uint64_t c = count % total;
+        // build (carry as high bit)
+        unsigned __int128 val = a;
+        if (cfOld) val |= (1ULL << bits);
+        if (rotateLeft) {
+            // rotate left through carry
+            uint64_t combined = (a << 1) | (cfOld ? 1ULL : 0ULL);
+            // general
+            result = a;
+            // use loop? simplify for common counts
+        }
+        // Fallback: implement via loop for correctness
+        result = a;
+        bool carry = cfOld;
+        for (unsigned i = 0; i < c; ++i) {
+            if (rotateLeft) {
+                bool newCarry = (result & (1ULL << (bits-1))) != 0;
+                result = ((result << 1) | (carry ? 1ULL : 0ULL)) & mask;
+                carry = newCarry;
+            } else {
+                bool newCarry = (result & 1ULL) != 0;
+                result = (result >> 1) | ((carry ? 1ULL : 0ULL) << (bits-1));
+                carry = newCarry;
+            }
+        }
+        materialize();
+        if (carry) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+        // OF for single rotate
+        if (count == 1) {
+            bool of = ((result >> (bits-1)) & 1ULL) != ((result >> (bits-2)) & 1ULL);
+            if (of) cpu_.rflags |= kFlagOverflow; else cpu_.rflags &= ~kFlagOverflow;
+        }
+    } else {
+        count %= bits;
+        if (count == 0) return Flow::Next;
+        if (rotateLeft) {
+            result = ((a << count) | (a >> (bits - count))) & mask;
+        } else {
+            result = ((a >> count) | (a << (bits - count))) & mask;
+        }
+        materialize();
+        const bool cf = (result & 1ULL) != 0; // for ROR, CF=MSB; approximated
+        // CF should be last bit rotated out; for ROL CF=LSB after rotate? set last rotated bit
+        if (rotateLeft) {
+            if ((a >> (bits - count)) & 1ULL) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+        } else {
+            if ((a >> (count - 1)) & 1ULL) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+        }
+        if (count == 1) {
+            bool of = ((result >> (bits-1)) & 1ULL) != ((result >> (bits-2)) & 1ULL);
+            // for rotate, OF = MSB xor CF (after)
+            of = ((result >> (bits-1)) & 1ULL) != ((cpu_.rflags & kFlagCarry) ? 1 : 0);
+            if (of) cpu_.rflags |= kFlagOverflow; else cpu_.rflags &= ~kFlagOverflow;
+        }
+    }
+    if (!store(dst, result)) return Flow::Fail;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execShldShrd(bool shiftLeft) {
+    Loc dst, src;
+    if (!locate(cur_.operands[0], dst) || !locate(cur_.operands[1], src)) return Flow::Fail;
+    const size_t size = dst.size;
+    const unsigned bits = static_cast<unsigned>(size * 8U);
+    const uint64_t mask = maskFor(size);
+    uint64_t count = 0;
+    if (cur_.info.operand_count_visible >= 3) {
+        // third operand may be immediate or register
+        if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value;
+        else {
+            Loc cloc;
+            if (!locate(cur_.operands[2], cloc) || !load(cloc, count)) return Flow::Fail;
+        }
+    }
+    count &= (size == 8 ? 63U : 31U);
+    if (count == 0) return Flow::Next;
+    uint64_t d = 0, s = 0;
+    if (!load(dst, d) || !load(src, s)) return Flow::Fail;
+    d &= mask; s &= mask;
+    uint64_t result = 0;
+    bool cf = false;
+    if (shiftLeft) {
+        result = (d << count) | (s >> (bits - count));
+        result &= mask;
+        cf = (d >> (bits - count)) & 1ULL;
+    } else {
+        result = (d >> count) | (s << (bits - count));
+        result &= mask;
+        cf = (d >> (count - 1)) & 1ULL;
+    }
+    if (!store(dst, result)) return Flow::Fail;
+    materialize();
+    if (cf) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+    // OF if count==1
+    if (count == 1) {
+        bool of = ((result >> (bits-1)) & 1ULL) != ((result >> (bits-2)) & 1ULL);
+        if (of) cpu_.rflags |= kFlagOverflow; else cpu_.rflags &= ~kFlagOverflow;
+    }
+    // SF,ZF,PF
+    uint64_t f = cpu_.rflags;
+    if (result == 0) f |= kFlagZero; else f &= ~kFlagZero;
+    if (result & signBitFor(size)) f |= kFlagSign; else f &= ~kFlagSign;
+    if (parityEven(result)) f |= kFlagParity; else f &= ~kFlagParity;
+    cpu_.rflags = f;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execUd2() {
+    stop_ = X64StopReason::UnsupportedInstruction;
+    faultAddress_ = start_;
+    return Flow::Fail;
+}
+
+Executor::Flow Executor::execRdtscp() {
+    const uint64_t tsc = nextTsc();
+    cpu_.gpr[0] = static_cast<uint32_t>(tsc);
+    cpu_.gpr[2] = static_cast<uint32_t>(tsc >> 32U);
+    cpu_.gpr[1] = 0; // TSC_AUX = 0
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execLahfSahf(bool lahf) {
+    if (lahf) {
+        materialize();
+        uint8_t ah = static_cast<uint8_t>((cpu_.rflags >> 8) & 0x05); // SF,ZF,AF,PF,CF into bits 7,6,4,2,0? 
+        // LAHF: AH = SF:ZF:0:AF:0:PF:1:CF (bit0 CF, bit2 PF, bit4 AF, bit6 ZF, bit7 SF)
+        uint64_t f = cpu_.rflags;
+        uint8_t v = 0;
+        if (f & kFlagCarry) v |= 0x01;
+        if (f & kFlagParity) v |= 0x04;
+        if (f & kFlagAuxiliary) v |= 0x10;
+        if (f & kFlagZero) v |= 0x40;
+        if (f & kFlagSign) v |= 0x80;
+        cpu_.gpr[0] = (cpu_.gpr[0] & ~0xff00ULL) | (static_cast<uint64_t>(v) << 8);
+    } else {
+        const uint8_t ah = static_cast<uint8_t>((cpu_.gpr[0] >> 8) & 0xffU);
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagParity | kFlagAuxiliary | kFlagZero | kFlagSign);
+        if (ah & 0x01) f |= kFlagCarry;
+        if (ah & 0x04) f |= kFlagParity;
+        if (ah & 0x10) f |= kFlagAuxiliary;
+        if (ah & 0x40) f |= kFlagZero;
+        if (ah & 0x80) f |= kFlagSign;
+        cpu_.rflags = f;
+    }
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execFlagOps(ZydisMnemonic m) {
+    materialize();
+    if (m == ZYDIS_MNEMONIC_CLC) cpu_.rflags &= ~kFlagCarry;
+    else if (m == ZYDIS_MNEMONIC_STC) cpu_.rflags |= kFlagCarry;
+    else if (m == ZYDIS_MNEMONIC_CMC) cpu_.rflags ^= kFlagCarry;
+    else if (m == ZYDIS_MNEMONIC_CLD) cpu_.rflags &= ~kFlagDirection;
+    else if (m == ZYDIS_MNEMONIC_STD) cpu_.rflags |= kFlagDirection;
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execEnter() {
+    uint64_t imm = 0;
+    if (cur_.info.operand_count_visible >= 1) imm = cur_.operands[0].imm.value;
+    const uint64_t rbp = cpu_.gpr[5];
+    const uint64_t rsp = cpu_.gpr[4] - 8;
+    if (!writeMem(rsp, &rbp, 8)) { memFault(rsp); return Flow::Fail; }
+    cpu_.gpr[5] = rsp;
+    cpu_.gpr[4] = rsp - (imm & 0xffffULL);
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execLeave() {
+    cpu_.gpr[4] = cpu_.gpr[5];
+    uint64_t val = 0;
+    if (!readMem(cpu_.gpr[4], &val, 8)) { memFault(cpu_.gpr[4]); return Flow::Fail; }
+    cpu_.gpr[5] = val;
+    cpu_.gpr[4] += 8;
+    return Flow::Next;
+}
+
+Executor::Flow Executor::execPrefetch() {
+    return Flow::Next;
+}
+
 Executor::Flow Executor::execute() {
     const ZydisDecodedInstruction& in = cur_.info;
     const bool defaultMap = in.opcode_map == ZYDIS_OPCODE_MAP_DEFAULT;
@@ -1151,6 +1895,104 @@ Executor::Flow Executor::execute() {
         case ZYDIS_MNEMONIC_SFENCE:
             std::atomic_thread_fence(std::memory_order_release);
             return Flow::Next;
+
+        case ZYDIS_MNEMONIC_ADC: return execAdcSbb(false);
+        case ZYDIS_MNEMONIC_SBB: return execAdcSbb(true);
+        case ZYDIS_MNEMONIC_NEG: return execNeg();
+        case ZYDIS_MNEMONIC_NOT: return execNot();
+        case ZYDIS_MNEMONIC_MUL: return execMul(false, 1);
+        case ZYDIS_MNEMONIC_IMUL: {
+            if (cur_.info.operand_count_visible >= 3) return execMul(true, 3);
+            if (cur_.info.operand_count_visible == 2) return execMul(true, 2);
+            return execMul(true, 1);
+        }
+        case ZYDIS_MNEMONIC_DIV: return execDiv(false);
+        case ZYDIS_MNEMONIC_IDIV: return execDiv(true);
+        case ZYDIS_MNEMONIC_CBW:
+        case ZYDIS_MNEMONIC_CWD:
+        case ZYDIS_MNEMONIC_CDQ:
+        case ZYDIS_MNEMONIC_CQO:
+        case ZYDIS_MNEMONIC_CWDE:
+        case ZYDIS_MNEMONIC_CDQE:
+            return execCbw();
+        case ZYDIS_MNEMONIC_BSWAP: return execBswap();
+        case ZYDIS_MNEMONIC_MOVBE: return execMovbe();
+        case ZYDIS_MNEMONIC_SETO:
+        case ZYDIS_MNEMONIC_SETNO:
+        case ZYDIS_MNEMONIC_SETB:
+        case ZYDIS_MNEMONIC_SETNB:
+        case ZYDIS_MNEMONIC_SETZ:
+        case ZYDIS_MNEMONIC_SETNZ:
+        case ZYDIS_MNEMONIC_SETBE:
+        case ZYDIS_MNEMONIC_SETNBE:
+        case ZYDIS_MNEMONIC_SETS:
+        case ZYDIS_MNEMONIC_SETNS:
+        case ZYDIS_MNEMONIC_SETP:
+        case ZYDIS_MNEMONIC_SETNP:
+        case ZYDIS_MNEMONIC_SETL:
+        case ZYDIS_MNEMONIC_SETNL:
+        case ZYDIS_MNEMONIC_SETLE:
+        case ZYDIS_MNEMONIC_SETNLE:
+            return execSetcc(in.mnemonic);
+        case ZYDIS_MNEMONIC_CMOVO:
+        case ZYDIS_MNEMONIC_CMOVNO:
+        case ZYDIS_MNEMONIC_CMOVB:
+        case ZYDIS_MNEMONIC_CMOVNB:
+        case ZYDIS_MNEMONIC_CMOVZ:
+        case ZYDIS_MNEMONIC_CMOVNZ:
+        case ZYDIS_MNEMONIC_CMOVBE:
+        case ZYDIS_MNEMONIC_CMOVNBE:
+        case ZYDIS_MNEMONIC_CMOVS:
+        case ZYDIS_MNEMONIC_CMOVNS:
+        case ZYDIS_MNEMONIC_CMOVP:
+        case ZYDIS_MNEMONIC_CMOVNP:
+        case ZYDIS_MNEMONIC_CMOVL:
+        case ZYDIS_MNEMONIC_CMOVNL:
+        case ZYDIS_MNEMONIC_CMOVLE:
+        case ZYDIS_MNEMONIC_CMOVNLE:
+            return execCmovcc(in.mnemonic);
+        case ZYDIS_MNEMONIC_LOOP:
+        case ZYDIS_MNEMONIC_LOOPE:
+        case ZYDIS_MNEMONIC_LOOPNE:
+            return execLoop(in.mnemonic == ZYDIS_MNEMONIC_LOOPE ||
+                            in.mnemonic == ZYDIS_MNEMONIC_LOOPNE);
+        case ZYDIS_MNEMONIC_JRCXZ: return execJrcxz();
+        case ZYDIS_MNEMONIC_BT:
+        case ZYDIS_MNEMONIC_BTS:
+        case ZYDIS_MNEMONIC_BTR:
+        case ZYDIS_MNEMONIC_BTC:
+            return execBt(in.mnemonic);
+        case ZYDIS_MNEMONIC_POPCNT: return execPopcnt();
+        case ZYDIS_MNEMONIC_LZCNT: return execLzcnt();
+        case ZYDIS_MNEMONIC_TZCNT: return execTzcnt();
+        case ZYDIS_MNEMONIC_ROL:
+        case ZYDIS_MNEMONIC_ROR:
+        case ZYDIS_MNEMONIC_RCL:
+        case ZYDIS_MNEMONIC_RCR:
+            return execRolRor(in.mnemonic == ZYDIS_MNEMONIC_ROL ||
+                              in.mnemonic == ZYDIS_MNEMONIC_RCL,
+                              in.mnemonic == ZYDIS_MNEMONIC_RCL ||
+                              in.mnemonic == ZYDIS_MNEMONIC_RCR);
+        case ZYDIS_MNEMONIC_SHLD:
+        case ZYDIS_MNEMONIC_SHRD:
+            return execShldShrd(in.mnemonic == ZYDIS_MNEMONIC_SHLD);
+        case ZYDIS_MNEMONIC_UD2: return execUd2();
+        case ZYDIS_MNEMONIC_RDTSCP: return execRdtscp();
+        case ZYDIS_MNEMONIC_LAHF: return execLahfSahf(true);
+        case ZYDIS_MNEMONIC_SAHF: return execLahfSahf(false);
+        case ZYDIS_MNEMONIC_CLC:
+        case ZYDIS_MNEMONIC_STC:
+        case ZYDIS_MNEMONIC_CMC:
+        case ZYDIS_MNEMONIC_CLD:
+        case ZYDIS_MNEMONIC_STD:
+            return execFlagOps(in.mnemonic);
+        case ZYDIS_MNEMONIC_ENTER: return execEnter();
+        case ZYDIS_MNEMONIC_LEAVE: return execLeave();
+        case ZYDIS_MNEMONIC_PREFETCHT0:
+        case ZYDIS_MNEMONIC_PREFETCHT1:
+        case ZYDIS_MNEMONIC_PREFETCHT2:
+        case ZYDIS_MNEMONIC_PREFETCHNTA:
+            return execPrefetch();
         default:
             break;
     }
