@@ -3045,6 +3045,11 @@ void registerWindowHostModule();
 void registerComHostModule();
 void registerNetHostModule();
 void registerSystemHostModule();
+// Provided by the Android-only graphics library (rottr_runtime). Weak so the
+// core (non-Android) build links without it.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak)) void registerD3dHostModules();
+#endif
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
@@ -3175,6 +3180,9 @@ void registerHostModules() {
     registerRegistryHostModule();
     registerWindowHostModule();
     registerUserHostModules();
+#if defined(__GNUC__) || defined(__clang__)
+    if (registerD3dHostModules != nullptr) registerD3dHostModules();
+#endif
     registerComHostModule();
     registerNetHostModule();
     registerSystemHostModule();
