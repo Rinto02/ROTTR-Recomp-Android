@@ -3,6 +3,7 @@ package com.rottr.recomp;
 import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 
 import java.io.ByteArrayOutputStream;
@@ -114,6 +115,65 @@ final class GameFolder {
                             throw new IOException("Selected folder contains more than "
                                     + MAX_CENSUS_FILES + " EXE/DLL files");
                     }
+                }
+            }
+        }
+    }
+
+    /** Opens a document URI and returns a detached native file descriptor, or -1. */
+    static int openFileDescriptor(ContentResolver resolver, String documentUri) {
+        try {
+            Uri uri = Uri.parse(documentUri);
+            ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r");
+            if (pfd == null) return -1;
+            return pfd.detachFd();
+        } catch (IOException e) {
+            LogUtils.e("ROTTR-GameFolder", "Could not open " + documentUri, e);
+            return -1;
+        }
+    }
+
+    /** Recursively indexes the selected folder tree into parallel string arrays. */
+    static String[] indexTree(ContentResolver resolver, Uri tree) throws IOException {
+        List<String> out = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        enumerateTree(resolver, tree, DocumentsContract.getTreeDocumentId(tree), "", 0, visited, out);
+        return out.toArray(new String[0]);
+    }
+
+    private static void enumerateTree(ContentResolver resolver, Uri tree, String documentId,
+                                      String parentPath, int depth, Set<String> visited,
+                                      List<String> out) throws IOException {
+        if (depth > MAX_FOLDER_DEPTH)
+            throw new IOException("Selected game folder exceeds the 64-level scan depth");
+        if (!visited.add(documentId)) return;
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId);
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE};
+        try (Cursor cursor = resolver.query(children, columns, null, null, null)) {
+            if (cursor == null)
+                throw new IOException("Android could not enumerate the selected game folder");
+            while (cursor.moveToNext()) {
+                String childId = cursor.getString(0);
+                String displayName = cursor.getString(1);
+                String mimeType = cursor.getString(2);
+                Long sizeValue = null;
+                int sizeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex))
+                    sizeValue = cursor.getLong(sizeIndex);
+                if (childId == null || displayName == null) continue;
+                String relativePath = parentPath.isEmpty()
+                        ? displayName : parentPath + "/" + displayName;
+                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType);
+                Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                out.add(relativePath);
+                out.add(file.toString());
+                out.add(sizeValue == null ? "0" : String.valueOf(sizeValue));
+                out.add(isDir ? "1" : "0");
+                if (isDir) {
+                    enumerateTree(resolver, tree, childId, relativePath, depth + 1, visited, out);
                 }
             }
         }

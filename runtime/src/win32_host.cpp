@@ -7,7 +7,7 @@
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/win32_host.h"
-
+#include "rottr/saf_fs.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -62,6 +62,8 @@ struct HandleEntry {
     bool readable = true;
     bool writable = false;
     FILE* file = nullptr;     // for file handles
+    int safFd = -1;           // for SAF-backed file handles
+    uint64_t safSize = 0;     // size for SAF-backed handles
     uint64_t offset = 0;      // current file offset
     std::string path;         // file path for handles backed by a file
 };
@@ -1026,6 +1028,31 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
         (access & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
     const char* mode = writable ? "r+b" : "rb";
 
+    if (rottr::saf_available()) {
+        uint64_t safSize = 0;
+        bool safIsDir = false;
+        if (rottr::saf_stat(path, safSize, safIsDir)) {
+            if (safIsDir) {
+                host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+                return static_cast<uint64_t>(-1);
+            }
+            int safFd = rottr::saf_open(path);
+            if (safFd >= 0) {
+                std::lock_guard<std::mutex> lock(g_handlesMutex);
+                uint64_t h = g_nextHandle += 4;
+                HandleEntry entry{};
+                entry.type = 1;
+                entry.readable = readable;
+                entry.writable = writable;
+                entry.safFd = safFd;
+                entry.safSize = safSize;
+                entry.path = path;
+                g_handles.emplace(h, std::move(entry));
+                return h;
+            }
+        }
+    }
+
     // Case-insensitive open: try exact path first, then scan directory.
     FILE* f = std::fopen(path, mode);
     if (f) {
@@ -1125,6 +1152,15 @@ extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
                                             uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0xffffffffULL;
+    if (rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(path, size, isDir)) {
+            uint32_t attributes = isDir ? 0x10U : 0x20U;
+            // read-only if not writable? keep simple
+            return attributes;
+        }
+    }
     struct stat status{};
     if (stat(path.c_str(), &status) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
@@ -1286,7 +1322,8 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
     }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
         return 0; // FALSE
     }
@@ -1306,6 +1343,24 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
         return 0;
     }
     HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        long got = rottr::saf_pread(e.safFd, destination,
+                                    static_cast<size_t>(bytesToRead), e.offset);
+        if (got < 0) {
+            host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        e.offset += static_cast<uint64_t>(got);
+        if (bytesReadOutput != nullptr) {
+            const uint32_t count = static_cast<uint32_t>(got);
+            std::memcpy(bytesReadOutput, &count, sizeof(count));
+        }
+        if (bytesToRead != 0 && got == 0) {
+            host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+            return 0;
+        }
+        return 1;
+    }
     if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
         fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
@@ -1335,7 +1390,8 @@ extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0; // FILE_TYPE_UNKNOWN
     }
@@ -1347,12 +1403,30 @@ extern "C" uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
                                      uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0xffffffffULL;
     }
+    HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        const uint64_t size = e.safSize;
+        if (highSizePtr) {
+            uint8_t* output = nullptr;
+            if (!callbackMemoryRange(highSizePtr, sizeof(uint32_t), true, output)) {
+                host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+                return 0xffffffffULL;
+            }
+            const uint32_t high = static_cast<uint32_t>(size >> 32);
+            std::memcpy(output, &high, sizeof(high));
+        } else if (size > 0xffffffffULL) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0xffffffffULL;
+        }
+        return static_cast<uint32_t>(size);
+    }
     struct stat status{};
-    if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
+    if (fstat(fileno(e.file), &status) != 0 || status.st_size < 0) {
         host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
         return 0xffffffffULL;
     }
@@ -1582,9 +1656,23 @@ extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
     (void)handle; (void)distance; (void)high; (void)method;
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file)
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0))
         return static_cast<uint64_t>(-1); // INVALID_SET_FILE_POINTER
     HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        int64_t dist = static_cast<int64_t>(distance) |
+                       (static_cast<int64_t>(high) << 32);
+        uint64_t newPos = e.offset;
+        switch (method) {
+            case 0: newPos = static_cast<uint64_t>(dist); break;
+            case 1: newPos = e.offset + static_cast<uint64_t>(dist); break;
+            case 2: newPos = e.safSize + static_cast<uint64_t>(dist); break;
+            default: return static_cast<uint64_t>(-1);
+        }
+        e.offset = newPos;
+        return newPos;
+    }
     // Combine high and low for 64-bit distance.
     int64_t dist = static_cast<int64_t>(distance) |
                    (static_cast<int64_t>(high) << 32);
@@ -1608,9 +1696,36 @@ extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
                                           uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0;
+    }
+    HandleEntry& e2 = it->second;
+    if (e2.safFd >= 0) {
+        uint8_t* output = nullptr;
+        if (newPositionPtr != 0 &&
+            !callbackMemoryRange(newPositionPtr, sizeof(int64_t), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        int64_t dist = 0;
+        std::memcpy(&dist, &distance, sizeof(dist));
+        uint64_t newPos = e2.offset;
+        switch (method) {
+            case 0: newPos = static_cast<uint64_t>(dist); break;
+            case 1: newPos = e2.offset + static_cast<uint64_t>(dist); break;
+            case 2: newPos = e2.safSize + static_cast<uint64_t>(dist); break;
+            default:
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+        }
+        e2.offset = newPos;
+        if (output != nullptr) {
+            const int64_t value = static_cast<int64_t>(newPos);
+            std::memcpy(output, &value, sizeof(value));
+        }
+        return 1;
     }
     uint8_t* output = nullptr;
     if (newPositionPtr != 0 &&
@@ -1657,6 +1772,10 @@ extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
 
 struct FindEntry {
     DIR* dir = nullptr;
+    std::vector<std::string> safEntries;
+    size_t safIndex = 0;
+    bool isSaf = false;
+    std::string parentPath;
     std::string currentName;
 };
 
@@ -1669,32 +1788,72 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
                                         uint64_t, uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(pathPtr);
     if (!path) return static_cast<uint64_t>(-1);
-    DIR* dir = opendir(path);
-    if (!dir) return static_cast<uint64_t>(-1);
+
+    bool useSaf = false;
+    std::vector<std::string> safNames;
+    if (rottr::saf_available()) {
+        uint64_t sz = 0; bool isDir = false;
+        if (rottr::saf_stat(path, sz, isDir) && isDir) {
+            useSaf = true;
+            safNames = rottr::saf_listdir(path);
+        }
+    }
+
+    DIR* dir = nullptr;
+    if (!useSaf) {
+        dir = opendir(path);
+        if (!dir) return static_cast<uint64_t>(-1);
+    }
+
     std::lock_guard<std::mutex> lock(g_findMutex);
     uint64_t h = g_nextFindHandle += 4;
-    g_findHandles.emplace(h, FindEntry{dir, {}});
-    // Read first entry directly (avoid calling FindNextFileA which would
-    // deadlock on g_findMutex). Skip "." and "..".
-    struct dirent* entry = readdir(dir);
-    while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
-                     std::strcmp(entry->d_name, "..") == 0))
-        entry = readdir(dir);
-    if (entry) {
-        FindEntry& fe = g_findHandles[h];
-        fe.currentName = entry->d_name;
-        if (findDataPtr) {
-            uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
-            uint32_t attrs = (entry->d_type == DT_DIR) ? 0x10u : 0x20u;
-            std::memcpy(fd, &attrs, 4);
-            std::memset(fd + 4, 0, 24);
-            std::memset(fd + 28, 0, 8);
-            size_t nameLen = fe.currentName.size();
-            std::memcpy(fd + 36, fe.currentName.c_str(),
-                        nameLen < 260 ? nameLen : 259);
-            fd[36 + (nameLen < 260 ? nameLen : 259)] = 0;
-            std::memset(fd + 296, 0, 14);
+    FindEntry fe{};
+    fe.dir = dir;
+    fe.isSaf = useSaf;
+    fe.safEntries = std::move(safNames);
+    fe.safIndex = 0;
+    fe.parentPath = path ? path : "";
+    g_findHandles.emplace(h, std::move(fe));
+
+    // Get first name.
+    std::string firstName;
+    bool firstIsDir = false;
+    if (useSaf) {
+        if (!g_findHandles[h].safEntries.empty()) {
+            firstName = g_findHandles[h].safEntries[g_findHandles[h].safIndex++];
+            // determine dir by stat
+            std::string childPath = std::string(path) + "/" + firstName;
+            uint64_t sz=0; bool isd=false;
+            if (rottr::saf_stat(childPath, sz, isd)) firstIsDir = isd;
         }
+    } else {
+        struct dirent* entry = readdir(dir);
+        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
+                         std::strcmp(entry->d_name, "..") == 0))
+            entry = readdir(dir);
+        if (entry) {
+            firstName = entry->d_name;
+            firstIsDir = (entry->d_type == DT_DIR);
+        }
+    }
+
+    if (firstName.empty()) {
+        // no entries; keep handle but FindNext returns 0
+        return h;
+    }
+    FindEntry& fref = g_findHandles[h];
+    fref.currentName = firstName;
+    if (findDataPtr) {
+        uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
+        uint32_t attrs = firstIsDir ? 0x10u : 0x20u;
+        std::memcpy(fd, &attrs, 4);
+        std::memset(fd + 4, 0, 24);
+        std::memset(fd + 28, 0, 8);
+        size_t nameLen = firstName.size();
+        std::memcpy(fd + 36, firstName.c_str(),
+                    nameLen < 260 ? nameLen : 259);
+        fd[36 + (nameLen < 260 ? nameLen : 259)] = 0;
+        std::memset(fd + 296, 0, 14);
     }
     return h;
 }
@@ -1706,28 +1865,37 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
     auto it = g_findHandles.find(handle);
     if (it == g_findHandles.end()) return 0;
     FindEntry& fe = it->second;
-    struct dirent* entry = readdir(fe.dir);
-    // Skip "." and ".." entries.
-    while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
-                     std::strcmp(entry->d_name, "..") == 0))
-        entry = readdir(fe.dir);
-    if (!entry) return 0; // no more entries
-    fe.currentName = entry->d_name;
+
+    std::string nextName;
+    bool nextIsDir = false;
+    if (fe.isSaf) {
+        if (fe.safIndex >= fe.safEntries.size()) return 0;
+        nextName = fe.safEntries[fe.safIndex++];
+        uint64_t sz = 0; bool isd = false;
+        std::string childPath = fe.parentPath + "/" + nextName;
+        if (rottr::saf_stat(childPath, sz, isd)) nextIsDir = isd;
+    } else {
+        struct dirent* entry = readdir(fe.dir);
+        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
+                         std::strcmp(entry->d_name, "..") == 0))
+            entry = readdir(fe.dir);
+        if (!entry) return 0;
+        nextName = entry->d_name;
+        nextIsDir = (entry->d_type == DT_DIR);
+    }
+
+    if (nextName.empty()) return 0;
+    fe.currentName = nextName;
     if (!findDataPtr) return 1;
     uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
-    // dwFileAttributes: FILE_ATTRIBUTE_DIRECTORY if dir, else FILE_ATTRIBUTE_ARCHIVE
-    uint32_t attrs = (entry->d_type == DT_DIR) ? 0x10u : 0x20u;
+    uint32_t attrs = nextIsDir ? 0x10u : 0x20u;
     std::memcpy(fd, &attrs, 4);
-    // ftCreationTime, ftLastAccessTime, ftLastWriteTime: 24 bytes zero
     std::memset(fd + 4, 0, 24);
-    // nFileSizeHigh (4), nFileSizeLow (4): zero
     std::memset(fd + 28, 0, 8);
-    // cFileName [260] at offset 36
-    size_t nameLen = fe.currentName.size();
-    std::memcpy(fd + 36, fe.currentName.c_str(),
+    size_t nameLen = nextName.size();
+    std::memcpy(fd + 36, nextName.c_str(),
                 nameLen < 260 ? nameLen : 259);
     fd[36 + (nameLen < 260 ? nameLen : 259)] = 0;
-    // cAlternateFileName [14] at offset 296: zero
     std::memset(fd + 296, 0, 14);
     return 1;
 }

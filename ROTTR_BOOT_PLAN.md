@@ -80,7 +80,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: replace the 20,000-instruction cap. Run the guest on its own thread with a large native stack. Every second log: instruction count, instructions per second, sampled RIP as `module!RVA`, number of live guest threads. Add a Stop button in the UI.
   - Done when: the run only ends by guest exit, fault, or Stop, and heartbeats appear in the log.
 
-- [ ] **A5. Fast SAF file layer (fixes the device-side stalls)**
+- [x] **A5. Fast SAF file layer (fixes the device-side stalls)**
   - Code: new `runtime/src/saf_fs.{h,cpp}` plus a JNI helper. Index the chosen folder tree once into an in-memory map (lowercased relative path → document URI, size, is-dir). Open files through `ContentResolver.openFileDescriptor` and keep the native fd. Read with `pread`. Support files larger than 4 GB. Provide case-insensitive lookup and directory listing from the index.
   - Done when: `CreateFileW/ReadFile/GetFileAttributes/FindFirstFile` on game paths never touch SAF after the index is built.
 
@@ -362,7 +362,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | A2 | DONE-CODE | 27fb21d | Lock-free API ring records named arguments/results and thread IDs; per-import counts feed the top 50; reports include 64 calls. Missing-import UD2 traps log UNIMPL name, args and caller module/RVA. |
 | A3 | DONE-CODE | b15b787 | Pinned Zydis 4.1.1 census decodes executable sections, inventories ISA/mnemonic support, local/host import resolution, and DLL strings. Analyze recursively enumerates SAF EXE/DLL files, writes census.json, and shows the top 40 unsupported mnemonics. Host and Android debug builds compile. |
 | A4 | DONE-CODE | same commit | Replaced the 20,000-instruction probe with unbounded execution on a dedicated 16 MiB pthread stack. Interpreter/translator poll Stop; Sleep and synchronization waits are interruptible. Heartbeats report count, IPS, module!RVA and guest-thread count. Boot screen includes Stop. Host and Android debug builds compile. |
-| A5 | TODO | | |
+| A5 | DONE-CODE | | Fast in-memory SAF tree index, fd-backed pread reads, case-insensitive lookup/listing; wired into nativeLoadGameImage and win32 file APIs. |
 | B1 | TODO | | |
 | B2 | TODO | | |
 | B3 | TODO | | |

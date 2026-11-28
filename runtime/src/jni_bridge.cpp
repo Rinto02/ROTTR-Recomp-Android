@@ -9,6 +9,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -30,7 +31,7 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/vulkan_renderer.h"
-#include "rottr/win32_host.h"
+#include "rottr/saf_fs.h"#include "rottr/win32_host.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -89,6 +90,7 @@ struct GuestModuleRegistryScope {
 };
 
 std::mutex g_guestImageMutex;
+JavaVM* g_jvm = nullptr;
 std::unique_ptr<GuestImageState> g_guestImage;
 uint64_t g_guestImageGeneration = 0;
 std::mutex g_guestExecutionMutex;
@@ -581,6 +583,98 @@ Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
 }
 
 
+static void build_saf_index(JNIEnv* env, jobject resolver, jobject tree) {
+    if (resolver == nullptr || tree == nullptr) return;
+    if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+    if (folderClass == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    const jmethodID indexMethod = env->GetStaticMethodID(
+            folderClass, "indexTree",
+            "(Landroid/content/ContentResolver;Landroid/net/Uri;)[Ljava/lang/String;");
+    if (indexMethod == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(folderClass);
+        return;
+    }
+    jobjectArray result = static_cast<jobjectArray>(
+            env->CallStaticObjectMethod(folderClass, indexMethod, resolver, tree));
+    if (env->ExceptionCheck() || result == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(folderClass);
+        return;
+    }
+    const jsize len = env->GetArrayLength(result);
+    rottr::saf_index_reset();
+    for (jsize i = 0; i + 3 < len; i += 4) {
+        auto rel = static_cast<jstring>(env->GetObjectArrayElement(result, i));
+        auto uri = static_cast<jstring>(env->GetObjectArrayElement(result, i + 1));
+        auto sizeStr = static_cast<jstring>(env->GetObjectArrayElement(result, i + 2));
+        auto isDirStr = static_cast<jstring>(env->GetObjectArrayElement(result, i + 3));
+        const char* relChars = rel ? env->GetStringUTFChars(rel, nullptr) : nullptr;
+        const char* uriChars = uri ? env->GetStringUTFChars(uri, nullptr) : nullptr;
+        const char* sizeChars = sizeStr ? env->GetStringUTFChars(sizeStr, nullptr) : nullptr;
+        const char* isDirChars = isDirStr ? env->GetStringUTFChars(isDirStr, nullptr) : nullptr;
+        std::string relS = relChars ? relChars : "";
+        std::string uriS = uriChars ? uriChars : "";
+        uint64_t size = 0;
+        if (sizeChars) size = std::strtoull(sizeChars, nullptr, 10);
+        bool isDir = isDirChars && std::string(isDirChars) == "1";
+        if (!relS.empty() && !uriS.empty())
+            rottr::saf_index_add(relS, uriS, size, isDir);
+        if (relChars) env->ReleaseStringUTFChars(rel, relChars);
+        if (uriChars) env->ReleaseStringUTFChars(uri, uriChars);
+        if (sizeChars) env->ReleaseStringUTFChars(sizeStr, sizeChars);
+        if (isDirChars) env->ReleaseStringUTFChars(isDirStr, isDirChars);
+        if (rel) env->DeleteLocalRef(rel);
+        if (uri) env->DeleteLocalRef(uri);
+        if (sizeStr) env->DeleteLocalRef(sizeStr);
+        if (isDirStr) env->DeleteLocalRef(isDirStr);
+    }
+    jobject globalResolver = env->NewGlobalRef(resolver);
+    rottr::saf_set_opener([globalResolver](const std::string& uri) -> int {
+        if (g_jvm == nullptr) return -1;
+        JNIEnv* e = nullptr;
+        bool attached = false;
+        if (g_jvm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
+            if (g_jvm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true;
+            else return -1;
+        }
+        if (e == nullptr) {
+            if (attached) g_jvm->DetachCurrentThread();
+            return -1;
+        }
+        int fd = -1;
+        jclass fc = e->FindClass("com/rottr/recomp/GameFolder");
+        if (fc) {
+            const jmethodID m = e->GetStaticMethodID(
+                    fc, "openFileDescriptor",
+                    "(Landroid/content/ContentResolver;Ljava/lang/String;)I");
+            if (m) {
+                jstring uriStr = e->NewStringUTF(uri.c_str());
+                fd = e->CallStaticIntMethod(fc, m, globalResolver, uriStr);
+                if (e->ExceptionCheck()) {
+                    e->ExceptionClear();
+                    fd = -1;
+                }
+                if (uriStr) e->DeleteLocalRef(uriStr);
+            }
+            e->DeleteLocalRef(fc);
+        }
+        if (attached) g_jvm->DetachCurrentThread();
+        return fd;
+    });
+    env->DeleteLocalRef(result);
+    env->DeleteLocalRef(folderClass);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeBuildSafIndex(JNIEnv* env, jclass, jobject resolver, jobject tree) {
+    build_saf_index(env, resolver, tree);
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
@@ -626,7 +720,9 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         if (resolver == nullptr || tree == nullptr)
             return failLoad("storage_unavailable",
                             "Game folder access is unavailable.");
-
+        if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+        build_saf_index(env, resolver, tree);
+        LOGI("SAF index built; entries available for fast file access");
         std::vector<uint8_t> executableBytes;
         std::string error;
         if (!read_fd(fd, executableBytes, error))
