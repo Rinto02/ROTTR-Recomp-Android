@@ -55,12 +55,20 @@ public final class NativeBridge {
                 : "0\nNative library unavailable\n";
     }
 
+    /** Decodes a supplied list of EXE/DLL files and returns a machine-readable census. */
+    public static String analyzeGameFiles(ContentResolver resolver, String[] files) {
+        if (!sNativeAvailable) throw new IllegalStateException("Native library unavailable");
+        return nativeAnalyzeGameFiles(resolver, files);
+    }
+
     public static void releaseGameImage() {
         if (sNativeAvailable) nativeReleaseGameImage();
     }
 
     private static native String nativeLoadGameImage(
             int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
+    private static native String nativeAnalyzeGameFiles(ContentResolver resolver,
+                                                        String[] files);
     private static native void nativeReleaseGameImage();
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);

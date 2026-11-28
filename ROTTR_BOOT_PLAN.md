@@ -72,7 +72,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: in `x64_bridge.cpp` add a lock-free ring buffer recording `module!function(args…) → return` plus thread ID. Add per-import call counters. Every `UNIMPL` trap logs name, args and caller `module!RVA`.
   - Done when: the report from A1 contains the last 64 calls and the top 50 most-called imports.
 
-- [ ] **A3. Static census tool (in-app "Analyze" button)**
+- [x] **A3. Static census tool (in-app "Analyze" button)**
   - Code: new `runtime/src/census.{h,cpp}` and an "Analyze" button on the launcher. Decode the whole `.text` of the EXE and every DLL with Zydis. Output `census.json`: (a) every distinct mnemonic and ISA extension with counts and whether the executor supports it, (b) every unresolved import across all modules, (c) every DLL name string found in `.rdata` and `.data` (to catch `LoadLibrary` targets such as `xinput1_4`, `d3d11`, `dxgi`, `xaudio2_9`, `mmdevapi`, `winhttp`, `bcrypt`, `dsound`).
   - Done when: pressing Analyze writes `census.json` and prints the top 40 unsupported mnemonics to the screen.
 
@@ -359,8 +359,8 @@ Rule for this phase: implement by group, in the order given. For each function u
 | Step | State (`TODO` / `DONE-CODE` / `BLOCKED(reason)`) | Commit | Note |
 |---|---|---|---|
 | A1 | DONE-CODE | 0988c48 | Host and Android compile; Play writes timestamped JSON and next_actions.txt, including guest state, stop/fault details, module/RVA, opcodes, registers, unresolved import traps, thread and Vulkan snapshots. Fatal native signals use a pre-opened report file. |
-| A2 | DONE-CODE | same commit | Lock-free API ring records named arguments/results and thread IDs; per-import counts feed the top 50; reports include 64 calls. Missing-import UD2 traps log UNIMPL name, args and caller module/RVA. |
-| A3 | TODO | | |
+| A2 | DONE-CODE | 27fb21d | Lock-free API ring records named arguments/results and thread IDs; per-import counts feed the top 50; reports include 64 calls. Missing-import UD2 traps log UNIMPL name, args and caller module/RVA. |
+| A3 | DONE-CODE | same commit | Pinned Zydis 4.1.1 census decodes executable sections, inventories ISA/mnemonic support, local/host import resolution, and DLL strings. Analyze recursively enumerates SAF EXE/DLL files, writes census.json, and shows the top 40 unsupported mnemonics. Host and Android debug builds compile. |
 | A4 | TODO | | |
 | A5 | TODO | | |
 | B1 | TODO | | |

@@ -47,6 +47,7 @@ struct TraceSymbol {
 };
 
 std::vector<std::unique_ptr<HostCallEntry>> g_hostCallProcs;
+std::once_flag g_hostModulesOnce;
 std::array<ApiCallSlot, kApiCallRingSize> g_apiCallRing{};
 std::array<TraceSymbol, kMaxTraceSymbols> g_traceSymbols{};
 std::array<std::atomic<uint64_t>, kMaxTraceSymbols> g_traceCallCounts{};
@@ -222,6 +223,10 @@ uint64_t resolveHostExport(const std::string& module, const std::string& name,
         }
     }
     return 0;
+}
+
+void ensureHostModulesRegistered() {
+    std::call_once(g_hostModulesOnce, [] { registerHostModules(); });
 }
 
 uint64_t addHostCallProc(HostProc proc, const std::string& module,

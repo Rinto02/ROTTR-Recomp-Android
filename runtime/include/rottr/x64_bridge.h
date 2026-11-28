@@ -49,6 +49,7 @@ uint64_t resolveHostExport(const std::string& module, const std::string& name,
 // Initialize host modules (Windows API implementations). Call once before
 // resolving imports.
 void registerHostModules();
+void ensureHostModulesRegistered();
 
 // Internal: access to host module registry (used by win32_host.cpp).
 std::mutex& hostModulesMutex();

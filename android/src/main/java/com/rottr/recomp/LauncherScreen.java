@@ -36,6 +36,7 @@ public final class LauncherScreen extends FrameLayout {
     public interface Listener {
         void onChooseGameFolder();
         void onPlay();
+        void onAnalyze();
         void onSettings();
         void onStorageCheck();
     }
@@ -129,6 +130,9 @@ public final class LauncherScreen extends FrameLayout {
         storageStatus = barItem(R.drawable.ic_storage, "STORAGE CHECK");
         storageStatus.setOnClickListener(v -> listener.onStorageCheck());
         bar.addView(storageStatus, wrap(0, 28));
+        TextView analyze = text("ANALYZE", 22, Color.WHITE, true);
+        analyze.setOnClickListener(v -> listener.onAnalyze());
+        bar.addView(analyze, wrap(0, 24));
 
         ImageView gear = new ImageView(activity);
         gear.setImageResource(R.drawable.ic_gear);

@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -23,6 +24,7 @@
 
 #include "rottr/guest_mem.h"
 #include "rottr/boot_report.h"
+#include "rottr/census.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_bridge.h"
@@ -604,6 +606,95 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         return failLoad("out_of_memory",
                         "Not enough memory to map the executable and dependencies.");
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
+        JNIEnv* env, jclass, jobject resolver, jobjectArray files) {
+    const auto throwIOException = [env](const std::string& message) {
+        jclass exceptionClass = env->FindClass("java/io/IOException");
+        if (exceptionClass != nullptr)
+            env->ThrowNew(exceptionClass, message.c_str());
+    };
+    if (resolver == nullptr || files == nullptr) {
+        throwIOException("Game folder access is unavailable.");
+        return nullptr;
+    }
+
+    jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+    if (folderClass == nullptr || env->ExceptionCheck()) return nullptr;
+    const jmethodID readMethod = env->GetStaticMethodID(
+            folderClass, "readDocument",
+            "(Landroid/content/ContentResolver;Ljava/lang/String;)[B");
+    if (readMethod == nullptr || env->ExceptionCheck()) {
+        env->DeleteLocalRef(folderClass);
+        return nullptr;
+    }
+
+    try {
+        const jsize fileCount = env->GetArrayLength(files);
+        if ((fileCount & 1) != 0) {
+            throwIOException("The game-folder file index is incomplete.");
+            return nullptr;
+        }
+        constexpr uint64_t kMaxCensusBytes = 2ULL * 1024 * 1024 * 1024;
+        uint64_t totalBytes = 0;
+        std::vector<rottr::CensusImage> images;
+        images.reserve(static_cast<size_t>(fileCount / 2));
+        for (jsize i = 0; i < fileCount; i += 2) {
+            auto nameObject = static_cast<jstring>(env->GetObjectArrayElement(files, i));
+            auto uriObject = static_cast<jstring>(env->GetObjectArrayElement(files, i + 1));
+            if (nameObject == nullptr || uriObject == nullptr || env->ExceptionCheck()) {
+                if (nameObject != nullptr) env->DeleteLocalRef(nameObject);
+                if (uriObject != nullptr) env->DeleteLocalRef(uriObject);
+                return nullptr;
+            }
+            const char* nameChars = env->GetStringUTFChars(nameObject, nullptr);
+            if (nameChars == nullptr || env->ExceptionCheck()) {
+                if (nameChars != nullptr) env->ReleaseStringUTFChars(nameObject, nameChars);
+                env->DeleteLocalRef(nameObject);
+                env->DeleteLocalRef(uriObject);
+                return nullptr;
+            }
+            rottr::CensusImage image;
+            image.name = nameChars;
+            jbyteArray contents = static_cast<jbyteArray>(
+                    env->CallStaticObjectMethod(folderClass, readMethod, resolver, uriObject));
+            env->ReleaseStringUTFChars(nameObject, nameChars);
+            env->DeleteLocalRef(nameObject);
+            env->DeleteLocalRef(uriObject);
+            if (env->ExceptionCheck()) {
+                return nullptr;
+            }
+            if (contents == nullptr) {
+                throwIOException("Could not read " + image.name);
+                return nullptr;
+            }
+            const jsize length = env->GetArrayLength(contents);
+            if (totalBytes > kMaxCensusBytes - static_cast<uint64_t>(length)) {
+                env->DeleteLocalRef(contents);
+                throwIOException("The EXE/DLL set exceeds the 2 GiB census memory limit.");
+                return nullptr;
+            }
+            totalBytes += static_cast<uint64_t>(length);
+            image.bytes.resize(static_cast<size_t>(length));
+            if (length != 0)
+                env->GetByteArrayRegion(contents, 0, length,
+                        reinterpret_cast<jbyte*>(image.bytes.data()));
+            env->DeleteLocalRef(contents);
+            if (env->ExceptionCheck()) {
+                return nullptr;
+            }
+            images.push_back(std::move(image));
+        }
+        const rottr::CensusResult result = rottr::analyzeCensus(images);
+        return env->NewStringUTF(result.json.c_str());
+    } catch (const std::bad_alloc&) {
+        throwIOException("Not enough memory to analyze the selected EXE/DLL files.");
+    } catch (const std::exception& error) {
+        throwIOException(std::string("Census failed: ") + error.what());
+    }
+    return nullptr;
 }
 
 JNIEXPORT void JNICALL

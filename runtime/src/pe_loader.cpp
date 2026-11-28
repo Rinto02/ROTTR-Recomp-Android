@@ -779,10 +779,7 @@ bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
                                             uint64_t& address,
                                             unsigned depth) {
     // Check host-registered modules first (Windows API implementations).
-    static std::once_flag hostModulesOnce;
-    std::call_once(hostModulesOnce, [] {
-        registerHostModules();
-    });
+    ensureHostModulesRegistered();
     if (uint64_t hostAddr = resolveHostExport(request.module, request.function,
                                               request.ordinal, request.byOrdinal)) {
         address = hostAddr;

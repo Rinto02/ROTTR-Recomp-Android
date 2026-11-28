@@ -5,6 +5,24 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(FetchContent)
+set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_MAN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_FEATURE_ENCODER OFF CACHE BOOL "" FORCE)
+set(ZYDIS_FEATURE_FORMATTER OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    zydis
+    GIT_REPOSITORY https://github.com/zyantific/zydis.git
+    GIT_TAG v4.1.1
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE TRUE
+)
+FetchContent_MakeAvailable(zydis)
+
 # Portable part: guest state, Remill helpers, Win32 stubs and runtime probes.
 add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/guest.c
@@ -18,6 +36,8 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_interpreter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_bridge.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/boot_report.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/census.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_inspect.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_window.cpp
@@ -33,6 +53,7 @@ add_library(rottr_core STATIC
 )
 target_include_directories(rottr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(rottr_core PUBLIC Zydis)
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(ANDROID)
@@ -67,7 +88,7 @@ if(ANDROID)
     add_library(rottr_android SHARED ${CMAKE_CURRENT_LIST_DIR}/runtime/src/android_main.cpp
                                        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/jni_bridge.cpp
                                        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/vk/vulkan_renderer.cpp
-                                       ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_inspect.cpp)
+    )
     target_include_directories(rottr_android PRIVATE ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
     target_link_libraries(rottr_android PRIVATE rottr_runtime android log OpenSLES vulkan aaudio)
     target_compile_options(rottr_android PRIVATE -Wall -Wextra -Werror)

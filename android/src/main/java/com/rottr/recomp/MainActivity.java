@@ -13,6 +13,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 /** Hosts the launcher and the boot screen. */
 public class MainActivity extends Activity {
     private static final String TAG = "ROTTR-MainActivity";
@@ -59,6 +61,7 @@ public class MainActivity extends Activity {
         launcher = new LauncherScreen(this, new LauncherScreen.Listener() {
             @Override public void onChooseGameFolder() { chooseGameFolder(); }
             @Override public void onPlay() { onPlayPressed(); }
+            @Override public void onAnalyze() { analyzeGameFolder(); }
             @Override public void onSettings() { showAppSettings(); }
             @Override public void onStorageCheck() { checkStorage(); }
         }, gameFolder);
@@ -107,6 +110,62 @@ public class MainActivity extends Activity {
             return;
         }
         showBootScreen();
+    }
+
+    private void analyzeGameFolder() {
+        if (gameFolder == null) {
+            new AlertDialog.Builder(this).setTitle("Select game folder")
+                    .setMessage("Choose the folder containing your legally obtained game data before analyzing it.")
+                    .setPositiveButton("Select folder", (d, w) -> chooseGameFolder())
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        final Uri folder = gameFolder;
+        new Thread(() -> {
+            try {
+                LogUtils.i(TAG, "Starting whole-folder PE census");
+                String[] files = GameFolder.listPeFiles(getContentResolver(), folder);
+                String json = NativeBridge.analyzeGameFiles(getContentResolver(), files);
+                java.io.File directory = LogUtils.getLogDirectory();
+                if (directory == null || (!directory.isDirectory() && !directory.mkdirs()))
+                    throw new java.io.IOException("Diagnostics directory is unavailable");
+                java.io.File output = new java.io.File(directory, "census.json");
+                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(output)) {
+                    stream.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    stream.getFD().sync();
+                }
+                JSONObject parsed = new JSONObject(json);
+                StringBuilder message = new StringBuilder()
+                        .append("PE images analyzed: ").append(parsed.optInt("images_analyzed"))
+                        .append("\nInstructions decoded: ")
+                        .append(parsed.optLong("instructions_decoded"))
+                        .append("\nUnresolved imports: ")
+                        .append(parsed.getJSONArray("unresolved_imports").length())
+                        .append("\n\nTop unsupported mnemonics:\n");
+                org.json.JSONArray top = parsed.getJSONArray("unsupported_mnemonics_top");
+                if (top.length() == 0) {
+                    message.append("None detected.\n");
+                } else {
+                    for (int i = 0; i < top.length(); i++) {
+                        JSONObject item = top.getJSONObject(i);
+                        message.append(item.getString("mnemonic")).append(" - ")
+                                .append(item.getLong("count")).append('\n');
+                    }
+                }
+                message.append("\nFull report: ").append(output.getAbsolutePath());
+                LogUtils.i(TAG, "PE census complete: files=" + files.length / 2
+                        + ", report=" + output.getAbsolutePath());
+                String result = message.toString();
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Game census")
+                        .setMessage(result).setPositiveButton("OK", null).show());
+            } catch (Exception error) {
+                LogUtils.exception("analyze selected game folder", error);
+                String message = "Could not analyze the selected game folder: "
+                        + error.getMessage();
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Census failed")
+                        .setMessage(message).setPositiveButton("OK", null).show());
+            }
+        }, "ROTTR-static-census").start();
     }
 
     private void showBootScreen() {
