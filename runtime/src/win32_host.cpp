@@ -79,6 +79,36 @@ extern "C" uint64_t host_UnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_RaiseFailFastException(uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t);
+// ---- C9 dynamic loading exports (defined later in this file) ----
+extern "C" uint64_t host_LoadLibraryExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FreeLibrary(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetModuleHandleExW(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t);
+extern "C" uint64_t host_DisableThreadLibraryCalls(uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t);
+extern "C" uint64_t host_AddDllDirectory(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetDllDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetDefaultDllDirectories(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_FindResourceA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FindResourceW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LoadResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LockResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
 struct EventEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
@@ -997,6 +1027,137 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image =
+            registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) {
+        g_lastError = 126;  // ERROR_MOD_NOT_FOUND
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;  // ERROR_DLL_INIT_FAILED
+        return 0;
+    }
+    return image->base();
+}
+extern "C" uint64_t host_FreeLibrary(uint64_t module, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    PeImage* image = registry == nullptr
+                             ? nullptr
+                             : registry->findModuleByBase(module);
+    if (image == nullptr) {
+        g_lastError = 6;  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu != nullptr && memory != nullptr)
+        registry->releaseModule(image, *cpu, *memory);
+    return 1;
+}
+extern "C" uint64_t host_GetModuleHandleExW(uint64_t flags, uint64_t namePtr,
+                                            uint64_t handlePtr, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t) {
+    (void)flags;
+    uint64_t base = 0;
+    if (namePtr == 0) {
+        PeModuleRegistry* registry = activeGuestModuleRegistry();
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) {
+            g_lastError = 6;
+            return 0;
+        }
+        base = image->base();
+    } else {
+        std::string name;
+        if (!copyGuestWideString(namePtr, name)) {
+            g_lastError = 87;
+            return 0;
+        }
+        const std::string normalized = normalizeHostModuleName(name);
+        if (hasRegisteredHostModule(normalized)) {
+            base = hostModuleHandle(normalized);
+        } else {
+            PeModuleRegistry* registry = activeGuestModuleRegistry();
+            PeImage* image =
+                    registry == nullptr ? nullptr : registry->findModule(name);
+            if (image == nullptr) {
+                g_lastError = 126;
+                return 0;
+            }
+            base = image->base();
+        }
+    }
+    if (handlePtr != 0)
+        rottr_guest_write(rottr_guest_default_mem(),
+                          static_cast<uintptr_t>(handlePtr), &base, sizeof(base));
+    return 1;
+}
+extern "C" uint64_t host_DisableThreadLibraryCalls(uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_AddDllDirectory(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    return 1;  // cosmetic: search order is fixed by the SAF index
+}
+extern "C" uint64_t host_SetDllDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_SetDefaultDllDirectories(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_FindResourceA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_FindResourceW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_LoadResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;  // ERROR_RESOURCE_DATA_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_LockResource(uint64_t res, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)res;
+    g_lastError = 1812;
+    return 0;
+}
+extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;
+    return 0;
+}
+extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;
+    return 0;
 }
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
                                       uint64_t allocType, uint64_t prot,
@@ -2911,6 +3072,19 @@ void registerHostModules() {
         {"LoadLibraryA", reinterpret_cast<uint64_t>(&host_LoadLibraryA)},
         {"LoadLibraryW", reinterpret_cast<uint64_t>(&host_LoadLibraryW)},
         {"LoadLibraryExW", reinterpret_cast<uint64_t>(&host_LoadLibraryExW)},
+        {"LoadLibraryExA", reinterpret_cast<uint64_t>(&host_LoadLibraryExA)},
+        {"FreeLibrary", reinterpret_cast<uint64_t>(&host_FreeLibrary)},
+        {"GetModuleHandleExW", reinterpret_cast<uint64_t>(&host_GetModuleHandleExW)},
+        {"DisableThreadLibraryCalls", reinterpret_cast<uint64_t>(&host_DisableThreadLibraryCalls)},
+        {"AddDllDirectory", reinterpret_cast<uint64_t>(&host_AddDllDirectory)},
+        {"SetDllDirectoryW", reinterpret_cast<uint64_t>(&host_SetDllDirectoryW)},
+        {"SetDefaultDllDirectories", reinterpret_cast<uint64_t>(&host_SetDefaultDllDirectories)},
+        {"FindResourceA", reinterpret_cast<uint64_t>(&host_FindResourceA)},
+        {"FindResourceW", reinterpret_cast<uint64_t>(&host_FindResourceW)},
+        {"LoadResource", reinterpret_cast<uint64_t>(&host_LoadResource)},
+        {"LockResource", reinterpret_cast<uint64_t>(&host_LockResource)},
+        {"SizeofResource", reinterpret_cast<uint64_t>(&host_SizeofResource)},
+        {"LoadStringW", reinterpret_cast<uint64_t>(&host_LoadStringW)},
         {"VirtualAlloc", reinterpret_cast<uint64_t>(&host_VirtualAlloc)},
         {"VirtualFree", reinterpret_cast<uint64_t>(&host_VirtualFree)},
         {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},

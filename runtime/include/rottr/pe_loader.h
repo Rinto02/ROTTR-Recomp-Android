@@ -236,6 +236,12 @@ public:
     std::vector<PeImage*> initializationOrder() const;
     int refCount(const std::string& name) const;
 
+    // FreeLibrary: decrement the module's reference count and, when it reaches
+    // zero, call DllMain(DLL_PROCESS_DETACH). Returns false if the image is
+    // unknown or the detach entry point faults.
+    bool releaseModule(PeImage* image, rottr_cpu& cpu,
+                       const X64GuestMemory& memory);
+
     // Step 16: Invoke a loaded module's TLS callbacks (DLL_PROCESS_ATTACH).
     // Returns false if any callback faults.
     bool runTlsCallbacks(PeImage* image, rottr_cpu& cpu,

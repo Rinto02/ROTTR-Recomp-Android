@@ -1302,6 +1302,24 @@ int PeModuleRegistry::refCount(const std::string& name) const {
     return module == nullptr ? 0 : module->refs;
 }
 
+bool PeModuleRegistry::releaseModule(PeImage* image, rottr_cpu& cpu,
+                                     const X64GuestMemory& memory) {
+    if (image == nullptr) return false;
+    Module* entry = nullptr;
+    for (Module& module : modules_) {
+        if (module.image.get() == image) {
+            entry = &module;
+            break;
+        }
+    }
+    if (entry == nullptr) return false;
+    if (entry->refs > 0) --entry->refs;
+    if (entry->refs > 0) return true;
+    if (!image->isDll()) return true;
+    uint64_t result = 0;
+    return image->callDllMain(cpu, memory, 0U, result);
+}
+
 std::string PeModuleRegistry::describe() const {
     std::string text = "Guest modules: " + std::to_string(modules_.size()) + "\n";
     for (const Module& module : modules_) {
