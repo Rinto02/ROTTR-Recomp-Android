@@ -374,8 +374,8 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B9 | BLOCKED(requires raiseGuestException integration; deferred to C8) | | |
 | B10 | BLOCKED(requires per-thread CPU state; deferred to H5) | | |
 | B11 | BLOCKED(requires page cache and fast paths; deferred to H1) | | |
-| C1 | TODO | | |
-| C2 | TODO | | |
+| C1 | DONE-CODE | | API-set resolver maps api-ms-win-crt-* to ucrtbase.dll, api-ms-win-core-*, ext-ms-win-* and related stubs to kernel32/kernelbase/user32/gdi32/advapi32/shlwapi/shell32/version/ws2_32. Aliasing retries import resolution under the real module name so api-ms-win imports bind to host implementations. |
+| C2 | DONE-CODE | | ntdll.dll exports: RtlCaptureContext/LookupFunctionEntry/VirtualUnwind/UnwindEx/AddFunctionTable/DeleteFunctionTable/CaptureStackBackTrace/GetVersion/InitUnicodeString/AllocateHeap/FreeHeap/ReAllocateHeap/SizeHeap/EnterCriticalSection/LeaveCriticalSection/TryEnterCriticalSection/InitializeSListHead/InterlockedPushEntrySList/InterlockedPopEntrySList/FlushSList plus NtQueryInformationProcess/Thread/SystemInformation/NtDelayExecution/NtYieldExecution/NtContinue/NtRaiseException/NtTerminateProcess/NtClose/NtWaitForSingleObject/NtSetEvent. kernelbase.dll registered as alias module. |
 | C3 | TODO | | |
 | C4 | TODO | | |
 | C5 | TODO | | |

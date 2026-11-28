@@ -102,7 +102,8 @@ std::atomic<bool> g_guestUserStopRequested{false};
 // SAF opener JNI cache. Resolved on the Java thread in build_saf_index, because
 // FindClass from a native worker thread cannot see application classes.
 std::mutex g_safJniMutex;
-jclass g_safFolderClass = nullptr;     // global ref to GameFolder
+jclass g_safFolderClass = nullptr;     // global ref to GameFolder (openFileDescriptor)
+jclass g_gameFolderClass = nullptr;    // global ref to GameFolder (indexTree)
 jmethodID g_safOpenMethod = nullptr;   // GameFolder.openFileDescriptor
 jobject g_safResolver = nullptr;       // global ref to the ContentResolver
 
