@@ -299,7 +299,8 @@ struct DecodedInstruction {
     uint8_t opcode = 0;
     size_t opSizeOverride = 8;
     unsigned repPrefix = 0;
-    bool segmentOverride = false;
+    bool hasSegmentOverride = false;
+    uint8_t segmentPrefix = 0;
     bool lockPrefix = false;
 };
 
@@ -310,8 +311,10 @@ bool decodePrefixesAndOpcode(Decoder& decoder,
 
     while (first == 0x64 || first == 0x65 || first == 0x66 ||
            first == 0xf0 || first == 0xf2 || first == 0xf3) {
-        if (first == 0x64 || first == 0x65)
-            instruction.segmentOverride = true;
+        if (first == 0x64 || first == 0x65) {
+            instruction.hasSegmentOverride = true;
+            instruction.segmentPrefix = first;
+        }
         else if (first == 0x66)
             instruction.opSizeOverride = 2;
         else if (first == 0xf0)
@@ -1206,7 +1209,9 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
 
         bool ripUpdated = false;
         X64StopReason stopReason = X64StopReason::UnsupportedInstruction;
-        uint64_t segBase = instruction.segmentOverride ? cpu.gsBase : 0;
+        uint64_t segBase = 0;
+        if (instruction.hasSegmentOverride)
+            segBase = instruction.segmentPrefix == 0x64 ? cpu.fsBase : cpu.gsBase;
         bool ok = executeInstruction(
                 cpu, memory, decoder, instruction.rex, instruction.opcode,
                 instruction.opSizeOverride, instruction.repPrefix, segBase,

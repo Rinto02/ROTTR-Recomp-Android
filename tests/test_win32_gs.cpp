@@ -102,6 +102,32 @@ int main() {
         }
     }
 
+    // ---- Test 4: fs:[0x30] uses fsBase, not gsBase ----
+    {
+        uint64_t fsValue = 0x42;
+        rottr_guest_write(memory, static_cast<uintptr_t>(base + 0x30),
+                          &fsValue, sizeof(fsValue));
+        const uint8_t prog[] = {0x64, 0x48, 0x8B, 0x04, 0x25,
+                                0x30, 0x00, 0x00, 0x00, 0xF4};
+        rottr_cpu cpu{};
+        rottr_cpu_reset(&cpu, base, base + 0x100000);
+        cpu.gsBase = base + 0x10000;
+        cpu.fsBase = base;
+        for (size_t i = 0; i < sizeof(prog); ++i)
+            rottr_guest_write(memory, static_cast<uintptr_t>(base + i),
+                              &prog[i], 1);
+
+        auto result = rottr::runX64Interpreter(cpu, guest, 16);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "fs:[0x30] must reach HLT") ||
+            !expect(cpu.gpr[0] == 0x42,
+                    "fs:[0x30] must use fsBase")) {
+            std::fprintf(stderr, "  rax=0x%llx expected 0x42\n",
+                         (unsigned long long)cpu.gpr[0]);
+            return 1;
+        }
+    }
+
     std::puts("OK");
     rottr_guest_release(memory);
     return 0;

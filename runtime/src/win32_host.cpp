@@ -54,6 +54,9 @@ struct HandleEntry {
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
+std::map<uint32_t, pthread_key_t> g_tlsKeys;
+std::mutex g_tlsKeysMutex;
+uint32_t g_nextTlsIndex = 1;
 
 uint64_t allocHandle(uint64_t type) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -1017,6 +1020,76 @@ extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
     return 1;
 }
 
+extern "C" uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    pthread_key_t key;
+    if (pthread_key_create(&key, nullptr) != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
+    const uint32_t index = g_nextTlsIndex++;
+    g_tlsKeys.emplace(index, key);
+    return index;
+}
+
+extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    pthread_key_t key;
+    {
+        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
+        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
+        if (found == g_tlsKeys.end()) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        key = found->second;
+    }
+    return reinterpret_cast<uint64_t>(pthread_getspecific(key));
+}
+
+extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    pthread_key_t key;
+    {
+        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
+        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
+        if (found == g_tlsKeys.end()) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        key = found->second;
+    }
+    if (pthread_setspecific(key,
+                            reinterpret_cast<const void*>(value)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    pthread_key_t key;
+    {
+        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
+        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
+        if (found == g_tlsKeys.end()) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        key = found->second;
+        g_tlsKeys.erase(found);
+    }
+    if (pthread_key_delete(key) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
 extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
                                           uint64_t maxCount, uint64_t name,
                                           uint64_t, uint64_t, uint64_t,
@@ -1147,6 +1220,10 @@ void registerHostModules() {
         {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
         {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
         {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
+        {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
+        {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
+        {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
+        {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());

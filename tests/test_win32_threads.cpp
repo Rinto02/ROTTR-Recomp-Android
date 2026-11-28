@@ -24,6 +24,14 @@ uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
 uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
                           uint64_t, uint64_t, uint64_t,
                           uint64_t, uint64_t);
+uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                       uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
+                      uint64_t, uint64_t, uint64_t, uint64_t);
 }  // namespace rottr
 }
 
@@ -47,6 +55,19 @@ static uint64_t threadProc(uint64_t param) {
 }
 
 int main() {
+    const uint64_t tlsIndex =
+            rottr::host_TlsAlloc(0, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(tlsIndex != static_cast<uint64_t>(-1),
+                "TlsAlloc must return a valid index"))
+        return 1;
+    if (!expect(rottr::host_TlsGetValue(tlsIndex, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        rottr::host_TlsSetValue(tlsIndex, 0x12345678, 0, 0,
+                                                0, 0, 0, 0) != 0 &&
+                        rottr::host_TlsGetValue(tlsIndex, 0, 0, 0, 0, 0, 0,
+                                                0) == 0x12345678,
+                "TLS value must be set and read in the calling thread"))
+        return 1;
+
     // ---- GetCurrentProcessId returns nonzero ----
     uint64_t pid = rottr::host_GetCurrentProcessId(0, 0, 0, 0, 0, 0, 0, 0);
     if (!expect(pid != 0, "GetCurrentProcessId must return nonzero"))
@@ -96,6 +117,10 @@ int main() {
             return 1;
         }
     }
+
+    if (!expect(rottr::host_TlsFree(tlsIndex, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "TlsFree must release the TLS slot"))
+        return 1;
 
     std::printf("OK (%d threads, counter=%d)\n", kThreads, g_threadCounter.load());
     return 0;
