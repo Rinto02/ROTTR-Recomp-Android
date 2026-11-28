@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cerrno>
+#include <cctype>
 #include <ctime>
 
 namespace rottr {
@@ -162,6 +163,43 @@ static void* threadTrampoline(void* arg) {
 
 // ---- Thread-local last error ----
 thread_local uint32_t g_lastError = 0;
+std::map<uint64_t, std::string> g_loadedHostModuleHandles;
+std::map<std::string, uint64_t> g_loadedHostModuleNames;
+std::mutex g_loadedHostModulesMutex;
+uint64_t g_nextHostModuleHandle = 0x6000000000000000ULL;
+
+std::string normalizeHostModuleName(const std::string& name) {
+    const size_t separator = name.find_last_of("/\\");
+    const size_t start = separator == std::string::npos ? 0 : separator + 1U;
+    std::string result;
+    result.reserve(name.size() - start + 4U);
+    for (size_t i = start; i < name.size(); ++i)
+        result.push_back(static_cast<char>(
+                std::tolower(static_cast<unsigned char>(name[i]))));
+    if (result.size() < 4U ||
+        result.compare(result.size() - 4U, 4U, ".dll") != 0)
+        result += ".dll";
+    return result;
+}
+
+bool hasRegisteredHostModule(const std::string& name) {
+    std::lock_guard<std::mutex> lock(hostModulesMutex());
+    for (const HostModule& module : hostModules()) {
+        if (normalizeHostModuleName(module.name) == name) return true;
+    }
+    return false;
+}
+
+uint64_t hostModuleHandle(const std::string& name) {
+    std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
+    const auto existing = g_loadedHostModuleNames.find(name);
+    if (existing != g_loadedHostModuleNames.end()) return existing->second;
+    const uint64_t handle = g_nextHostModuleHandle;
+    g_nextHostModuleHandle += 0x1000ULL;
+    g_loadedHostModuleNames.emplace(name, handle);
+    g_loadedHostModuleHandles.emplace(handle, name);
+    return handle;
+}
 
 // ---- Dummy heap object ----
 uint8_t g_heap[64] = {};
@@ -282,22 +320,62 @@ extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
-    (void)namePtr;
-    return 0; // not implemented
+    std::string name;
+    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (!hasRegisteredHostModule(normalized)) {
+        g_lastError = 126;
+        return 0;
+    }
+    return hostModuleHandle(normalized);
 }
 
 extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
-    (void)module; (void)procName;
-    return 0; // not implemented
+    std::string moduleName;
+    {
+        std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
+        const auto it = g_loadedHostModuleHandles.find(module);
+        if (it == g_loadedHostModuleHandles.end()) {
+            g_lastError = 6;
+            return 0;
+        }
+        moduleName = it->second;
+    }
+
+    uint64_t address = 0;
+    if (procName <= 0xffffU) {
+        address = resolveHostExport(moduleName, {}, static_cast<uint16_t>(procName), true);
+    } else {
+        std::string functionName;
+        if (!copyGuestString(procName, functionName)) {
+            g_lastError = 87;
+            return 0;
+        }
+        address = resolveHostExport(moduleName, functionName, 0, false);
+    }
+    if (address == 0) g_lastError = 127;
+    return address;
 }
 
 extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
-    (void)namePtr;
-    return 0; // not implemented
+    std::string name;
+    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (!hasRegisteredHostModule(normalized)) {
+        g_lastError = 126;
+        return 0;
+    }
+    return hostModuleHandle(normalized);
 }
 
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,

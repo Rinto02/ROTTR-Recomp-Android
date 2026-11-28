@@ -56,7 +56,8 @@ int main() {
     //   mov rax, <stackAddr>; hlt                   -> (just to use it)
     // Second program:
     //   mov rcx, 10; mov rdx, 20; mov r8, 30; mov r9, 40;
-    //   mov rax, <stackAddr>; push 100; call rax; hlt -> host_stack_arg(10,20,30,40,100) = 100
+    //   reserve shadow space and store arg #5; call rax; hlt
+    //   -> host_stack_arg(10,20,30,40,100) = 100
     constexpr std::size_t kCodeSize = 256;
     std::vector<uint8_t> code(kCodeSize, 0);
     std::size_t pc = 0;
@@ -78,6 +79,7 @@ int main() {
     // hlt
     emit(0xf4);
 
+    const std::size_t stackCallOffset = pc;
     // mov rcx, 10
     emit(0x48); emit(0xb9);
     for (int i = 0; i < 8; ++i) emit((uint8_t)(((uint64_t)10 >> (i * 8)) & 0xff));
@@ -90,13 +92,18 @@ int main() {
     // mov r9, 40
     emit(0x49); emit(0xb9);
     for (int i = 0; i < 8; ++i) emit((uint8_t)(((uint64_t)40 >> (i * 8)) & 0xff));
-    // push 100 (stack arg #5)
-    emit(0x6a); emit((uint8_t)100);
+    // sub rsp, 0x30 (shadow space, stack argument, and 16-byte alignment)
+    emit(0x48); emit(0x83); emit(0xec); emit(0x30);
+    // mov qword ptr [rsp + 0x20], 100 (fifth Windows x64 argument)
+    emit(0x48); emit(0xc7); emit(0x44); emit(0x24); emit(0x20);
+    emit(100); emit(0); emit(0); emit(0);
     // mov rax, stackAddr
     emit(0x48); emit(0xb8);
     for (int i = 0; i < 8; ++i) emit((uint8_t)((stackAddr >> (i * 8)) & 0xff));
     // call rax
     emit(0xff); emit(0xd0);
+    // add rsp, 0x30
+    emit(0x48); emit(0x83); emit(0xc4); emit(0x30);
     // hlt
     emit(0xf4);
 
@@ -112,6 +119,55 @@ int main() {
     rottr_guest_translate(mem, base, 4096, &r);
     guest.data = static_cast<uint8_t*>(r.host);
 
+    rottr::registerHostModules();
+    const uint64_t loadLibrary = rottr::resolveHostExport(
+            "kernel32.dll", "LoadLibraryA", 0, false);
+    const uint64_t getProcAddress = rottr::resolveHostExport(
+            "kernel32.dll", "GetProcAddress", 0, false);
+    const uint64_t getTickCount = rottr::resolveHostExport(
+            "KERNEL32.DLL", "GetTickCount", 0, false);
+    const uint64_t moduleNameAddress = base + 0x1000;
+    const uint64_t functionNameAddress = base + 0x1020;
+    const uint64_t missingModuleAddress = base + 0x1040;
+    const char moduleName[] = "KERNEL32.DLL";
+    const char functionName[] = "GetTickCount";
+    const char missingModuleName[] = "not-a-runtime.dll";
+    rottr_guest_write(mem, moduleNameAddress, moduleName, sizeof(moduleName));
+    rottr_guest_write(mem, functionNameAddress, functionName, sizeof(functionName));
+    rottr_guest_write(mem, missingModuleAddress, missingModuleName,
+                      sizeof(missingModuleName));
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.gpr[1] = moduleNameAddress;
+    uint64_t moduleHandle = 0;
+    if (!expect(loadLibrary != 0 && getProcAddress != 0 && getTickCount != 0 &&
+                rottr::callHostProc(loadLibrary, cpu, guest, moduleHandle),
+                "LoadLibraryA must resolve a registered Windows API module")) {
+        return 1;
+    }
+    cpu.gpr[1] = moduleHandle;
+    cpu.gpr[2] = functionNameAddress;
+    uint64_t dynamicProc = 0;
+    if (!expect(rottr::callHostProc(getProcAddress, cpu, guest, dynamicProc) &&
+                dynamicProc == getTickCount,
+                "GetProcAddress must return a callable host export address")) {
+        return 1;
+    }
+    cpu.gpr[1] = missingModuleAddress;
+    uint64_t missingHandle = 0;
+    if (!expect(rottr::callHostProc(loadLibrary, cpu, guest, missingHandle) &&
+                missingHandle == 0,
+                "LoadLibraryA must fail explicitly for an unregistered module")) {
+        return 1;
+    }
+    const uint64_t getLastError = rottr::resolveHostExport(
+            "kernel32.dll", "GetLastError", 0, false);
+    uint64_t lastError = 0;
+    if (!expect(rottr::callHostProc(getLastError, cpu, guest, lastError) &&
+                lastError == 126,
+                "failed dynamic module lookup must set ERROR_MOD_NOT_FOUND")) {
+        return 1;
+    }
+
     auto result = runX64ForTest(cpu, guest, 64);
     std::fprintf(stderr, "DEBUG: reason=%d rax=0x%llx rip=0x%llx executed=%llu\n",
             (int)result.reason,
@@ -122,6 +178,18 @@ int main() {
                 "guest-to-host bridge call must reach HLT") ||
         !expect(cpu.gpr[0] == 7, "host_add(3,4) must return 7 in RAX") ||
         !expect(result.instructionsExecuted > 0, "instructions must be counted")) {
+        return 1;
+    }
+
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.rip = base + stackCallOffset;
+    auto stackResult = runX64ForTest(cpu, guest, 64);
+    if (!expect(stackResult.reason == rottr::X64StopReason::Halted,
+                "Windows x64 stack-argument call must reach HLT") ||
+        !expect(cpu.gpr[0] == 100,
+                "fifth host argument must be read after return address and shadow space") ||
+        !expect(cpu.gpr[4] == base + 4096,
+                "host call must restore RSP before guest cleanup")) {
         return 1;
     }
 
@@ -140,10 +208,15 @@ int main() {
     // Set up CPU and invoke the guest callback via the bridge.
     rottr_cpu_reset(&cpu, base, base + 4096);
     cpu.gpr[4] = base + 0x3000; // stack
+    cpu.rip = base + 0x100;
+    cpu.gpr[3] = 0x12345678;
     uint64_t cbResult = 0;
     bool ok = rottr::callGuestProc(cbHandle, cpu, guest, 7, 8, 0, 0, cbResult);
     if (!expect(ok, "callGuestProc must succeed") ||
-        !expect(cbResult == 15, "guest callback 7+8 must return 15 in RAX")) {
+        !expect(cbResult == 15, "guest callback 7+8 must return 15 in RAX") ||
+        !expect(cpu.gpr[4] == base + 0x3000 && cpu.rip == base + 0x100 &&
+                cpu.gpr[3] == 0x12345678,
+                "host-to-guest callback must restore the caller CPU state")) {
         return 1;
     }
 

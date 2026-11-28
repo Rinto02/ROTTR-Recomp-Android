@@ -23,9 +23,9 @@ This file is the project status source of truth. Status describes code present i
 | PE inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection implemented; no PE loader |
 | x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime header and CMake test target | Limited subset implemented; host suite and native differential ADD/logic/compare tests pass. |
 | x86-64 → AArch64 DBT/JIT | Partial translator, block cache, and `runX64Backend` callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
-| Windows PE loader | No complete image mapper/relocator/TLS/import pipeline | Not started |
-| Windows API / NT layer | Some stubs and basic structures | Insufficient; not game compatible |
-| Guest DLL loading | No complete guest module/dependency loader | Not started |
+| Windows PE loader | `PeImage` section mapping, relocation, import/export, TLS and entry-callback paths | Partial; no complete process initialization |
+| Windows API / NT layer | Host export modules and tested API subsets | Partial; not game compatible |
+| Guest DLL loading | `PeModuleRegistry` dependency resolution, exports, forwarders and initialization ordering | Partial; `LoadLibraryA`/`GetProcAddress` resolve registered host modules only; dynamic guest DLL loading and game DLL coverage remain incomplete |
 | DXGI/Vulkan formats | Mapping and size helpers | Partial subset implemented |
 | D3D11 device/context | Resource/context abstractions and tests | Partial; DXVK Native selected but not integrated (ADR 0003) |
 | Vulkan resource backend | Buffers, images, uploads, copies, layout tracking | Partial primitives |
@@ -106,17 +106,17 @@ Next:
 
 ## M3 — PE loader and Windows compatibility
 
-**Status: NOT STARTED as a complete game runtime**
+**Status: PARTIAL loader and API foundations; complete game runtime NOT IMPLEMENTED**
 
 Required:
-- PE32+ section mapping, relocations, TLS and entry-point setup.
+- PE32+ section mapping, relocations, imports/exports, TLS and DLL entry callbacks are implemented in a limited loader.
+- A module registry resolves dependencies and forwarded exports, with cycle bounds and initialization ordering.
 - Guest virtual memory and process/thread lifecycle.
-- Import/export resolution and guest DLL loading.
 - Windows API/NT compatibility for the actual imported and dynamically resolved calls.
 - Correct synchronization, exceptions/unwinding, file mapping and I/O behavior.
 - Real dependency inventory and initialization traces.
 
-Existing PE inspection and Win32 stub files do not satisfy these requirements. No game DLL loading or Windows runtime compatibility is claimed.
+The loader and Win32 APIs remain partial and are not wired into a complete game process. `LoadLibraryA`/`GetProcAddress` handle registered host modules, but cannot load or query guest DLLs dynamically. No ROTTR DLL load or Windows runtime compatibility is claimed.
 
 ## M4 — D3D11-to-Vulkan graphics
 

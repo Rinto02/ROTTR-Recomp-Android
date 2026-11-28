@@ -36,6 +36,17 @@ static void addSingleExport(Builder& builder, uint32_t directoryRva,
     builder.directory(0, directoryRva, 0x400U);
 }
 
+static std::vector<uint8_t> buildForwarderDll(const char* exportName,
+                                              const char* forwarder) {
+    Builder builder(0x140000000ULL, 0x5000, 0x4000);
+    builder.dll(true);
+    builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    builder.section(".edata", 0x2000, 0x800, 0x600, 0x800, 0x40000040U);
+    addSingleExport(builder, 0x2000U, 0x600U, 0x2180U, exportName);
+    text(builder.file, 0x780U, forwarder);
+    return builder.build();
+}
+
 // Build "base.dll" exporting "BaseFunc" at RVA 0x1000.
 static std::vector<uint8_t> buildBaseDll() {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
@@ -62,7 +73,7 @@ static std::vector<uint8_t> buildDepDll() {
     put<uint32_t>(builder.file, 0x400, 0x2100U);   // lookup table RVA
     put<uint32_t>(builder.file, 0x40c, 0x2200U);   // DLL name RVA
     put<uint32_t>(builder.file, 0x410, 0x2300U);   // IAT RVA
-    text(builder.file, 0x600, "base.dll");          // DLL name at RVA 0x2200
+    text(builder.file, 0x600, "BaSe.DlL");          // DLL name at RVA 0x2200
     put<uint64_t>(builder.file, 0x500, 0x2400U);   // by-name thunk at RVA 0x2100
     put<uint64_t>(builder.file, 0x508, 0ULL);      // end of lookup table
     put<uint16_t>(builder.file, 0x800, 0U);        // hint at RVA 0x2400
@@ -147,33 +158,43 @@ int main() {
     std::vector<uint8_t> depDll = buildDepDll();
     std::vector<uint8_t> cycADll = buildCycADll();
     std::vector<uint8_t> cycBDll = buildCycBDll();
+    std::vector<uint8_t> forwardA = buildForwarderDll("FuncA", "forward_b.FuncB");
+    std::vector<uint8_t> forwardB = buildForwarderDll("FuncB", "forward_a.FuncA");
+    std::vector<uint8_t> malformedForwarder =
+            buildForwarderDll("BadOrdinal", "base.#65536");
     registry.setFileOpener([&](const std::string& name,
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "base.dll") { bytes = baseDll; return true; }
         if (name == "dep.dll") { bytes = depDll; return true; }
         if (name == "cyc_a.dll") { bytes = cycADll; return true; }
         if (name == "cyc_b.dll") { bytes = cycBDll; return true; }
+        if (name == "forward_a.dll") { bytes = forwardA; return true; }
+        if (name == "forward_b.dll") { bytes = forwardB; return true; }
+        if (name == "malformed_forwarder.dll") {
+            bytes = malformedForwarder;
+            return true;
+        }
         return false;
     });
 
-    // ---- Step 14a: Load base.dll ----
+    // ---- Step 14a: Load dep.dll and its mixed-case dependency ----
     std::string error;
-    rottr::PeImage* base = registry.loadModule("base.dll", &error);
-    if (!expect(base != nullptr, "base.dll must load")) {
-        std::fprintf(stderr, "  %s\n", error.c_str());
-        return 1;
-    }
-    if (!expect(registry.refCount("base.dll") == 1, "base.dll ref count must be 1"))
-        return 1;
-
-    // ---- Step 14b: Load dep.dll which imports base.dll ----
     rottr::PeImage* dep = registry.loadModule("dep.dll", &error);
     if (!expect(dep != nullptr, "dep.dll must load")) {
         std::fprintf(stderr, "  %s\n", error.c_str());
         return 1;
     }
+    rottr::PeImage* base = registry.findModule("base.dll");
+    if (!expect(base != nullptr, "mixed-case base.dll dependency must load"))
+        return 1;
+    if (!expect(registry.refCount("base.dll") == 1,
+                "base.dll must be referenced by dep.dll"))
+        return 1;
+    if (!expect(registry.loadModule("BASE.DLL", &error) == base,
+                "case-insensitive explicit load must reuse base.dll"))
+        return 1;
     if (!expect(registry.refCount("base.dll") == 2,
-                "base.dll ref count must be 2 after dep.dll imports it"))
+                "base.dll reference count must include explicit and dependent loads"))
         return 1;
     if (!expect(registry.findModule("base.dll") != nullptr,
                 "base.dll must be findable"))
@@ -199,6 +220,21 @@ int main() {
     if (!expect(cycB->missingImports().empty(),
                 "cyc_b.dll must resolve FuncA across the cycle"))
         return 1;
+
+    // Export-forwarder cycles and malformed forwarded ordinals must fail cleanly.
+    uint64_t forwardedAddress = 0;
+    rottr::PeImportRequest forwardRequest{
+            "forward_a.dll", "FuncA", 0, false, 0};
+    if (!expect(!registry.resolveImport(forwardRequest, forwardedAddress),
+                "cyclic export forwarders must terminate as unresolved")) {
+        return 1;
+    }
+    rottr::PeImportRequest malformedRequest{
+            "malformed_forwarder.dll", "BadOrdinal", 0, false, 0};
+    if (!expect(!registry.resolveImport(malformedRequest, forwardedAddress),
+                "out-of-range forwarded ordinals must fail without throwing")) {
+        return 1;
+    }
 
     // ---- Step 14d: Execute an EXE call through its DLL import ----
     std::vector<uint8_t> callingExe = buildCallingExe();

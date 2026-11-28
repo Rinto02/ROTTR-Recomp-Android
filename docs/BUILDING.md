@@ -43,6 +43,8 @@ The repository contains a limited, bounds-checked x86-64 interpreter and a parti
 
 `runX64Backend` selects the translator on AArch64 and the interpreter on other hosts. Guest callbacks (including PE TLS and DLL entry callbacks) use this dispatch. Unsupported translated operations use the existing interpreter fallback. Callback execution is bounded to one million guest instructions.
 
+The host bridge follows the Windows x64 register, shadow-space and stack-argument layout; callbacks reserve home space and restore caller CPU state. `LoadLibraryA`/`GetProcAddress` resolve registered host API modules, but do not load guest DLLs dynamically.
+
 The Android ARM64 build compiles this path, but it does not verify generated-code execution on a device. Translation coverage is partial, and there is no complete Windows process startup, API/runtime or DirectX COM implementation. `hasWindowsX64ExecutionBackend()` correctly remains false.
 
 ## Graphics compiler dependency

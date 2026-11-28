@@ -231,6 +231,8 @@ private:
     static std::string normalize(const std::string& name);
     Module* findModuleEntry(const std::string& name);
     const Module* findModuleEntry(const std::string& name) const;
+    bool resolveImportAtDepth(const PeImportRequest& request, uint64_t& address,
+                              unsigned depth);
     bool resolveExport(PeImage* image, const std::string& name, uint16_t ordinal,
                        bool byOrdinal, uint64_t& address, int depth);
 

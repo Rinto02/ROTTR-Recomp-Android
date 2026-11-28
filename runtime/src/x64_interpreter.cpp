@@ -213,6 +213,13 @@ uint64_t& reg(rottr_cpu& cpu, unsigned index) { return cpu.gpr[index & 15U]; }
     return writeGuest(memory, operand.address, &value, size);
 }
 
+int64_t signedValue(uint64_t value, size_t size) {
+    if (size == 1) return static_cast<int8_t>(value);
+    if (size == 2) return static_cast<int16_t>(value);
+    if (size == 4) return static_cast<int32_t>(value);
+    return static_cast<int64_t>(value);
+}
+
 uint8_t parityTable[256];
 bool parityInitialized = false;
 
@@ -259,15 +266,18 @@ void updateArithmeticFlags(rottr_cpu& cpu, uint64_t result, uint64_t operand1,
     if (computeParity(result, size)) cpu.rflags |= kFlagParity;
 
     if (sub) {
-        if (operand2 > operand1) cpu.rflags |= kFlagCarry;
+        if ((operand1 & mask) < (operand2 & mask)) cpu.rflags |= kFlagCarry;
         uint64_t aflags = operand1 ^ operand2 ^ result;
         if (aflags & (1ULL << 4)) cpu.rflags |= kFlagAuxiliary;
         if ((operand1 ^ operand2) & (1ULL << (size * 8 - 1)) &&
             (operand1 ^ result) & (1ULL << (size * 8 - 1)))
             cpu.rflags |= kFlagOverflow;
     } else {
-        uint64_t sum = operand1 + operand2;
-        if (sum < operand1) cpu.rflags |= kFlagCarry;
+        const uint64_t lhs = operand1 & mask;
+        const uint64_t rhs = operand2 & mask;
+        const uint64_t sum = lhs + rhs;
+        if ((size == 8 && sum < lhs) || (size < 8 && sum > mask))
+            cpu.rflags |= kFlagCarry;
         uint64_t aflags = operand1 ^ operand2 ^ result;
         if (aflags & (1ULL << 4)) cpu.rflags |= kFlagAuxiliary;
         const uint64_t signBit = 1ULL << (size * 8 - 1);
@@ -283,7 +293,7 @@ void updateLogicalFlags(rottr_cpu& cpu, uint64_t result, size_t size) {
     result &= mask;
     cpu.rflags &= ~(kFlagCarry | kFlagOverflow | kFlagAuxiliary | kArithmeticFlags);
     if (result == 0) cpu.rflags |= kFlagZero;
-    if (static_cast<int64_t>(static_cast<intptr_t>(result)) < 0) cpu.rflags |= kFlagSign;
+    if ((result & (1ULL << (size * 8 - 1))) != 0) cpu.rflags |= kFlagSign;
     if (computeParity(result, size)) cpu.rflags |= kFlagParity;
 }
 
@@ -346,11 +356,11 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
     ripUpdated = false;
     stopReason = X64StopReason::InvalidMemory;
     const bool rexW = rex.w;
-    const size_t opSize = rexW ? 8 : (opSizeOverride == 2 ? 2 : 8);
+    const size_t opSize = rexW ? 8 : (opSizeOverride == 2 ? 2 : 4);
 
     // ---- MOV: B0+r (mov r8, imm8) ----
     if (opcode >= 0xb0 && opcode <= 0xb7) {
-        unsigned regIndex = (opcode & 7) | (rex.r << 3);
+        unsigned regIndex = (opcode & 7) | (rex.b << 3);
         uint8_t v = 0;
         if (!decoder.immediate(v)) return false;
         reg(cpu, regIndex) = (reg(cpu, regIndex) & ~0xffULL) | static_cast<uint64_t>(v);
@@ -359,7 +369,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
 
     // ---- MOV: B8+r (mov r64/r32, imm) ----
     if (opcode >= 0xb8 && opcode <= 0xbf) {
-        unsigned regIndex = (opcode & 7) | (rex.r << 3);
+        unsigned regIndex = (opcode & 7) | (rex.b << 3);
         if (rexW) {
             uint64_t v = 0;
             if (!decoder.immediate(v)) return false;
@@ -391,8 +401,20 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         uint64_t src = 0;
         if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        reg(cpu, dstReg) = src;
-        return true;
+        return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                 opSize, src);
+    }
+
+    // ---- LEA: 8D /r (load effective address) ----
+    if (opcode == 0x8d) {
+        uint8_t modrm = 0;
+        if (!decoder.byte(modrm) || (modrm >> 6U) == 3U) return false;
+        RmOperand address;
+        if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, address))
+            return false;
+        const unsigned dstReg = ((modrm >> 3U) & 7U) | (rex.r << 3U);
+        return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                 opSize, address.address);
     }
 
     // ---- XCHG: 86 /r (xchg r/m8, r8), 87 /r (xchg r/m, r) ----
@@ -502,13 +524,15 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
             RmOperand rm;
             if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
             uint64_t target = 0;
-            if (!readOperandSized(memory, cpu, rm, opSize, target)) return false;
+            if (!readOperandSized(memory, cpu, rm, 8, target)) return false;
             uint64_t returnAddr = decoder.next();
             if (resolveHostCallProc(target) != nullptr) {
                 cpu.gpr[4] -= 8;
                 if (!writeGuest(memory, cpu.gpr[4], &returnAddr, 8)) return false;
-                uint64_t ret = callHostProc(target, cpu, memory);
+                uint64_t ret = 0;
+                if (!callHostProc(target, cpu, memory, ret)) return false;
                 reg(cpu, 0) = ret;
+                cpu.gpr[4] += 8;
                 cpu.rip = returnAddr;
                 ripUpdated = true;
                 return true;
@@ -523,7 +547,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
             RmOperand rm;
             if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
             uint64_t value = 0;
-            if (!readOperandSized(memory, cpu, rm, opSize, value)) return false;
+            if (!readOperandSized(memory, cpu, rm, 8, value)) return false;
             cpu.gpr[4] -= 8;
             if (!writeGuest(memory, cpu.gpr[4], &value, 8)) return false;
             return true;
@@ -570,11 +594,16 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint64_t src = 0;
-        readOperandSized(memory, cpu, rm, opSize, src);
+        if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        uint64_t dst = reg(cpu, dstReg);
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                              opSize, dst))
+            return false;
         uint64_t result = dst ^ src;
-        reg(cpu, dstReg) = result;
+        if (!writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                               opSize, result))
+            return false;
         updateLogicalFlags(cpu, result, opSize);
         return true;
     }
@@ -603,9 +632,12 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         uint64_t src = 0;
         if (!readOperandSized(memory, cpu, rm, 1, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        uint64_t dst = reg(cpu, dstReg);
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu, RmOperand{true, dstReg, 0}, 1, dst))
+            return false;
         uint64_t result = dst + (src & 0xff);
-        reg(cpu, dstReg) = (reg(cpu, dstReg) & ~0xffULL) | (result & 0xff);
+        if (!writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0}, 1, result))
+            return false;
         updateArithmeticFlags(cpu, result, dst, src & 0xff, false, 1);
         return true;
     }
@@ -639,11 +671,16 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint64_t src = 0;
-        readOperandSized(memory, cpu, rm, opSize, src);
+        if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        uint64_t dst = reg(cpu, dstReg);
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                              opSize, dst))
+            return false;
         uint64_t result = dst + src;
-        reg(cpu, dstReg) = result;
+        if (!writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                               opSize, result))
+            return false;
         updateArithmeticFlags(cpu, result, dst, src, false, opSize);
         return true;
     }
@@ -711,9 +748,15 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (!decoder.byte(modrm)) return false;
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
-        uint64_t src = reg(cpu, ((modrm >> 3) & 7) | (rex.r << 3));
+        uint64_t src = 0;
+        if (!readOperandSized(memory, cpu,
+                              RmOperand{true, static_cast<unsigned>(
+                                      ((modrm >> 3U) & 7U) |
+                                      (static_cast<unsigned>(rex.r) << 3U)), 0},
+                              opSize, src))
+            return false;
         uint64_t dst = 0;
-        readOperandSized(memory, cpu, rm, opSize, dst);
+        if (!readOperandSized(memory, cpu, rm, opSize, dst)) return false;
         uint64_t result = dst - src;
         updateArithmeticFlags(cpu, result, dst, src, true, opSize);
         return true;
@@ -726,8 +769,14 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint64_t src = 0;
-        readOperandSized(memory, cpu, rm, opSize, src);
-        uint64_t dst = reg(cpu, ((modrm >> 3) & 7) | (rex.r << 3));
+        if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu,
+                              RmOperand{true, static_cast<unsigned>(
+                                      ((modrm >> 3U) & 7U) |
+                                      (static_cast<unsigned>(rex.r) << 3U)), 0},
+                              opSize, dst))
+            return false;
         uint64_t result = dst - src;
         updateArithmeticFlags(cpu, result, dst, src, true, opSize);
         return true;
@@ -762,11 +811,16 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint64_t src = 0;
-        readOperandSized(memory, cpu, rm, opSize, src);
+        if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        uint64_t dst = reg(cpu, dstReg);
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                              opSize, dst))
+            return false;
         uint64_t result = dst | src;
-        reg(cpu, dstReg) = result;
+        if (!writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                               opSize, result))
+            return false;
         updateLogicalFlags(cpu, result, opSize);
         return true;
     }
@@ -800,11 +854,16 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint64_t src = 0;
-        readOperandSized(memory, cpu, rm, opSize, src);
+        if (!readOperandSized(memory, cpu, rm, opSize, src)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        uint64_t dst = reg(cpu, dstReg);
+        uint64_t dst = 0;
+        if (!readOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                              opSize, dst))
+            return false;
         uint64_t result = dst & src;
-        reg(cpu, dstReg) = result;
+        if (!writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                               opSize, result))
+            return false;
         updateLogicalFlags(cpu, result, opSize);
         return true;
     }
@@ -815,7 +874,13 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (!decoder.byte(modrm)) return false;
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
-        uint64_t src = reg(cpu, ((modrm >> 3) & 7) | (rex.r << 3));
+        uint64_t src = 0;
+        if (!readOperandSized(memory, cpu,
+                              RmOperand{true, static_cast<unsigned>(
+                                      ((modrm >> 3U) & 7U) |
+                                      (static_cast<unsigned>(rex.r) << 3U)), 0},
+                              opSize, src))
+            return false;
         uint64_t dst = 0;
         if (!readOperandSized(memory, cpu, rm, opSize, dst)) return false;
         uint64_t result = dst & src;
@@ -904,7 +969,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         uint8_t imm8 = 0;
         if (!decoder.immediate(imm8)) return false;
-        uint64_t count = imm8 & 63;
+        uint64_t count = imm8 & (opSize == 8 ? 63U : 31U);
         uint64_t dst = 0;
         if (!readOperandSized(memory, cpu, rm, opSize, dst)) return false;
         if (count == 0) return true; // shift by 0: no effect, flags unchanged
@@ -914,7 +979,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         } else if (regField == 5) {
             result = dst >> count;
         } else if (regField == 7) {
-            result = (int64_t)dst >> count;
+            result = static_cast<uint64_t>(signedValue(dst, opSize) >> count);
         } else {
             return false;
         }
@@ -931,14 +996,16 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         const unsigned regField = (modrm >> 3) & 7;
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
-        uint64_t count = (opcode == 0xd1) ? 1 : (cpu.gpr[1] & 63);
+        uint64_t count = (opcode == 0xd1) ? 1 :
+                         (cpu.gpr[1] & (opSize == 8 ? 63U : 31U));
         uint64_t dst = 0;
         if (!readOperandSized(memory, cpu, rm, opSize, dst)) return false;
         if (count == 0) return true;
         uint64_t result = 0;
         if (regField == 4) result = dst << count;
         else if (regField == 5) result = dst >> count;
-        else if (regField == 7) result = (int64_t)dst >> count;
+        else if (regField == 7)
+            result = static_cast<uint64_t>(signedValue(dst, opSize) >> count);
         else return false;
         if (!writeOperandSized(memory, cpu, rm, opSize, result)) return false;
         updateLogicalFlags(cpu, result, opSize);
@@ -1078,27 +1145,29 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         }
         if (opcode2 == 0xb6) {
             uint64_t v = 0;
-            readOperandSized(memory, cpu, rm, 1, v);
-            reg(cpu, dstReg) = v;
-            return true;
+            if (!readOperandSized(memory, cpu, rm, 1, v)) return false;
+            return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                     opSize, v);
         }
         if (opcode2 == 0xb7) {
             uint64_t v = 0;
-            readOperandSized(memory, cpu, rm, 2, v);
-            reg(cpu, dstReg) = v;
-            return true;
+            if (!readOperandSized(memory, cpu, rm, 2, v)) return false;
+            return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                     opSize, v);
         }
         if (opcode2 == 0xbe) {
-            int8_t v = 0;
-            readOperandSized(memory, cpu, rm, 1, reinterpret_cast<uint64_t&>(v));
-            reg(cpu, dstReg) = static_cast<uint64_t>(static_cast<int64_t>(v));
-            return true;
+            uint64_t v = 0;
+            if (!readOperandSized(memory, cpu, rm, 1, v)) return false;
+            return writeOperandSized(
+                    memory, cpu, RmOperand{true, dstReg, 0}, opSize,
+                    static_cast<uint64_t>(signedValue(v, 1)));
         }
         if (opcode2 == 0xbf) {
-            int16_t v = 0;
-            readOperandSized(memory, cpu, rm, 2, reinterpret_cast<uint64_t&>(v));
-            reg(cpu, dstReg) = static_cast<uint64_t>(static_cast<int64_t>(v));
-            return true;
+            uint64_t v = 0;
+            if (!readOperandSized(memory, cpu, rm, 2, v)) return false;
+            return writeOperandSized(
+                    memory, cpu, RmOperand{true, dstReg, 0}, opSize,
+                    static_cast<uint64_t>(signedValue(v, 2)));
         }
         // ---- UD2: 0F 0B ----
         if (opcode2 == 0x0b) {
@@ -1114,10 +1183,13 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
-        int32_t v = 0;
-        readOperandSized(memory, cpu, rm, 4, reinterpret_cast<uint64_t&>(v));
-        reg(cpu, dstReg) = static_cast<uint64_t>(static_cast<int64_t>(v));
-        return true;
+        uint64_t value = 0;
+        if (!readOperandSized(memory, cpu, rm, 4, value)) return false;
+        const uint64_t extended = rexW
+                ? static_cast<uint64_t>(signedValue(value, 4))
+                : static_cast<uint32_t>(value);
+        return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                 opSize, extended);
     }
 
     // ---- 70-7f rel8 (jcc short) ----
@@ -1160,8 +1232,10 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (resolveHostCallProc(target) != nullptr) {
             cpu.gpr[4] -= 8;
             if (!writeGuest(memory, cpu.gpr[4], &returnAddr, 8)) return false;
-            uint64_t ret = callHostProc(target, cpu, memory);
+            uint64_t ret = 0;
+            if (!callHostProc(target, cpu, memory, ret)) return false;
             reg(cpu, 0) = ret;
+            cpu.gpr[4] += 8;
             cpu.rip = returnAddr;
             ripUpdated = true;
             return true;

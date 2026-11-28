@@ -721,6 +721,87 @@ int main() {
     }
     }
 
+    constexpr std::array<uint8_t, 12> widthAndLeaProgram = {
+        0xb8, 0xff, 0xff, 0xff, 0xff,       // mov eax, 0xffffffff
+        0x83, 0xc0, 0x01,                   // add eax, 1
+        0x8d, 0x48, 0x10,                   // lea ecx, [rax + 0x10]
+        0xf4
+    };
+    memory.fill(0);
+    std::copy(widthAndLeaProgram.begin(), widthAndLeaProgram.end(), memory.begin());
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 16);
+    if (!expect(result.reason == rottr::X64StopReason::Halted,
+                "32-bit arithmetic and LEA must execute") ||
+        !expect(cpu.gpr[0] == 0,
+                "32-bit destination writes must zero-extend in long mode") ||
+        !expect(cpu.gpr[1] == 0x10,
+                "LEA must write the computed address to its 32-bit destination") ||
+        !expect((cpu.rflags & 1U) != 0,
+                "32-bit addition must set carry on unsigned overflow"))
+        return 1;
+
+    constexpr std::array<uint8_t, 7> arithmeticShift32Program = {
+        0xb8, 0, 0, 0, 0x80,                // mov eax, 0x80000000
+        0xd1, 0xf8                          // sar eax, 1
+    };
+    memory.fill(0);
+    std::copy(arithmeticShift32Program.begin(), arithmeticShift32Program.end(),
+              memory.begin());
+    memory[7] = 0xf4;
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 16);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                cpu.gpr[0] == 0xc0000000ULL,
+                "32-bit SAR must sign-extend its operand before shifting"))
+        return 1;
+
+    constexpr std::array<uint8_t, 14> extendedRegisterProgram = {
+        0x49, 0xb8, 42, 0, 0, 0, 0, 0, 0, 0, // mov r8, 42
+        0x4c, 0x89, 0xc0,                     // mov rax, r8
+        0xf4
+    };
+    memory.fill(0);
+    std::copy(extendedRegisterProgram.begin(), extendedRegisterProgram.end(),
+              memory.begin());
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 16);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                cpu.gpr[8] == 42 && cpu.gpr[0] == 42,
+                "REX.B must select extended registers in B8+rd encodings"))
+        return 1;
+
+    constexpr std::array<uint8_t, 17> extendProgram = {
+        0xb9, 0x80, 0, 0, 0x80,             // mov ecx, 0x80000080
+        0x48, 0x0f, 0xbe, 0xc1,            // movsx rax, cl
+        0x48, 0x0f, 0xb6, 0xd1,            // movzx rdx, cl
+        0x48, 0x63, 0xc1,                   // movsxd rax, ecx
+        0xf4
+    };
+    memory.fill(0);
+    std::copy(extendProgram.begin(), extendProgram.end(), memory.begin());
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 16);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                cpu.gpr[0] == 0xffffffff80000080ULL &&
+                cpu.gpr[2] == 0x80,
+                "MOVSX, MOVZX and MOVSXD must extend source widths correctly"))
+        return 1;
+
+    constexpr std::array<uint8_t, 12> invalidExtendProgram = {
+        0x48, 0xbb, 0, 0x11, 0, 0, 0, 0, 0, 0,
+        0x48, 0x0f
+    };
+    memory.fill(0);
+    std::copy(invalidExtendProgram.begin(), invalidExtendProgram.end(),
+              memory.begin());
+    memory[12] = 0xbe; memory[13] = 0x0b; memory[14] = 0xf4;
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 16);
+    if (!expect(result.reason == rottr::X64StopReason::InvalidMemory,
+                "MOVSX from out-of-range guest memory must fault"))
+        return 1;
+
     std::puts("OK");
     return 0;
 }

@@ -3,6 +3,7 @@
 #include "rottr/guest.h"
 #include "rottr/x64_runtime.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -46,8 +47,11 @@ HostProc resolveHostCallProc(uint64_t guestAddr);
 
 // Call a host function from guest context. Reads stack args from guest memory.
 // Returns the host function's return value (to be placed in guest RAX).
-uint64_t callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
-                      const X64GuestMemory& memory);
+bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
+                  const X64GuestMemory& memory, uint64_t& result);
+// Copies a bounded, null-terminated string from the active guest call's memory.
+bool copyGuestString(uint64_t address, std::string& value,
+                     size_t maximumLength = 4096);
 
 // ---- Host-to-guest callbacks (step 30) ----
 // A guest function that host code can call.

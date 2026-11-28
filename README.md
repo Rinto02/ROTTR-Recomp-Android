@@ -13,9 +13,9 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 | PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection; not a loader |
 | x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; host CTest suite passes (architecture-dependent skips apply), including native differential arithmetic checks |
 | x86-64 → ARM64 DBT/JIT | Partial translator, block cache, and production callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
-| PE32+ loading | No complete image mapping, relocations, TLS and import loader | Not implemented |
-| Windows API / NT compatibility | A few stubs and abstractions only | Not sufficient for ROTTR |
-| DLL/dependency loading | No complete guest module loader | Not implemented |
+| PE32+ loading | `PeImage`: section mapping, relocations, imports/exports, TLS and entry callbacks | Partial loader; no complete guest process startup |
+| Windows API / NT compatibility | Host export modules with tested API subsets | Partial; dynamically required APIs and exact Windows semantics are incomplete |
+| DLL/dependency loading | `PeModuleRegistry`: dependency resolution, exports, forwarders and initialization order | Partial; dynamic lookup supports registered host modules only; guest dynamic loading and game DLL coverage remain incomplete |
 | Vulkan Android presentation | Native surface/swapchain diagnostic renderer | Foundation present; diagnostic output, not game rendering |
 | D3D11-to-Vulkan | `runtime/src/graphics/d3d11_device.*`, `runtime/src/graphics/vulkan_backend.*` | Project primitives are partial; DXVK Native selected, not integrated |
 | Vulkan resources and commands | `runtime/src/graphics/vulkan_backend.*` | Partial backend primitives; not connected to game calls |

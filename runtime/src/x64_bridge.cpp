@@ -1,6 +1,7 @@
 #include "rottr/x64_bridge.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -23,6 +24,26 @@ struct GuestCallbackEntry {
 };
 std::vector<GuestCallbackEntry> g_guestCallbacks;
 uint64_t nextGuestCallbackHandle = 0x8000000000000000ull;
+thread_local const X64GuestMemory* g_activeGuestMemory = nullptr;
+
+struct GuestMemoryScope {
+    explicit GuestMemoryScope(const X64GuestMemory& memory)
+        : previous(g_activeGuestMemory) {
+        g_activeGuestMemory = &memory;
+    }
+    ~GuestMemoryScope() { g_activeGuestMemory = previous; }
+    const X64GuestMemory* previous;
+};
+
+bool sameModuleName(const std::string& left, const std::string& right) {
+    if (left.size() != right.size()) return false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        const unsigned char a = static_cast<unsigned char>(left[i]);
+        const unsigned char b = static_cast<unsigned char>(right[i]);
+        if (std::tolower(a) != std::tolower(b)) return false;
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -45,7 +66,7 @@ uint64_t resolveHostExport(const std::string& module, const std::string& name,
                            uint16_t ordinal, bool byOrdinal) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     for (const HostModule& mod : hostModules()) {
-        if (mod.name != module) continue;
+        if (!sameModuleName(mod.name, module)) continue;
         if (byOrdinal) {
             auto it = mod.exportsByOrdinal.find(ordinal);
             if (it != mod.exportsByOrdinal.end()) return it->second;
@@ -73,10 +94,10 @@ HostProc resolveHostCallProc(uint64_t guestAddr) {
     return nullptr;
 }
 
-uint64_t callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
-                      const X64GuestMemory& memory) {
+bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
+                  const X64GuestMemory& memory, uint64_t& result) {
     HostProc proc = resolveHostCallProc(guestProcAddr);
-    if (!proc) return 0;
+    if (!proc) return false;
 
     // Windows x64 args: RCX, RDX, R8, R9, then stack.
     uint64_t arg1 = cpu.gpr[1];  // RCX
@@ -86,16 +107,48 @@ uint64_t callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
 
     uint64_t stackArgs[kHostCallStackSlots] = {};
     uint64_t rsp = cpu.gpr[4];
+    constexpr uint64_t kFirstStackArgumentOffset = 0x28;
+    if (memory.data == nullptr || rsp < memory.base ||
+        rsp - memory.base > memory.size)
+        return false;
+    const uint64_t stackOffset = rsp - memory.base;
     for (int i = 0; i < kHostCallStackSlots; ++i) {
-        uint64_t addr = rsp + static_cast<uint64_t>(i) * 8ULL;
-        if (addr < memory.base || addr - memory.base + 8 > memory.size) break;
-        std::memcpy(&stackArgs[i], memory.data + (addr - memory.base), 8);
+        const uint64_t offset = kFirstStackArgumentOffset +
+                                static_cast<uint64_t>(i) * sizeof(uint64_t);
+        if (offset > memory.size - stackOffset ||
+            sizeof(uint64_t) > memory.size - stackOffset - offset)
+            break;
+        std::memcpy(&stackArgs[i],
+                    memory.data + static_cast<size_t>(stackOffset + offset),
+                    sizeof(stackArgs[i]));
     }
 
-    uint64_t result = proc(arg1, arg2, arg3, arg4,
-                           stackArgs[0], stackArgs[1],
-                           stackArgs[2], stackArgs[3]);
-    return result;
+    GuestMemoryScope memoryScope(memory);
+    result = proc(arg1, arg2, arg3, arg4,
+                  stackArgs[0], stackArgs[1],
+                  stackArgs[2], stackArgs[3]);
+    return true;
+}
+
+bool copyGuestString(uint64_t address, std::string& value,
+                     size_t maximumLength) {
+    value.clear();
+    const X64GuestMemory* memory = g_activeGuestMemory;
+    if (memory == nullptr || memory->data == nullptr ||
+        address < memory->base || maximumLength == 0)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset > memory->size) return false;
+    const size_t available = memory->size - static_cast<size_t>(offset);
+    const size_t lengthLimit = std::min(maximumLength, available);
+    for (size_t i = 0; i < lengthLimit; ++i) {
+        const char ch = static_cast<char>(
+                memory->data[static_cast<size_t>(offset) + i]);
+        if (ch == '\0') return true;
+        value.push_back(ch);
+    }
+    value.clear();
+    return false;
 }
 
 uint64_t registerGuestCallback(uint64_t guestAddr) {
@@ -121,18 +174,26 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
     uint64_t guestAddr = resolveGuestCallback(handle);
     if (!guestAddr) return false;
 
+    const rottr_cpu savedCpu = cpu;
+    const uint64_t originalRsp = cpu.gpr[4];
+    if (!memory.writable || memory.data == nullptr ||
+        originalRsp < memory.base ||
+        originalRsp - memory.base > memory.size ||
+        originalRsp - memory.base < 0x28U)
+        return false;
+    const uint64_t entryOffset = originalRsp - memory.base - 0x28U;
+    if (memory.size - entryOffset < sizeof(uint64_t)) return false;
+
     // Set up Windows x64 calling convention args.
     cpu.gpr[1] = rcx;   // RCX
     cpu.gpr[2] = rdx;   // RDX
     cpu.gpr[9] = r8;    // R8
     cpu.gpr[10] = r9;   // R9
 
-    // Push a sentinel return address onto the guest stack.
+    // Reserve the 32-byte Windows home area and place the return sentinel.
     const uint64_t kReturnSentinel = 0xdeadbeefdeadbeefull;
-    cpu.gpr[4] -= 8; // RSP
-    if (cpu.gpr[4] < memory.base ||
-        cpu.gpr[4] - memory.base + 8 > memory.size) return false;
-    std::memcpy(memory.data + (cpu.gpr[4] - memory.base),
+    cpu.gpr[4] = originalRsp - 0x28U;
+    std::memcpy(memory.data + entryOffset,
                 &kReturnSentinel, 8);
 
     // Set guest RIP to the callback entry and run until it returns to the
@@ -148,6 +209,7 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
         instructionsExecuted += result.instructionsExecuted;
         if (result.reason == rottr::X64StopReason::Halted) {
             outResult = cpu.gpr[0];
+            cpu = savedCpu;
             return true;
         }
         if (result.reason == rottr::X64StopReason::InvalidMemory) {
@@ -156,18 +218,23 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
             // RET; capture RAX.
             if (cpu.rip == kReturnSentinel) {
                 outResult = cpu.gpr[0];
+                cpu = savedCpu;
                 return true;
             }
+            cpu = savedCpu;
             return false;
         }
         if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
+            cpu = savedCpu;
             return false;
         }
         if (result.reason != rottr::X64StopReason::InstructionBudgetExceeded ||
             result.instructionsExecuted == 0) {
+            cpu = savedCpu;
             return false;
         }
     }
+    cpu = savedCpu;
     return false;
 }
 

@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <mutex>
 
 namespace rottr {
 namespace {
@@ -660,7 +662,7 @@ PeImage* PeModuleRegistry::addImage(std::unique_ptr<PeImage> image,
 bool PeModuleRegistry::resolveExport(PeImage* image, const std::string& name,
                                      uint16_t ordinal, bool byOrdinal,
                                      uint64_t& address, int depth) {
-    if (image == nullptr || depth > 8) return false;
+    if (image == nullptr || depth >= 8) return false;
     PeExport exported;
     const bool found = byOrdinal ? image->findExportByOrdinal(ordinal, exported)
                                  : image->findExport(name, exported);
@@ -672,25 +674,43 @@ bool PeModuleRegistry::resolveExport(PeImage* image, const std::string& name,
     const size_t separator = exported.forwarder.find('.');
     if (separator == std::string::npos || separator == 0) return false;
     PeImportRequest forwarded;
-    forwarded.module = exported.forwarder.substr(0, separator) + ".dll";
+    forwarded.module = exported.forwarder.substr(0, separator);
+    const std::string normalizedModule = normalize(forwarded.module);
+    if (normalizedModule.size() < 4U ||
+        normalizedModule.compare(normalizedModule.size() - 4U, 4U, ".dll") != 0)
+        forwarded.module += ".dll";
     const std::string symbol = exported.forwarder.substr(separator + 1U);
     if (!symbol.empty() && symbol[0] == '#') {
         forwarded.byOrdinal = true;
-        forwarded.ordinal = static_cast<uint16_t>(std::stoul(symbol.substr(1U)));
+        const std::string ordinalText = symbol.substr(1U);
+        unsigned ordinalValue = 0;
+        const char* begin = ordinalText.data();
+        const char* end = begin + ordinalText.size();
+        const auto parsed = std::from_chars(begin, end, ordinalValue);
+        if (ordinalText.empty() || parsed.ec != std::errc{} || parsed.ptr != end ||
+            ordinalValue > 0xffffU)
+            return false;
+        forwarded.ordinal = static_cast<uint16_t>(ordinalValue);
     } else {
         forwarded.function = symbol;
     }
-    return resolveImport(forwarded, address);
+    return resolveImportAtDepth(forwarded, address,
+                                static_cast<unsigned>(depth + 1));
 }
 
 bool PeModuleRegistry::resolveImport(const PeImportRequest& request,
                                      uint64_t& address) {
+    return resolveImportAtDepth(request, address, 0);
+}
+
+bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
+                                            uint64_t& address,
+                                            unsigned depth) {
     // Check host-registered modules first (Windows API implementations).
-    static bool hostModulesRegistered = false;
-    if (!hostModulesRegistered) {
+    static std::once_flag hostModulesOnce;
+    std::call_once(hostModulesOnce, [] {
         registerHostModules();
-        hostModulesRegistered = true;
-    }
+    });
     if (uint64_t hostAddr = resolveHostExport(request.module, request.function,
                                               request.ordinal, request.byOrdinal)) {
         address = hostAddr;
@@ -702,13 +722,10 @@ bool PeModuleRegistry::resolveImport(const PeImportRequest& request,
         std::string error;
         loadModule(request.module, &error);
         module = findModuleEntry(request.module);
-    } else {
-        // Module already loaded: count this new dependent.
-        ++module->refs;
     }
     if (module == nullptr || module->image == nullptr || module->failed) return false;
     if (!resolveExport(module->image.get(), request.function, request.ordinal,
-                       request.byOrdinal, address, 0))
+                       request.byOrdinal, address, static_cast<int>(depth)))
         return false;
     return true;
 }
@@ -765,8 +782,8 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
         const std::string& depName = imp.module;
         if (std::find(modules_[myIndex].dependencies.begin(),
                       modules_[myIndex].dependencies.end(),
-                      depName) == modules_[myIndex].dependencies.end()) {
-            modules_[myIndex].dependencies.push_back(depName);
+                      normalize(depName)) == modules_[myIndex].dependencies.end()) {
+            modules_[myIndex].dependencies.push_back(normalize(depName));
         }
     }
     return result;
