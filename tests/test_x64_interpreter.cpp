@@ -403,6 +403,35 @@ int main() {
         return 1;
     }
 
+    constexpr uint8_t repeatedRexProgram[] = {
+        0x40,0x48,0xb8,0x2a,0,0,0,0,0,0,0,0xf4
+    };
+    memory.fill(0);
+    std::memcpy(memory.data(), repeatedRexProgram,
+                sizeof(repeatedRexProgram));
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 8);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                    cpu.gpr[0] == 42,
+                "the last of consecutive REX prefixes must control the instruction"))
+        return 1;
+
+    constexpr uint8_t legacyAfterRexProgram[] = {
+        0x48,0x66,0x89,0xd8,0xf4
+    };
+    memory.fill(0);
+    std::memcpy(memory.data(), legacyAfterRexProgram,
+                sizeof(legacyAfterRexProgram));
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    cpu.gpr[0] = 0x1122334455667788ULL;
+    cpu.gpr[3] = 0xaabbccdd;
+    result = runX64ForTest(cpu, guest, 8);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                    cpu.gpr[0] == 0x112233445566ccddULL,
+                "a legacy prefix after REX must invalidate that REX prefix"))
+        return 1;
+
+
     constexpr uint8_t dwordArithmeticProgram[] = {
         0x01,0xd8, // add eax, ebx
         0xf4

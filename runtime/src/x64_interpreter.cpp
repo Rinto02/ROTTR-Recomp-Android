@@ -328,6 +328,7 @@ std::string formatUnsupportedInstruction(const X64GuestMemory& memory,
 }
 
 struct RexPrefix {
+    bool present = false;
     bool w = false;
     bool r = false;
     bool x = false;
@@ -349,28 +350,32 @@ bool decodePrefixesAndOpcode(Decoder& decoder,
     uint8_t first = 0;
     if (!decoder.byte(first)) return false;
 
-    while (first == 0x64 || first == 0x65 || first == 0x66 ||
-           first == 0xf0 || first == 0xf2 || first == 0xf3) {
-        if (first == 0x64 || first == 0x65) {
-            instruction.hasSegmentOverride = true;
-            instruction.segmentPrefix = first;
+    for (;;) {
+        if (first == 0x64 || first == 0x65 || first == 0x66 ||
+            first == 0xf0 || first == 0xf2 || first == 0xf3) {
+            // A legacy prefix after REX makes the preceding REX ineffective.
+            if (instruction.rex.present) instruction.rex = {};
+            if (first == 0x64 || first == 0x65) {
+                instruction.hasSegmentOverride = true;
+                instruction.segmentPrefix = first;
+            } else if (first == 0x66) {
+                instruction.opSizeOverride = 2;
+            } else if (first == 0xf0) {
+                instruction.lockPrefix = true;
+            } else if (first == 0xf2) {
+                instruction.repPrefix = 2;
+            } else {
+                instruction.repPrefix = 1;
+            }
+        } else if ((first & 0xf0) == 0x40) {
+            instruction.rex.present = true;
+            instruction.rex.w = (first & 0x08) != 0;
+            instruction.rex.r = (first & 0x04) != 0;
+            instruction.rex.x = (first & 0x02) != 0;
+            instruction.rex.b = (first & 0x01) != 0;
+        } else {
+            break;
         }
-        else if (first == 0x66)
-            instruction.opSizeOverride = 2;
-        else if (first == 0xf0)
-            instruction.lockPrefix = true;
-        else if (first == 0xf2)
-            instruction.repPrefix = 2;
-        else if (first == 0xf3)
-            instruction.repPrefix = 1;
-        if (!decoder.byte(first)) return false;
-    }
-
-    if ((first & 0xf0) == 0x40) {
-        instruction.rex.w = (first & 0x08) != 0;
-        instruction.rex.r = (first & 0x04) != 0;
-        instruction.rex.x = (first & 0x02) != 0;
-        instruction.rex.b = (first & 0x01) != 0;
         if (!decoder.byte(first)) return false;
     }
 
