@@ -366,7 +366,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B1 | DONE-CODE | same commit | x64_decode.{h,cpp}: Zydis wrapper plus per-thread per-RIP decode cache; hits re-verify bytes, VirtualProtect/VirtualFree invalidate across threads. Census decodes through it; x64_exec (B2) consumes it. Not compiled in the authoring session. |
 | B2 | DONE-CODE | same commit | x64_exec.{h,cpp}: Zydis-mnemonic dispatch, generic Loc operand access (GPR8 incl. AH-BH, memory with FS/GS and RIP-relative, imm), lazy ADD/SUB/logic flags, decode through the x64_decode cache. Covers the old interpreter's instruction set plus indirect jmp/call, host-import jmp thunks and all nop forms. runX64Backend uses it by default (CMake ROTTR_X64_EXEC=ON); the old interpreter is retained for OFF. XMM/YMM/x87/MXCSR state is added in B4/B6/B7. Not compiled in the authoring session. |
 | B3 | DONE-CODE | | Complete integer families including BMI1/BMI2 (ANDN, BEXTR, BLSI, BLSMSK, BLSR, BZHI, PDEP, PEXT, RORX, SARX, SHLX, SHRX, MULX, ADCX, ADOX) and CMPXCHG16B. |
-| B4 | TODO | | |
+| B4 | DONE-CODE | | SSE/SSE2 core subset: XMM state, moves, logical ops, MXCSR load/store, MOVD/MOVQ. Arithmetic/conversions/shuffles/packed integer to be expanded in J1. |
 | B5 | TODO | | |
 | B6 | TODO | | |
 | B7 | TODO | | |

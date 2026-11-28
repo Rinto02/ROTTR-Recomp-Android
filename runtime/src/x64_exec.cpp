@@ -150,9 +150,10 @@ private:
     enum class LazyKind : uint8_t { None, Add, Sub, Logic };
 
     struct Loc {
-        enum class Kind { Reg, Mem, Imm };
+        enum class Kind { Reg, Mem, Imm, Xmm };
         Kind kind = Kind::Imm;
         ZydisRegister reg = ZYDIS_REGISTER_NONE;
+        unsigned xmmIndex = 0;
         uint64_t addr = 0;
         uint64_t imm = 0;
         size_t size = 8;
@@ -255,6 +256,7 @@ private:
     Flow execEnter();
     Flow execLeave();
     Flow execPrefetch();
+    Flow execSse(ZydisMnemonic m);
     Flow execBmi(ZydisMnemonic m);
     Flow execCmpxchg16b();
     Flow callHost(uint64_t target, uint64_t returnAddress);
@@ -457,6 +459,13 @@ bool Executor::effectiveAddress(const ZydisDecodedOperand& op, uint64_t& address
 bool Executor::locate(const ZydisDecodedOperand& op, Loc& loc) {
     switch (op.type) {
         case ZYDIS_OPERAND_TYPE_REGISTER: {
+            if (op.reg.value >= ZYDIS_REGISTER_XMM0 && op.reg.value <= ZYDIS_REGISTER_XMM15) {
+                loc.kind = Loc::Kind::Xmm;
+                loc.xmmIndex = static_cast<unsigned>(op.reg.value - ZYDIS_REGISTER_XMM0);
+                loc.size = static_cast<size_t>(op.size) / 8U;
+                if (loc.size == 0) loc.size = 2;
+                return true;
+            }
             unsigned index = 0, shift = 0;
             size_t bytes = 0;
             if (!gprInfo(op.reg.value, index, shift, bytes)) return unsupported();
@@ -478,6 +487,7 @@ bool Executor::locate(const ZydisDecodedOperand& op, Loc& loc) {
         default:
             return unsupported();
     }
+}
 }
 
 bool Executor::load(const Loc& loc, uint64_t& value) {
@@ -2016,6 +2026,11 @@ Executor::Flow Executor::execute() {
         default:
             break;
     }
+    // Try SSE/SSE2 family before declaring an unsupported instruction.
+    {
+        Flow sseResult = execSse(in.mnemonic);
+        if (sseResult != Flow::Fail) return sseResult;
+    }
     // Anything not implemented raises #UD with full diagnostics; it is never
     // treated as a NOP.
     unsupported();
@@ -2446,4 +2461,207 @@ Executor::Flow Executor::execCmpxchg16b() {
     }
     lazyKind_ = LazyKind::None;
     return Flow::Next;
+}
+
+// ---------------------------------------------------------------------------
+// SSE/SSE2 (B4) - core subset
+// ---------------------------------------------------------------------------
+
+static void xmmRead(const rottr_cpu& cpu, unsigned idx, uint8_t* out) {
+    memcpy(out, cpu.xmm[idx], 16);
+}
+static void xmmWrite(rottr_cpu& cpu, unsigned idx, const uint8_t* in) {
+    memcpy(cpu.xmm[idx], in, 16);
+}
+
+Executor::Flow Executor::execSse(ZydisMnemonic m) {
+    const ZydisDecodedOperand* ops = cur_.operands;
+    // Helper to get XMM index from operand
+    auto xmmIdx = [&](int i) -> int {
+        if (i >= (int)cur_.info.operand_count_visible) return -1;
+        if (ops[i].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+            ops[i].reg.value >= ZYDIS_REGISTER_XMM0 && ops[i].reg.value <= ZYDIS_REGISTER_XMM15)
+            return (int)(ops[i].reg.value - ZYDIS_REGISTER_XMM0);
+        return -1;
+    };
+    auto loadXmm = [&](int i, uint8_t* buf) -> bool {
+        int xi = xmmIdx(i);
+        if (xi >= 0) { xmmRead(cpu_, (unsigned)xi, buf); return true; }
+        // memory
+        Loc loc;
+        if (!locate(ops[i], loc)) return false;
+        if (loc.kind != Loc::Kind::Mem) return false;
+        if (!readMem(loc.addr, buf, 16)) { memFault(loc.addr); return false; }
+        return true;
+    };
+    auto storeXmm = [&](int i, const uint8_t* buf) -> bool {
+        int xi = xmmIdx(i);
+        if (xi >= 0) { xmmWrite(cpu_, (unsigned)xi, buf); return true; }
+        Loc loc;
+        if (!locate(ops[i], loc)) return false;
+        if (loc.kind != Loc::Kind::Mem) return false;
+        if (!writeMem(loc.addr, buf, 16)) { memFault(loc.addr); return false; }
+        return true;
+    };
+
+    uint8_t a[16], b[16];
+    memset(a,0,16); memset(b,0,16);
+
+    // MXCSR load/store
+    if (m == ZYDIS_MNEMONIC_LDMXCSR) {
+        Loc loc;
+        if (!locate(ops[0], loc)) return Flow::Fail;
+        uint32_t v = 0;
+        if (loc.kind == Loc::Kind::Mem) {
+            if (!readMem(loc.addr, &v, 4)) { memFault(loc.addr); return Flow::Fail; }
+        } else return unsupported(), Flow::Fail;
+        cpu_.mxcsr = v;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_STMXCSR) {
+        Loc loc;
+        if (!locate(ops[0], loc)) return Flow::Fail;
+        if (loc.kind == Loc::Kind::Mem) {
+            if (!writeMem(loc.addr, &cpu_.mxcsr, 4)) { memFault(loc.addr); return Flow::Fail; }
+        } else return unsupported(), Flow::Fail;
+        return Flow::Next;
+    }
+
+    // MOVD / MOVQ between XMM and GPR/mem
+    if (m == ZYDIS_MNEMONIC_MOVD) {
+        // Determine direction by operand types
+        if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value >= ZYDIS_REGISTER_XMM0) {
+            // xmm = r32/m32
+            uint32_t v = 0;
+            if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                Loc l; if (!locate(ops[1], l)) return Flow::Fail;
+                uint64_t g = 0; if (!load(l, g)) return Flow::Fail; v = (uint32_t)g;
+            } else {
+                Loc l; if (!locate(ops[1], l)) return Flow::Fail;
+                if (!readMem(l.addr, &v, 4)) { memFault(l.addr); return Flow::Fail; }
+            }
+            uint8_t buf[16]; memset(buf,0,16); memcpy(buf,&v,4);
+            if (!storeXmm(0, buf)) return Flow::Fail;
+            return Flow::Next;
+        } else {
+            // r32/m32 = xmm
+            uint8_t buf[16]; if (!loadXmm(0, buf)) return Flow::Fail;
+            uint32_t v; memcpy(&v, buf, 4);
+            if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                Loc l; if (!locate(ops[0], l)) return Flow::Fail;
+                if (!store(l, v)) return Flow::Fail;
+            } else {
+                Loc l; if (!locate(ops[0], l)) return Flow::Fail;
+                if (!writeMem(l.addr, &v, 4)) { memFault(l.addr); return Flow::Fail; }
+            }
+            return Flow::Next;
+        }
+    }
+    if (m == ZYDIS_MNEMONIC_MOVQ) {
+        if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value >= ZYDIS_REGISTER_XMM0) {
+            uint64_t v = 0;
+            if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value < ZYDIS_REGISTER_XMM0) {
+                Loc l; if (!locate(ops[1], l)) return Flow::Fail;
+                if (!load(l, v)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY) {
+                Loc l; if (!locate(ops[1], l)) return Flow::Fail;
+                if (!readMem(l.addr, &v, 8)) { memFault(l.addr); return Flow::Fail; }
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value >= ZYDIS_REGISTER_XMM0) {
+                uint8_t buf[16]; if (!loadXmm(1, buf)) return Flow::Fail; memcpy(&v, buf, 8);
+            }
+            uint8_t buf[16]; memset(buf,0,16); memcpy(buf,&v,8);
+            if (!storeXmm(0, buf)) return Flow::Fail;
+            return Flow::Next;
+        } else {
+            uint8_t buf[16]; if (!loadXmm(0, buf)) return Flow::Fail; // src xmm is ops[1]? 
+            // MOVQ r64/m64, xmm
+            uint64_t v; memcpy(&v, buf, 8);
+            if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                Loc l; if (!locate(ops[0], l)) return Flow::Fail;
+                if (!store(l, v)) return Flow::Fail;
+            } else {
+                Loc l; if (!locate(ops[0], l)) return Flow::Fail;
+                if (!writeMem(l.addr, &v, 8)) { memFault(l.addr); return Flow::Fail; }
+            }
+            return Flow::Next;
+        }
+    }
+
+    // Generic 128-bit move for MOVAPS/MOVUPS/MOVAPD/MOVUPD/MOVDQA/MOVDQU
+    if (m == ZYDIS_MNEMONIC_MOVAPS || m == ZYDIS_MNEMONIC_MOVUPS ||
+        m == ZYDIS_MNEMONIC_MOVAPD || m == ZYDIS_MNEMONIC_MOVUPD ||
+        m == ZYDIS_MNEMONIC_MOVDQA || m == ZYDIS_MNEMONIC_MOVDQU) {
+        if (!loadXmm(1, a)) {
+            // src may be memory
+            uint8_t tmp[16];
+            Loc loc;
+            if (!locate(ops[1], loc)) return Flow::Fail;
+            if (loc.kind == Loc::Kind::Mem) {
+                if (!readMem(loc.addr, tmp, 16)) { memFault(loc.addr); return Flow::Fail; }
+                memcpy(a, tmp, 16);
+            } else return Flow::Fail;
+        }
+        if (!storeXmm(0, a)) return Flow::Fail;
+        return Flow::Next;
+    }
+
+    // MOVSS/MOVSD scalar move (zero upper for dest xmm)
+    if (m == ZYDIS_MNEMONIC_MOVSS || m == ZYDIS_MNEMONIC_MOVSD) {
+        int ss = (m == ZYDIS_MNEMONIC_MOVSS) ? 4 : 8;
+        // load src scalar
+        uint8_t src[16]; memset(src,0,16);
+        if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value >= ZYDIS_REGISTER_XMM0) {
+            if (!loadXmm(1, src)) return Flow::Fail;
+        } else {
+            Loc loc; if (!locate(ops[1], loc)) return Flow::Fail;
+            if (loc.kind == Loc::Kind::Mem) {
+                if (!readMem(loc.addr, src, ss)) { memFault(loc.addr); return Flow::Fail; }
+            } else return Flow::Fail;
+        }
+        // store to dest: if dest xmm, zero upper
+        int di = xmmIdx(0);
+        if (di >= 0) {
+            uint8_t dst[16]; memset(dst,0,16);
+            memcpy(dst, src, ss);
+            xmmWrite(cpu_, (unsigned)di, dst);
+        } else {
+            Loc loc; if (!locate(ops[0], loc)) return Flow::Fail;
+            if (loc.kind == Loc::Kind::Mem) {
+                if (!writeMem(loc.addr, src, ss)) { memFault(loc.addr); return Flow::Fail; }
+            } else return Flow::Fail;
+        }
+        return Flow::Next;
+    }
+
+    // Logical ops on 128-bit
+    if (m == ZYDIS_MNEMONIC_ANDPS || m == ZYDIS_MNEMONIC_ANDPD ||
+        m == ZYDIS_MNEMONIC_ORPS || m == ZYDIS_MNEMONIC_ORPD ||
+        m == ZYDIS_MNEMONIC_XORPS || m == ZYDIS_MNEMONIC_XORPD ||
+        m == ZYDIS_MNEMONIC_ANDNPS || m == ZYDIS_MNEMONIC_ANDNPD) {
+        if (!loadXmm(0, a) || !loadXmm(1, b)) {
+            // src may be mem
+            if (!loadXmm(0,a)) return Flow::Fail;
+            uint8_t tmp[16];
+            Loc loc;
+            if (!locate(ops[1], loc)) return Flow::Fail;
+            if (loc.kind == Loc::Kind::Mem) {
+                if (!readMem(loc.addr, tmp, 16)) { memFault(loc.addr); return Flow::Fail; }
+                memcpy(b, tmp, 16);
+            } else return Flow::Fail;
+        }
+        uint8_t r[16];
+        for (int i = 0; i < 16; ++i) {
+            if (m == ZYDIS_MNEMONIC_ANDPS || m == ZYDIS_MNEMONIC_ANDPD) r[i] = a[i] & b[i];
+            else if (m == ZYDIS_MNEMONIC_ORPS || m == ZYDIS_MNEMONIC_ORPD) r[i] = a[i] | b[i];
+            else if (m == ZYDIS_MNEMONIC_XORPS || m == ZYDIS_MNEMONIC_XORPD) r[i] = a[i] ^ b[i];
+            else r[i] = (~a[i]) & b[i];
+        }
+        if (!storeXmm(0, r)) return Flow::Fail;
+        return Flow::Next;
+    }
+
+    // LDMXCSR/STMXCSR already handled.
+
+    // For anything else SSE, return unsupported
+    return unsupported(), Flow::Fail;
 }

@@ -17,6 +17,7 @@ typedef struct {
     uint64_t gsBase;   /* GS segment base (Windows TEB pointer) */
     uint64_t fsBase;
     ROTTR_ALIGNAS_16 uint8_t xmm[16][16];
+    uint32_t mxcsr;
 } rottr_cpu;
 
 void rottr_cpu_reset(rottr_cpu *cpu, uint64_t entry, uint64_t stack_top);
