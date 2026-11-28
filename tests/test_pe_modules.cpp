@@ -163,6 +163,7 @@ int main() {
     std::vector<uint8_t> forwardB = buildForwarderDll("FuncB", "forward_a.FuncA");
     std::vector<uint8_t> malformedForwarder =
             buildForwarderDll("BadOrdinal", "base.#65536");
+    size_t missingModuleOpenAttempts = 0;
     registry.setFileOpener([&](const std::string& name,
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "base.dll") { bytes = baseDll; return true; }
@@ -175,6 +176,7 @@ int main() {
             bytes = malformedForwarder;
             return true;
         }
+        if (name == "not-present.dll") ++missingModuleOpenAttempts;
         return false;
     });
 
@@ -197,8 +199,17 @@ int main() {
     if (!expect(registry.refCount("base.dll") == 2,
                 "base.dll reference count must include explicit and dependent loads"))
         return 1;
-    if (!expect(registry.loadModule("not-present.dll", &error) == nullptr,
-                "missing dependency must not report a loaded module"))
+    const rottr::PeImportRequest missingModuleRequest{
+            "not-present.dll", "MissingFunc", 0, false, 0};
+    uint64_t missingModuleAddress = 0;
+    if (!expect(!registry.resolveImport(missingModuleRequest,
+                                        missingModuleAddress),
+                "missing dependency import must remain unresolved") ||
+        !expect(!registry.resolveImport(missingModuleRequest,
+                                        missingModuleAddress),
+                "repeated missing dependency import must remain unresolved") ||
+        !expect(missingModuleOpenAttempts == 1,
+                "missing DLL must be queried from storage only once"))
         return 1;
     if (!expect(registry.findModule("base.dll") != nullptr,
                 "base.dll must be findable"))

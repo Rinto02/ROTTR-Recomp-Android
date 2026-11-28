@@ -354,6 +354,7 @@ Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree) {
+    LOGI("Starting guest PE mapping and bounded entry-point probe");
     uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(g_guestImageMutex);
@@ -369,6 +370,8 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         if (!read_fd(fd, executableBytes, error))
             return env->NewStringUTF(
                     ("0\nCould not read ROTTR.exe: " + error + "\n").c_str());
+        LOGI("Read ROTTR.exe (%zu bytes); resolving PE imports and available DLLs",
+             executableBytes.size());
 
         auto state = std::make_unique<GuestImageState>();
         state->memory.reset(
@@ -399,9 +402,13 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                 [env, folderClass, readMethod, resolver, tree, &storageFailure](
                         const std::string& name, std::vector<uint8_t>& bytes) {
                     std::string readError;
+                    LOGI("Looking up game-folder dependency %s", name.c_str());
                     const bool opened = read_saf_module(
                             env, folderClass, readMethod, resolver, tree, name,
                             bytes, readError);
+                    LOGI("Dependency lookup %s: %s%s", name.c_str(),
+                         opened ? "found" : "not found",
+                         opened ? "" : (readError.empty() ? "" : " (storage error)"));
                     if (!readError.empty())
                         storageFailure = std::move(readError);
                     return opened;
@@ -414,9 +421,12 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                                          uint64_t& address) {
             return modules.resolveImport(request, address);
         };
+        LOGI("Beginning ROTTR.exe PE mapping and import resolution");
         const rottr::PeLoadError loadStatus = executable->load(
                 state->memory.get(), executableBytes.data(),
                 executableBytes.size(), options);
+        LOGI("ROTTR.exe PE mapping finished with status=%s",
+             rottr::describePeLoadError(loadStatus));
         if (loadStatus != rottr::PeLoadError::None) {
             env->DeleteLocalRef(folderClass);
             return env->NewStringUTF(
@@ -461,6 +471,7 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         }
         if (!storageFailure.empty()) report += storageFailure + "\n";
         state->modules->setFileOpener({});
+        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
         report += attempt_guest_startup(*state, mainImage);
         report += "This is a bounded startup probe, not gameplay: unresolved imports, "
                   "complete Windows process services, CPU coverage, and the D3D11/DXGI "

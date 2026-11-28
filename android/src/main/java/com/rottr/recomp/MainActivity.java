@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
             int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             getContentResolver().takePersistableUriPermission(selected, flags);
             gameFolder = selected;
+            GameFolder.invalidateCache(selected);
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("game_folder", selected.toString()).apply();
             if (launcher != null) launcher.setFolder(selected);
             LogUtils.i(TAG, "Game folder selected: " + selected);
@@ -115,7 +116,8 @@ public class MainActivity extends Activity {
         NativeBridge.setStagesDone(1);
         setContentView(boot);
         boot.addLine("CPU execution backend status:\n" + NativeBridge.x64RuntimeStatus());
-        boot.addLine("Loading ROTTR.exe and available DLL dependencies (mapping only; not executing)...");
+        boot.addLine("Loading ROTTR.exe and available DLLs, then probing its x86-64 entry point "
+                + "(bounded startup test; not gameplay)...");
         loadGameImage(boot, gameFolder);
     }
 
@@ -124,17 +126,22 @@ public class MainActivity extends Activity {
             String report;
             boolean loaded = false;
             try {
+                LogUtils.i(TAG, "Starting ROTTR.exe image load and bounded startup probe");
                 Uri exe = GameFolder.findFile(getContentResolver(), folder, "ROTTR.exe");
                 if (exe == null) {
                     report = "ROTTR.exe was not found directly inside the selected folder.";
                 } else {
+                    LogUtils.i(TAG, "Found ROTTR.exe; opening executable for native PE mapping");
                     try (android.os.ParcelFileDescriptor file =
                                  getContentResolver().openFileDescriptor(exe, "r")) {
                         if (file == null) throw new java.io.IOException("file could not be opened");
+                        LogUtils.i(TAG, "Starting native guest image load and entry-point probe");
                         String result = NativeBridge.loadGameImage(
                                 file.getFd(), getContentResolver(), folder);
                         loaded = result.startsWith("1\n");
                         report = result.substring(result.indexOf('\n') + 1);
+                        LogUtils.i(TAG, "Native guest image load finished; mapped="
+                                + loaded + ", reportBytes=" + report.length());
                     }
                 }
             } catch (Exception error) {

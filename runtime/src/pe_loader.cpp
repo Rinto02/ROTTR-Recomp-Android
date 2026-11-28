@@ -779,6 +779,10 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
     }
     std::vector<uint8_t> bytes;
     if (!opener_(key, bytes) || bytes.empty()) {
+        Module failedModule;
+        failedModule.name = key;
+        failedModule.failed = true;
+        modules_.push_back(std::move(failedModule));
         if (error) *error = "module not found: " + name;
         return nullptr;
     }
