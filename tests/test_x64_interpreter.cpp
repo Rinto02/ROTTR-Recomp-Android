@@ -849,6 +849,26 @@ int main() {
                 "MOVSX from out-of-range guest memory must fault"))
         return 1;
 
+    constexpr uint8_t bitScanProgram[] = {
+        0x48,0xb8,0,0,0x10,0,0,0,0,0, // mov rax, 0x100000
+        0x48,0x0f,0xbc,0xc8,           // bsf rcx, rax
+        0x48,0x0f,0xbd,0xd0,           // bsr rdx, rax
+        0x48,0xb8,0,0,0,0,0,0,0,0,    // mov rax, 0
+        0x48,0xb9,0x37,0,0,0,0,0,0,0, // mov rcx, 55
+        0x48,0x0f,0xbc,0xc8,           // bsf rcx, rax (zero source)
+        0x48,0x0f,0xbd,0xd0,           // bsr rdx, rax (zero source)
+        0xf4
+    };
+    memory.fill(0);
+    std::memcpy(memory.data(), bitScanProgram, sizeof(bitScanProgram));
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 32);
+    if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                    cpu.gpr[1] == 55 && cpu.gpr[2] == 20 &&
+                    (cpu.rflags & (1ULL << 6)) != 0,
+                "BSF/BSR must find set-bit indices and preserve destinations for zero inputs"))
+        return 1;
+
     std::puts("OK");
     return 0;
 }

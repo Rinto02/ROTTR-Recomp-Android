@@ -1130,7 +1130,8 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (opcode2 != 0xb6 && opcode2 != 0xb7 &&
             opcode2 != 0xbe && opcode2 != 0xbf &&
             opcode2 != 0xc0 && opcode2 != 0xc1 &&
-            opcode2 != 0xb0 && opcode2 != 0xb1) {
+            opcode2 != 0xb0 && opcode2 != 0xb1 &&
+            opcode2 != 0xbc && opcode2 != 0xbd) {
             stopReason = X64StopReason::UnsupportedInstruction;
             return false;
         }
@@ -1139,6 +1140,27 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         RmOperand rm;
         if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
         unsigned dstReg = ((modrm >> 3) & 7) | (rex.r << 3);
+        if (opcode2 == 0xbc || opcode2 == 0xbd) {
+            uint64_t value = 0;
+            if (!readOperandSized(memory, cpu, rm, opSize, value)) return false;
+            if (value == 0) {
+                cpu.rflags |= kFlagZero;
+                return true;
+            }
+
+            unsigned bitIndex = 0;
+            if (opcode2 == 0xbc) {
+                while ((value & 1U) == 0) {
+                    value >>= 1U;
+                    ++bitIndex;
+                }
+            } else {
+                while (value >>= 1U) ++bitIndex;
+            }
+            cpu.rflags &= ~kFlagZero;
+            return writeOperandSized(memory, cpu, RmOperand{true, dstReg, 0},
+                                     opSize, bitIndex);
+        }
         // ---- XADD: 0F C0/C1 (xadd r/m, r) ----
         if (opcode2 == 0xc0 || opcode2 == 0xc1) {
             const size_t size = (opcode2 == 0xc0) ? 1 : opSize;
