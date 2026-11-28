@@ -12,6 +12,7 @@ class PeModuleRegistry;
 // Makes the current guest process's module registry available to LoadLibrary
 // and GetProcAddress host callbacks while guest code is executing.
 void setGuestModuleRegistry(PeModuleRegistry* registry);
+PeModuleRegistry* activeGuestModuleRegistry();
 
 // Records the guest PEB and main-thread TEB addresses so that threads created
 // later can inherit the process environment block (C7: TLS end to end).

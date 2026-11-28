@@ -7,6 +7,7 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_decode.h"
 #include "rottr/win32_host.h"
+#include "rottr/exception_dispatch.h"
 #include "rottr/saf_fs.h"
 #include <algorithm>
 #include <array>
@@ -59,6 +60,25 @@ extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_RtlCaptureContext(uint64_t rcx, uint64_t rdx, uint64_t r8,
                                            uint64_t r9, uint64_t a5, uint64_t a6,
                                            uint64_t a7, uint64_t a8);
+// ---- C8 exception exports (defined later in this file) ----
+extern "C" uint64_t host_RaiseException(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_AddVectoredExceptionHandler(uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t);
+extern "C" uint64_t host_RemoveVectoredExceptionHandler(uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t);
+extern "C" uint64_t host_SetUnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t);
+extern "C" uint64_t host_UnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_RaiseFailFastException(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
 struct EventEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
@@ -2851,6 +2871,10 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
 namespace rottr {
 bool isExitRequested() { return g_exitRequested.load(); }
 uint32_t getExitCode() { return g_exitCode; }
+void setExitCode(uint32_t code) {
+    g_exitCode = code;
+    g_exitRequested = true;
+}
 void resetExitRequest() {
     g_exitCode = 0;
     g_exitRequested.store(false);
@@ -2963,6 +2987,12 @@ void registerHostModules() {
         {"ResetWriteWatch", reinterpret_cast<uint64_t>(&host_ResetWriteWatch)},
         {"SetProcessWorkingSetSize", reinterpret_cast<uint64_t>(&host_SetProcessWorkingSetSize)},
         {"GetLargePageMinimum", reinterpret_cast<uint64_t>(&host_GetLargePageMinimum)},
+        {"RaiseException", reinterpret_cast<uint64_t>(&host_RaiseException)},
+        {"AddVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_AddVectoredExceptionHandler)},
+        {"RemoveVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_RemoveVectoredExceptionHandler)},
+        {"SetUnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_SetUnhandledExceptionFilter)},
+        {"UnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_UnhandledExceptionFilter)},
+        {"RaiseFailFastException", reinterpret_cast<uint64_t>(&host_RaiseFailFastException)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
@@ -3042,24 +3072,95 @@ void registerHostModules() {
 // ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
 namespace rottr {
-extern "C" uint64_t host_RtlCaptureContext(uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_RtlCaptureContext(uint64_t contextPtr, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t) {
-    return 0;
+                                           uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || contextPtr == 0) return 0;
+    return captureGuestContext(*cpu, *memory, contextPtr) ? 1 : 0;
 }
-extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t controlPc,
+                                                uint64_t imageBasePtr,
                                                 uint64_t, uint64_t, uint64_t,
-                                                uint64_t, uint64_t) {
-    return 0;
+                                                uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlLookupFunctionEntry(*cpu, *memory, controlPc, imageBasePtr);
 }
-extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t imageBase,
+                                          uint64_t controlPc, uint64_t,
+                                          uint64_t contextRecord, uint64_t,
                                           uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlVirtualUnwind(*cpu, *memory, imageBase, controlPc,
+                            contextRecord);
+}
+extern "C" uint64_t host_RtlUnwindEx(uint64_t targetFrame, uint64_t targetIp,
+                                     uint64_t exceptionRecord,
+                                     uint64_t contextRecord, uint64_t,
+                                     uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlUnwindEx(*cpu, *memory, targetFrame, targetIp, exceptionRecord,
+                       contextRecord);
+}
+extern "C" uint64_t host_RaiseException(uint64_t code, uint64_t flags,
+                                        uint64_t argc, uint64_t args,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    uint64_t info0 = 0;
+    uint64_t info1 = 0;
+    if (argc > 0 && args != 0)
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(args), &info0, sizeof(info0));
+    if (argc > 1 && args != 0)
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(args + 8), &info1,
+                         sizeof(info1));
+    raiseGuestException(*cpu, *memory, code, flags, cpu->rip, info0, info1);
     return 0;
 }
-extern "C" uint64_t host_RtlUnwindEx(uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t, uint64_t, uint64_t,
-                                     uint64_t) {
+extern "C" uint64_t host_AddVectoredExceptionHandler(uint64_t first,
+                                                     uint64_t handler,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t) {
+    return addVectoredExceptionHandler(first, handler);
+}
+extern "C" uint64_t host_RemoveVectoredExceptionHandler(uint64_t handle,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t) {
+    return removeVectoredExceptionHandler(handle);
+}
+extern "C" uint64_t host_SetUnhandledExceptionFilter(uint64_t filter,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t) {
+    setUnhandledExceptionFilter(filter);
+    return 0;
+}
+extern "C" uint64_t host_UnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 1;  // EXCEPTION_EXECUTE_HANDLER
+}
+extern "C" uint64_t host_RaiseFailFastException(uint64_t code, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    if (cpu == nullptr) return 0;
+    raiseFailFast(*cpu, code);
     return 0;
 }
 extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t,
@@ -3304,15 +3405,36 @@ namespace rottr {
 extern "C" uint64_t host_NtContinue(uint64_t contextPtr, uint64_t alertable,
                                     uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t) {
-    (void)contextPtr; (void)alertable;
-    return 0;
+    (void)alertable;
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || contextPtr == 0) return 0;
+    return continueGuestExecution(*cpu, *memory, contextPtr) ? 0 : 0xC0000005;
 }
 extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
                                           uint64_t contextPtr,
                                           uint64_t firstChance,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
-    (void)exceptionRecordPtr; (void)contextPtr; (void)firstChance;
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    uint32_t code = 0;
+    uint64_t address = cpu->rip;
+    uint64_t info0 = 0;
+    if (exceptionRecordPtr != 0) {
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr), &code,
+                         sizeof(code));
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr + 0x10),
+                         &address, sizeof(address));
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr + 0x20),
+                         &info0, sizeof(info0));
+    }
+    (void)firstChance;
+    raiseGuestException(*cpu, *memory, code, 0, address, info0, 0);
     return 0;
 }
 extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,

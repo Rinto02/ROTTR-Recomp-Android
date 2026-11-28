@@ -5,6 +5,7 @@
 #include "rottr/guest.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_runtime.h"
+#include "rottr/se_unwind.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -144,6 +145,11 @@ public:
     // the callback array is empty). Reads guest memory directly.
     std::vector<uint64_t> tlsCallbackAddresses() const;
 
+    // Lazily builds and returns the .pdata unwind table for this image, or
+    // nullptr when the image has no exception directory. Used by the guest
+    // exception dispatcher (C8).
+    PeUnwindTable* unwindTable();
+
     // Runs every TLS callback for this image in order (step 16). Each
     // callback is called as (imageBase, DLL_PROCESS_ATTACH, 0). Returns
     // false if any callback faults. The CPU's RIP/RSP are preserved across
@@ -193,6 +199,9 @@ private:
     uint32_t tlsDirectorySize_ = 0;
     uint32_t tlsZeroFill_ = 0;
     uint32_t staticTlsSlotIndex_ = 0xffffffffU;
+
+    std::vector<uint8_t> fileBytes_;
+    std::unique_ptr<PeUnwindTable> unwindTable_;
 
     std::vector<PeSectionInfo> sections_;
     std::vector<PeImportRequest> imports_;

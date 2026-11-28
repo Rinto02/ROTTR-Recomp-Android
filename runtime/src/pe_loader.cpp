@@ -131,6 +131,8 @@ PeImage& PeImage::operator=(PeImage&& other) noexcept {
     imports_ = std::move(other.imports_);
     missingImports_ = std::move(other.missingImports_);
     exports_ = std::move(other.exports_);
+    fileBytes_ = std::move(other.fileBytes_);
+    unwindTable_ = std::move(other.unwindTable_);
     other.loaded_ = false;
     other.memory_ = nullptr;
     return *this;
@@ -162,6 +164,8 @@ void PeImage::reset() {
     imports_.clear();
     missingImports_.clear();
     exports_.clear();
+    fileBytes_.clear();
+    unwindTable_.reset();
 }
 
 bool PeImage::read(uint64_t address, void* dst, size_t size) const {
@@ -235,6 +239,8 @@ PeLoadError PeImage::load(rottr_guest_mem* memory, const uint8_t* file, size_t f
                           const PeLoadOptions& options) {
     reset();
     if (memory == nullptr) return PeLoadError::AllocationFailed;
+    if (file != nullptr && fileSize > 0)
+        fileBytes_.assign(file, file + fileSize);
 
     const View view{file, fileSize};
     uint16_t dosSignature = 0;
@@ -1276,6 +1282,19 @@ bool PeImage::callDllMain(rottr_cpu& cpu, const X64GuestMemory& guest,
     }
     outResult = result;
     return true;
+}
+
+PeUnwindTable* PeImage::unwindTable() {
+    if (!loaded_) return nullptr;
+    if (unwindTable_) return unwindTable_.get();
+    if (fileBytes_.empty()) return nullptr;
+    auto table = std::make_unique<PeUnwindTable>();
+    if (!table->parseFromImage(fileBytes_.data(), fileBytes_.size(),
+                               base_)) {
+        return nullptr;
+    }
+    unwindTable_ = std::move(table);
+    return unwindTable_.get();
 }
 
 int PeModuleRegistry::refCount(const std::string& name) const {

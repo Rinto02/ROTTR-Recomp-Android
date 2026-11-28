@@ -29,6 +29,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/guest_mem.c
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_loader.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/se_unwind.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/exception_dispatch.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_runtime.cpp
