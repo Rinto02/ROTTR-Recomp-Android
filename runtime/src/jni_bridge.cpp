@@ -9,6 +9,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include <algorithm>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -90,6 +91,14 @@ struct GuestModuleRegistryScope {
 std::mutex g_guestImageMutex;
 std::unique_ptr<GuestImageState> g_guestImage;
 uint64_t g_guestImageGeneration = 0;
+std::mutex g_guestExecutionMutex;
+pthread_t g_guestExecutionThread{};
+bool g_guestExecutionStarted = false;
+std::atomic<bool> g_guestUserStopRequested{false};
+
+bool stop_guest_execution();
+bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
+                           const std::string& logDirectory, std::string& error);
 
 std::string vulkanReportState() {
     rottr::updateBootReportVulkanState(g_vulkanReady.load(),
@@ -283,6 +292,7 @@ const char* stop_reason_name(rottr::X64StopReason reason) {
     switch (reason) {
         case rottr::X64StopReason::Halted: return "halted";
         case rottr::X64StopReason::Returned: return "returned";
+        case rottr::X64StopReason::StopRequested: return "stop requested";
         case rottr::X64StopReason::InstructionBudgetExceeded:
             return "instruction budget exceeded";
         case rottr::X64StopReason::InvalidMemory: return "invalid memory";
@@ -300,7 +310,6 @@ std::string attempt_guest_startup(GuestImageState& state,
                                   rottr::BootReportData& reportData) {
     constexpr size_t kStackSize = 1U << 20U;
     constexpr size_t kPageSize = ROTTR_GUEST_PAGE_SIZE;
-    constexpr uint64_t kInstructionBudget = 20000;
     const size_t tlsSlotCount =
             std::max<size_t>(1, state.modules->moduleCount());
     const size_t tlsVectorSize = tlsSlotCount * sizeof(uint64_t);
@@ -358,7 +367,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     }
 
     const rottr::X64RunResult result =
-            rottr::runX64Backend(cpu, guest, kInstructionBudget);
+            rottr::runX64Backend(cpu, guest, UINT64_MAX);
     reportSession.endGuestExecution();
     reportData.stopReason = rottr::isExitRequested()
                                     ? "guest_exit"
@@ -374,10 +383,8 @@ std::string attempt_guest_startup(GuestImageState& state,
     }
     reportData.vulkanState = vulkanReportState();
     rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
-    const bool budgetExhausted =
-            result.instructionsExecuted >= kInstructionBudget;
     std::string report =
-            "Guest entry attempt: executed " +
+            "Guest execution stopped after " +
             std::to_string(result.instructionsExecuted) +
             " x86-64 instructions; stop reason=" +
             std::string(stop_reason_name(result.reason)) + ", RIP=0x";
@@ -396,8 +403,9 @@ std::string attempt_guest_startup(GuestImageState& state,
             }
         }
         if (!result.detail.empty()) report += "\n" + result.detail;
-    } else if (budgetExhausted ||
-               result.reason == rottr::X64StopReason::InstructionBudgetExceeded) {
+    } else if (result.reason == rottr::X64StopReason::StopRequested) {
+        report += " (Stop requested)";
+    } else if (result.reason == rottr::X64StopReason::InstructionBudgetExceeded) {
         report += " (instruction budget exhausted)";
     } else if (result.reason == rottr::X64StopReason::Halted) {
         report += " (guest executed HLT)";
@@ -409,6 +417,157 @@ std::string attempt_guest_startup(GuestImageState& state,
     }
     report += "\n";
     return report;
+}
+
+struct GuestExecutionArgs {
+    GuestImageState* state;
+    rottr::PeImage* mainImage;
+    std::string logDirectory;
+};
+
+void* guest_execution_thread(void* opaque) {
+    std::unique_ptr<GuestExecutionArgs> args(
+            static_cast<GuestExecutionArgs*>(opaque));
+    rottr::BootReportSession reportSession(args->logDirectory);
+    if (!reportSession.ready())
+        LOGE("Guest boot report unavailable: %s", reportSession.error().c_str());
+    rottr::BootReportData reportData;
+    reportData.vulkanState = vulkanReportState();
+    GuestModuleRegistryScope registryScope(args->state->modules.get());
+    std::string report;
+    try {
+        report = attempt_guest_startup(
+                *args->state, args->mainImage, reportSession, reportData);
+    } catch (const std::bad_alloc&) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "out_of_memory";
+        report = "Guest execution stopped: not enough memory.\n";
+    } catch (const std::exception& error) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "guest_execution_exception";
+        report = std::string("Guest execution stopped by a native exception: ") +
+                 error.what() + "\n";
+    }
+    reportData.detail = report;
+    reportData.vulkanState = vulkanReportState();
+    if (!reportSession.finish(reportData))
+        LOGE("Could not write guest boot report: %s",
+             reportSession.error().c_str());
+    LOGI("%s", report.c_str());
+    return nullptr;
+}
+
+bool stop_guest_execution() {
+    std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
+    if (!g_guestExecutionStarted) {
+        rottr::requestX64ExecutionStop();
+        return true;
+    }
+    rottr::requestX64ExecutionStop();
+    const int result = pthread_join(g_guestExecutionThread, nullptr);
+    if (result != 0) {
+        LOGE("Could not join guest execution thread: %s", std::strerror(result));
+        return false;
+    }
+    g_guestExecutionStarted = false;
+    rottr::setX64HeartbeatCallback({});
+    return true;
+}
+
+bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
+                           const std::string& logDirectory, std::string& error) {
+    std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
+    if (g_guestUserStopRequested.load()) {
+        error = "Guest execution was cancelled by Stop.";
+        return false;
+    }
+    if (g_guestExecutionStarted) {
+        error = "A guest execution thread is already active.";
+        return false;
+    }
+    std::unique_ptr<GuestExecutionArgs> args;
+    try {
+        args.reset(new GuestExecutionArgs{state, mainImage, logDirectory});
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest execution thread state.";
+        return false;
+    }
+    if (!args) {
+        error = "Could not allocate guest execution thread state.";
+        return false;
+    }
+    struct HeartbeatMetrics {
+        uint64_t previousInstructions = 0;
+        std::chrono::steady_clock::time_point previousTime =
+                std::chrono::steady_clock::now();
+    };
+    std::shared_ptr<HeartbeatMetrics> metrics;
+    try {
+        metrics = std::make_shared<HeartbeatMetrics>();
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest heartbeat state.";
+        return false;
+    }
+    rottr::resetX64ExecutionStop();
+    try {
+        rottr::setX64HeartbeatCallback([modules = state->modules.get(), metrics](
+                                           const rottr_cpu& cpu,
+                                           uint64_t instructionsExecuted) {
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds =
+                std::chrono::duration<double>(now - metrics->previousTime).count();
+        const uint64_t delta = instructionsExecuted >= metrics->previousInstructions
+                                       ? instructionsExecuted - metrics->previousInstructions
+                                       : instructionsExecuted;
+        const uint64_t instructionsPerSecond =
+                seconds > 0.0 ? static_cast<uint64_t>(delta / seconds) : 0;
+        metrics->previousInstructions = instructionsExecuted;
+        metrics->previousTime = now;
+        std::string module = "unknown";
+        uint64_t rva = cpu.rip;
+        for (rottr::PeImage* image : modules->initializationOrder()) {
+            if (cpu.rip >= image->base() &&
+                cpu.rip - image->base() < image->imageSize()) {
+                module = modules->moduleName(image);
+                rva = cpu.rip - image->base();
+                break;
+            }
+        }
+        LOGI("Guest heartbeat: instructions=%llu ips=%llu RIP=%s!0x%llx "
+             "live_guest_threads=1",
+             static_cast<unsigned long long>(instructionsExecuted),
+             static_cast<unsigned long long>(instructionsPerSecond),
+             module.c_str(), static_cast<unsigned long long>(rva));
+        });
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest heartbeat callback state.";
+        return false;
+    }
+
+    pthread_attr_t attributes;
+    int result = pthread_attr_init(&attributes);
+    if (result != 0) {
+        rottr::setX64HeartbeatCallback({});
+        error = std::string("Could not initialize guest thread attributes: ") +
+                std::strerror(result);
+        return false;
+    }
+    constexpr size_t kNativeStackSize = 16U * 1024U * 1024U;
+    result = pthread_attr_setstacksize(&attributes, kNativeStackSize);
+    if (result == 0) {
+        result = pthread_create(&g_guestExecutionThread, &attributes,
+                                guest_execution_thread, args.get());
+    }
+    pthread_attr_destroy(&attributes);
+    if (result != 0) {
+        rottr::setX64HeartbeatCallback({});
+        error = std::string("Could not start guest execution thread: ") +
+                std::strerror(result);
+        return false;
+    }
+    args.release();
+    g_guestExecutionStarted = true;
+    return true;
 }
 
 }  // namespace
@@ -426,7 +585,11 @@ JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
         jstring reportDirectory) {
-    LOGI("Starting guest PE mapping and bounded entry-point probe");
+    LOGI("Starting guest PE mapping and execution startup");
+        if (!stop_guest_execution())
+            return env->NewStringUTF(
+                    "0\nCould not stop the previous guest execution thread.\n");
+        g_guestUserStopRequested.store(false);
     std::string logDirectory;
     if (reportDirectory != nullptr) {
         const char* path = env->GetStringUTFChars(reportDirectory, nullptr);
@@ -544,12 +707,6 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
 
         std::string report =
                 "Mapped ROTTR.exe and available DLL dependencies into guest memory.\n";
-        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
-        {
-            GuestModuleRegistryScope registryScope(state->modules.get());
-            report += attempt_guest_startup(
-                    *state, mainImage, bootReportSession, bootReportData);
-        }
         if (!storageFailure.empty()) report += storageFailure + "\n";
         state->modules->setFileOpener({});
         env->DeleteLocalRef(folderClass);
@@ -557,7 +714,7 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                 state->modules->initializationOrder();
         size_t importCount = 0;
         size_t unresolvedCount = 0;
-        report += "Guest images mapped after startup probe: " +
+        report += "Guest images mapped: " +
                   std::to_string(images.size()) + "\n";
         report += "ROTTR.exe imports: " +
                   std::to_string(mainImage->imports().size()) +
@@ -580,9 +737,6 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
             }
             if (shown == 8) break;
         }
-        report += "This is a bounded startup probe, not gameplay: unresolved imports, "
-                  "complete Windows process services, CPU coverage, and the D3D11/DXGI "
-                  "to Vulkan COM bridge are still incomplete.\n";
         LOGI("Guest PE images mapped=%zu imports=%zu unresolved=%zu",
              images.size(), importCount, unresolvedCount);
         {
@@ -592,6 +746,9 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                                 "Guest image load cancelled.");
             g_guestImage = std::move(state);
         }
+        report += "Guest image mapped; starting unbounded execution on a dedicated "
+                  "16 MiB native stack. Heartbeats are written to ROTTR-logs.\n";
+        bootReportData.stopReason = "guest_image_mapped";
         bootReportData.detail = report;
         bootReportData.vulkanState = vulkanReportState();
         if (!bootReportSession.finish(bootReportData))
@@ -600,6 +757,26 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         else
             LOGI("Machine-readable boot report saved: %s",
                  bootReportSession.reportPath().c_str());
+
+        {
+            std::lock_guard<std::mutex> lock(g_guestImageMutex);
+            if (generation != g_guestImageGeneration || !g_guestImage)
+                return env->NewStringUTF("0\nGuest image load cancelled.\n");
+            std::string threadError;
+            if (!start_guest_execution(g_guestImage.get(), mainImage,
+                                       logDirectory, threadError)) {
+                g_guestImage.reset();
+                rottr::BootReportSession failureSession(logDirectory);
+                rottr::BootReportData failureData;
+                failureData.stopReason = "guest_execution_thread_failed";
+                failureData.detail = threadError;
+                failureData.vulkanState = vulkanReportState();
+                if (!failureSession.finish(failureData))
+                    LOGE("Could not write thread failure report: %s",
+                         failureSession.error().c_str());
+                return env->NewStringUTF(("0\n" + threadError + "\n").c_str());
+            }
+        }
         return env->NewStringUTF(("1\n" + report).c_str());
     } catch (const std::bad_alloc&) {
         LOGE("Guest PE image load ran out of memory");
@@ -699,9 +876,16 @@ Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
 
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
+    if (!stop_guest_execution()) return;
     std::lock_guard<std::mutex> lock(g_guestImageMutex);
     ++g_guestImageGeneration;
     g_guestImage.reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
+    g_guestUserStopRequested.store(true);
+    stop_guest_execution();
 }
 
 JNIEXPORT jboolean JNICALL

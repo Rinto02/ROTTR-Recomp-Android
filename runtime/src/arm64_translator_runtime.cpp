@@ -25,6 +25,11 @@ X64RunResult runX64Translated(rottr_cpu& cpu, const X64GuestMemory& memory,
     uint64_t executed = 0;
 #if defined(__aarch64__)
     while (executed < instructionBudget) {
+        if (pollX64ExecutionControl(cpu, executed)) {
+            result.reason = X64StopReason::StopRequested;
+            result.instructionsExecuted = executed;
+            return result;
+        }
         const size_t maxInstructions = static_cast<size_t>(
             std::min<uint64_t>(32, instructionBudget - executed));
         TranslationResult block = translateBasicBlock(memory, cpu.rip, maxInstructions);
@@ -56,6 +61,7 @@ X64RunResult runX64Translated(rottr_cpu& cpu, const X64GuestMemory& memory,
             step.reason == X64StopReason::InvalidMemory ||
             step.reason == X64StopReason::ReadOnlyMemory ||
             step.reason == X64StopReason::UnsupportedInstruction ||
+            step.reason == X64StopReason::StopRequested ||
             (step.reason == X64StopReason::InvalidCpuState && step.instructionsExecuted == 0);
         if (interpreterStopped) {
             result.reason = step.reason;

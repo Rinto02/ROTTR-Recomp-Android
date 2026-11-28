@@ -1396,6 +1396,10 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
     X64RunResult result;
     uint64_t executed = 0;
     while (executed < instructionBudget) {
+        if (pollX64ExecutionControl(cpu, executed)) {
+            result.reason = X64StopReason::StopRequested;
+            break;
+        }
         Decoder decoder(memory, cpu.rip);
         uint64_t instStart = cpu.rip;
 

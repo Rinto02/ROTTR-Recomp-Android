@@ -44,6 +44,21 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
                 Gravity.TOP | Gravity.END);
         backLp.setMargins(0, (int) (16 * density), (int) (24 * density), 0);
         addView(back, backLp);
+
+        Button stop = new Button(activity);
+        stop.setText("Stop");
+        stop.setOnClickListener(v -> {
+            stop.setEnabled(false);
+            stop.setText("Stopping...");
+            new Thread(() -> {
+                NativeBridge.stopGameExecution();
+                post(() -> addLine("Guest execution stopped."));
+            }, "ROTTR-stop-guest").start();
+        });
+        LayoutParams stopLp = new LayoutParams(LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        stopLp.setMargins(0, 0, (int) (24 * density), (int) (16 * density));
+        addView(stop, stopLp);
         refresh();
     }
 

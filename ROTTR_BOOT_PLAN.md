@@ -76,7 +76,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: new `runtime/src/census.{h,cpp}` and an "Analyze" button on the launcher. Decode the whole `.text` of the EXE and every DLL with Zydis. Output `census.json`: (a) every distinct mnemonic and ISA extension with counts and whether the executor supports it, (b) every unresolved import across all modules, (c) every DLL name string found in `.rdata` and `.data` (to catch `LoadLibrary` targets such as `xinput1_4`, `d3d11`, `dxgi`, `xaudio2_9`, `mmdevapi`, `winhttp`, `bcrypt`, `dsound`).
   - Done when: pressing Analyze writes `census.json` and prints the top 40 unsupported mnemonics to the screen.
 
-- [ ] **A4. Unbounded run with heartbeat**
+- [x] **A4. Unbounded run with heartbeat**
   - Code: replace the 20,000-instruction cap. Run the guest on its own thread with a large native stack. Every second log: instruction count, instructions per second, sampled RIP as `module!RVA`, number of live guest threads. Add a Stop button in the UI.
   - Done when: the run only ends by guest exit, fault, or Stop, and heartbeats appear in the log.
 
@@ -360,8 +360,8 @@ Rule for this phase: implement by group, in the order given. For each function u
 |---|---|---|---|
 | A1 | DONE-CODE | 0988c48 | Host and Android compile; Play writes timestamped JSON and next_actions.txt, including guest state, stop/fault details, module/RVA, opcodes, registers, unresolved import traps, thread and Vulkan snapshots. Fatal native signals use a pre-opened report file. |
 | A2 | DONE-CODE | 27fb21d | Lock-free API ring records named arguments/results and thread IDs; per-import counts feed the top 50; reports include 64 calls. Missing-import UD2 traps log UNIMPL name, args and caller module/RVA. |
-| A3 | DONE-CODE | same commit | Pinned Zydis 4.1.1 census decodes executable sections, inventories ISA/mnemonic support, local/host import resolution, and DLL strings. Analyze recursively enumerates SAF EXE/DLL files, writes census.json, and shows the top 40 unsupported mnemonics. Host and Android debug builds compile. |
-| A4 | TODO | | |
+| A3 | DONE-CODE | b15b787 | Pinned Zydis 4.1.1 census decodes executable sections, inventories ISA/mnemonic support, local/host import resolution, and DLL strings. Analyze recursively enumerates SAF EXE/DLL files, writes census.json, and shows the top 40 unsupported mnemonics. Host and Android debug builds compile. |
+| A4 | DONE-CODE | same commit | Replaced the 20,000-instruction probe with unbounded execution on a dedicated 16 MiB pthread stack. Interpreter/translator poll Stop; Sleep and synchronization waits are interruptible. Heartbeats report count, IPS, module!RVA and guest-thread count. Boot screen includes Stop. Host and Android debug builds compile. |
 | A5 | TODO | | |
 | B1 | TODO | | |
 | B2 | TODO | | |

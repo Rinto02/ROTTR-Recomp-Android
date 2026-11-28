@@ -4,12 +4,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace rottr {
 
 enum class X64StopReason : uint8_t {
-    Halted, Returned, InstructionBudgetExceeded, InvalidMemory,
+    Halted, Returned, StopRequested, InstructionBudgetExceeded, InvalidMemory,
     ReadOnlyMemory, UnsupportedInstruction, InvalidCpuState
 };
 
@@ -36,6 +37,13 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
 // AArch64 and the reference interpreter elsewhere.
 X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
                            uint64_t instructionBudget);
+using X64HeartbeatCallback =
+        std::function<void(const rottr_cpu& cpu, uint64_t instructionsExecuted)>;
+void setX64HeartbeatCallback(X64HeartbeatCallback callback);
+void resetX64ExecutionStop();
+void requestX64ExecutionStop();
+bool x64ExecutionStopRequested();
+bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted);
 bool hasX64InstructionInterpreter();
 
 // A CPU interpreter alone is not a complete Windows x86-64 execution runtime.

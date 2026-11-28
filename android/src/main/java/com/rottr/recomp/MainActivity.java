@@ -175,8 +175,8 @@ public class MainActivity extends Activity {
         NativeBridge.setStagesDone(1);
         setContentView(boot);
         boot.addLine("CPU execution backend status:\n" + NativeBridge.x64RuntimeStatus());
-        boot.addLine("Loading ROTTR.exe and available DLLs, then probing its x86-64 entry point "
-                + "(bounded startup test; not gameplay)...");
+        boot.addLine("Loading ROTTR.exe and available DLLs, then starting unbounded "
+                + "x86-64 guest execution...");
         loadGameImage(boot, gameFolder);
     }
 
@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
             String report;
             boolean loaded = false;
             try {
-                LogUtils.i(TAG, "Starting ROTTR.exe image load and bounded startup probe");
+                LogUtils.i(TAG, "Loading ROTTR.exe and starting unbounded guest execution");
                 Uri exe = GameFolder.findFile(getContentResolver(), folder, "ROTTR.exe");
                 if (exe == null) {
                     report = "ROTTR.exe was not found directly inside the selected folder.";
@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
                     try (android.os.ParcelFileDescriptor file =
                                  getContentResolver().openFileDescriptor(exe, "r")) {
                         if (file == null) throw new java.io.IOException("file could not be opened");
-                        LogUtils.i(TAG, "Starting native guest image load and entry-point probe");
+                        LogUtils.i(TAG, "Starting native guest image load and execution");
                         java.io.File reportDirectory = LogUtils.getLogDirectory();
                         if (reportDirectory == null)
                             throw new java.io.IOException(

@@ -47,7 +47,7 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeSetStagesDone(count);
     }
 
-    /** Loads the selected executable/dependencies and returns a bounded startup probe report. */
+    /** Loads the selected executable/dependencies and starts the guest execution thread. */
     public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder,
                                        String reportDirectory) {
         return sNativeAvailable
@@ -65,11 +65,17 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeReleaseGameImage();
     }
 
+    /** Requests guest execution to stop and waits until its native thread has exited. */
+    public static void stopGameExecution() {
+        if (sNativeAvailable) nativeStopGameExecution();
+    }
+
     private static native String nativeLoadGameImage(
             int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
     private static native String nativeAnalyzeGameFiles(ContentResolver resolver,
                                                         String[] files);
     private static native void nativeReleaseGameImage();
+    private static native void nativeStopGameExecution();
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();

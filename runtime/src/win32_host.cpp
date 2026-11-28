@@ -5,6 +5,7 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/pe_loader.h"
+#include "rottr/x64_runtime.h"
 #include "rottr/win32_host.h"
 
 #include <algorithm>
@@ -727,11 +728,15 @@ extern "C" uint64_t host_QueryPerformanceFrequency(uint64_t lpFreq, uint64_t, ui
 
 extern "C" uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t) {
-    struct timespec req;
-    req.tv_sec = static_cast<time_t>(ms / 1000ULL);
-    req.tv_nsec = static_cast<long>((ms % 1000ULL) * 1000000ULL);
-    while (nanosleep(&req, &req) != 0) {
-        // Resume after EINTR with the remaining time.
+    while (ms != 0 && !x64ExecutionStopRequested()) {
+        const uint64_t slice = std::min<uint64_t>(ms, 50);
+        timespec req{};
+        req.tv_sec = static_cast<time_t>(slice / 1000ULL);
+        req.tv_nsec = static_cast<long>((slice % 1000ULL) * 1000000ULL);
+        while (nanosleep(&req, &req) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+        ms -= slice;
     }
     return 0;
 }
@@ -2200,6 +2205,17 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
     constexpr uint64_t kInfinite = 0xffffffffULL;
     constexpr uint64_t kWaitTimeout = 0x102ULL;
     constexpr uint64_t kWaitFailed = 0xffffffffULL;
+    const uint64_t startedNs = steadyNanoseconds();
+    const auto pauseBriefly = [] {
+        timespec pause{0, 10000000L};
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+    };
+    const auto timedOut = [timeout, startedNs] {
+        return timeout != kInfinite &&
+               (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
+    };
 
     timespec deadline{};
     if (timeout != 0 && timeout != kInfinite) {
@@ -2223,16 +2239,34 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
         if (entry) {
             pthread_mutex_lock(&entry->mutex);
             while (!entry->signaled) {
-                const int waitResult = timeout == kInfinite
-                        ? pthread_cond_wait(&entry->cond, &entry->mutex)
-                        : (timeout == 0
-                                ? ETIMEDOUT
-                                : pthread_cond_timedwait(&entry->cond,
-                                                         &entry->mutex,
-                                                         &deadline));
-                if (waitResult == ETIMEDOUT) {
+                if (timeout == 0 || x64ExecutionStopRequested()) {
                     pthread_mutex_unlock(&entry->mutex);
                     return kWaitTimeout;
+                }
+                timespec wakeAt{};
+                clock_gettime(CLOCK_REALTIME, &wakeAt);
+                wakeAt.tv_nsec += 50000000L;
+                if (wakeAt.tv_nsec >= 1000000000L) {
+                    ++wakeAt.tv_sec;
+                    wakeAt.tv_nsec -= 1000000000L;
+                }
+                if (timeout != kInfinite &&
+                    (deadline.tv_sec < wakeAt.tv_sec ||
+                     (deadline.tv_sec == wakeAt.tv_sec &&
+                      deadline.tv_nsec < wakeAt.tv_nsec)))
+                    wakeAt = deadline;
+                const int waitResult =
+                        pthread_cond_timedwait(&entry->cond, &entry->mutex, &wakeAt);
+                if (waitResult == ETIMEDOUT) {
+                    if (x64ExecutionStopRequested() ||
+                        (timeout != kInfinite &&
+                         (deadline.tv_sec < wakeAt.tv_sec ||
+                          (deadline.tv_sec == wakeAt.tv_sec &&
+                           deadline.tv_nsec <= wakeAt.tv_nsec)))) {
+                        pthread_mutex_unlock(&entry->mutex);
+                        return kWaitTimeout;
+                    }
+                    continue;
                 }
                 if (waitResult != 0) {
                     pthread_mutex_unlock(&entry->mutex);
@@ -2254,14 +2288,14 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             if (it != g_mutexes.end()) entry = it->second;
         }
         if (entry) {
-            int lockResult = 0;
-            if (timeout == 0) {
+            int lockResult;
+            do {
                 lockResult = pthread_mutex_trylock(&entry->native);
-            } else if (timeout == kInfinite) {
-                lockResult = pthread_mutex_lock(&entry->native);
-            } else {
-                lockResult = pthread_mutex_timedlock(&entry->native, &deadline);
-            }
+                if (lockResult != EBUSY) break;
+                if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
+                    return kWaitTimeout;
+                pauseBriefly();
+            } while (true);
             if (lockResult == EBUSY || lockResult == ETIMEDOUT)
                 return kWaitTimeout;
             if (lockResult != 0) return kWaitFailed;
@@ -2289,17 +2323,13 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             if (it != g_semaphores.end()) entry = it->second;
         }
         if (entry) {
-            int waitResult = 0;
-            if (timeout == 0) {
-                waitResult = sem_trywait(&entry->sem);
-            } else if (timeout == kInfinite) {
-                waitResult = sem_wait(&entry->sem);
-            } else {
-                waitResult = sem_timedwait(&entry->sem, &deadline);
+            for (;;) {
+                if (sem_trywait(&entry->sem) == 0) return 0;
+                if (errno != EAGAIN && errno != EINTR) return kWaitFailed;
+                if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
+                    return kWaitTimeout;
+                pauseBriefly();
             }
-            if (waitResult == 0) return 0;
-            if (errno == EAGAIN || errno == ETIMEDOUT) return kWaitTimeout;
-            return kWaitFailed;
         }
     }
 
