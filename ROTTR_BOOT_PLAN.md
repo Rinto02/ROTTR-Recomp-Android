@@ -377,13 +377,13 @@ Rule for this phase: implement by group, in the order given. For each function u
 | C1 | DONE-CODE | | API-set resolver maps api-ms-win-crt-* to ucrtbase.dll, api-ms-win-core-*, ext-ms-win-* and related stubs to kernel32/kernelbase/user32/gdi32/advapi32/shlwapi/shell32/version/ws2_32. Aliasing retries import resolution under the real module name so api-ms-win imports bind to host implementations. |
 | C2 | DONE-CODE | | ntdll.dll exports: RtlCaptureContext/LookupFunctionEntry/VirtualUnwind/UnwindEx/AddFunctionTable/DeleteFunctionTable/CaptureStackBackTrace/GetVersion/InitUnicodeString/AllocateHeap/FreeHeap/ReAllocateHeap/SizeHeap/EnterCriticalSection/LeaveCriticalSection/TryEnterCriticalSection/InitializeSListHead/InterlockedPushEntrySList/InterlockedPopEntrySList/FlushSList plus NtQueryInformationProcess/Thread/SystemInformation/NtDelayExecution/NtYieldExecution/NtContinue/NtRaiseException/NtTerminateProcess/NtClose/NtWaitForSingleObject/NtSetEvent. kernelbase.dll registered as alias module. |
 | C3 | DONE-CODE | | Sparse 16 GB guest reservation (MAP_NORESERVE, 4 GB fallback), top-down and bottom-up allocation, partial MEM_COMMIT inside a reservation, MEM_RESET, PAGE_GUARD one-shot tracking, VirtualLock/Unlock, GetWriteWatch/ResetWriteWatch with per-page dirty bits, NtQueryVirtualMemory and VirtualQuery write-back, VirtualProtect old-protection write-back, anonymous/named sections with SEC_RESERVE guest views, MapViewOfFileEx/FlushViewOfFile, working-set no-op and large-page failure with ERROR_NOT_SUPPORTED. Exports registered in kernel32.dll and ntdll.dll. |
-| C4 | TODO | | |
-| C5 | TODO | | |
-| C6 | TODO | | |
-| C7 | TODO | | |
+| C4 | DONE-CODE | 4d4bd3c | KERNEL32 process, environment, locale and string imports implemented in win32_host.cpp. |
+| C5 | DONE-CODE | 601beaa | KERNEL32 files, directories and async I/O (SAF-backed, IOCP) implemented in win32_host.cpp. |
+| C6 | DONE-CODE | 3b9cb46 | KERNEL32 threading, pools, fibers and waits implemented in win32_host.cpp. |
+| C7 | DONE-CODE |  | TlsAlloc/GetValue/SetValue/Free now use TEB TlsSlots (0x1480) with a lazily allocated TlsExpansionSlots block (0x1800) above 64 slots and a process-global index bitmap. New threads get their own TEB (Self/ThreadLocalStoragePointer/ProcessEnvironmentBlock), a static TLS vector from the per-module template, and run DLL_THREAD_ATTACH; ExitThread and normal thread exit run DLL_THREAD_DETACH and release the thread's static TLS blocks. The process PEB/main TEB are published via setGuestProcessEnvironment. |
 | C8 | TODO | | |
 | C9 | TODO | | |
-| C10 | TODO | | |
+| C10 | DONE-CODE | 8fd521c | Guest-loaded C/C++ runtime (ucrtbase/vcruntime140/msvcp140) loading and host fast paths in win32_host.cpp. |
 | C11 | TODO | | |
 | C12 | TODO | | |
 | C13 | TODO | | |

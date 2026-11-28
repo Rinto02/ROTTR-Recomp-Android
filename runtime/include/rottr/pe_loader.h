@@ -150,6 +150,12 @@ public:
     // each call.
     bool runTlsCallbacks(rottr_cpu& cpu, const X64GuestMemory& guest) const;
 
+    // Runs every TLS callback for this image with an explicit reason
+    // (DLL_PROCESS_ATTACH/DLL_THREAD_ATTACH/DLL_THREAD_DETACH). Returns false
+    // if any callback faults.
+    bool runTlsCallbacksWithReason(rottr_cpu& cpu, const X64GuestMemory& guest,
+                                   uint32_t reason) const;
+
     // Calls DllMain at this image's entry point with the given reason
     // (step 17). Returns false if the call faults; outResult receives the
     // BOOL return value. CPU RIP/RSP are preserved.
@@ -226,6 +232,12 @@ public:
     bool runTlsCallbacks(PeImage* image, rottr_cpu& cpu,
                          const X64GuestMemory& memory);
 
+    // Invoke every loaded module's TLS callbacks with the given reason
+    // (DLL_THREAD_ATTACH = 2, DLL_THREAD_DETACH = 0). Returns false if any
+    // callback faults.
+    bool runThreadCallbacks(rottr_cpu& cpu, const X64GuestMemory& memory,
+                            uint32_t reason);
+
     // Creates one thread's static TLS blocks and stores their addresses in
     // the caller-provided TEB TLS vector. The caller owns the vector storage
     // and must release returned block allocations when the thread exits.
@@ -258,6 +270,7 @@ private:
     };
 
     static std::string normalize(const std::string& name);
+    static std::string resolveApiSetModule(const std::string& name);
     Module* findModuleEntry(const std::string& name);
     const Module* findModuleEntry(const std::string& name) const;
     bool resolveImportAtDepth(const PeImportRequest& request, uint64_t& address,

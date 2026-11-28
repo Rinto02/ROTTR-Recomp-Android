@@ -1049,8 +1049,19 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
 }
 
 bool PeModuleRegistry::runTlsCallbacks(PeImage* image, rottr_cpu& cpu,
-                                      const X64GuestMemory& memory) {
+                                       const X64GuestMemory& memory) {
     return image != nullptr && image->runTlsCallbacks(cpu, memory);
+}
+
+bool PeModuleRegistry::runThreadCallbacks(rottr_cpu& cpu,
+                                          const X64GuestMemory& memory,
+                                          uint32_t reason) {
+    for (PeImage* image : initializationOrder()) {
+        if (image == nullptr || !image->isDll() || !image->hasTls()) continue;
+        if (!image->runTlsCallbacksWithReason(cpu, memory, reason))
+            return false;
+    }
+    return true;
 }
 
 bool PeModuleRegistry::initializeThreadTLS(
@@ -1236,14 +1247,19 @@ bool PeImage::readTlsCallbackAddresses(
 
 bool PeImage::runTlsCallbacks(rottr_cpu& cpu,
                               const X64GuestMemory& guest) const {
+    return runTlsCallbacksWithReason(cpu, guest, 1U);
+}
+
+bool PeImage::runTlsCallbacksWithReason(rottr_cpu& cpu,
+                                        const X64GuestMemory& guest,
+                                        uint32_t reason) const {
     const std::vector<uint64_t> cbs = tlsCallbackAddresses();
     if (cbs.empty()) return true;
     const uint64_t kDllHandle = base_;
-    const uint32_t kProcessAttach = 1u;
     for (uint64_t cb : cbs) {
         uint64_t result = 0;
         if (!rottr::callGuestProc(rottr::registerGuestCallback(cb), cpu, guest,
-                                  kDllHandle, kProcessAttach, 0, 0, result)) {
+                                  kDllHandle, reason, 0, 0, result)) {
             return false;
         }
     }

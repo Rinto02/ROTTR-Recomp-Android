@@ -352,6 +352,9 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail = "Could not initialize the guest TEB and static TLS.";
         return "Guest process startup failed: could not initialize TEB and static TLS.\n";
     }
+    // C7: publish the process PEB/main TEB so threads created later inherit the
+    // same process environment block and static TLS template.
+    rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
 
     const uintptr_t guestBase =
             reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));

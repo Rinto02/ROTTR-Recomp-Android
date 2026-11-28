@@ -87,9 +87,6 @@ std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
 PeModuleRegistry* g_guestModuleRegistry = nullptr;
 std::mutex g_guestModuleRegistryMutex;
-std::map<uint32_t, pthread_key_t> g_tlsKeys;
-std::mutex g_tlsKeysMutex;
-uint32_t g_nextTlsIndex = 1;
 uint64_t allocHandle(uint64_t type) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     uint64_t h = g_nextHandle += 4;
@@ -342,6 +339,15 @@ void setGuestModuleRegistry(PeModuleRegistry* registry) {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     g_guestModuleRegistry = registry;
 }
+// ---- C7: process environment (PEB / main TEB) shared with new threads ----
+std::atomic<uint64_t> g_guestPebAddress{0};
+void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress) {
+    g_guestPebAddress.store(pebAddress, std::memory_order_release);
+    (void)mainTebAddress;
+}
+uint64_t guestProcessPebAddress() {
+    return g_guestPebAddress.load(std::memory_order_acquire);
+}
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
         const X64GuestMemory& memory) {
@@ -584,14 +590,79 @@ struct ThreadInfo {
 };
 std::map<uint64_t, pthread_t> g_threads;
 std::mutex g_threadsMutex;
+// Per-thread static TLS block allocations, released when the thread exits.
+thread_local std::vector<uint64_t> g_threadTlsAllocations;
+
+namespace {
+X64GuestMemory makeGuestMemoryView() {
+    X64GuestMemory view;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem != nullptr) {
+        const uint64_t base = reinterpret_cast<uint64_t>(rottr_guest_base(mem));
+        view.base = base;
+        view.data = static_cast<uint8_t*>(rottr_guest_base(mem));
+        view.size = rottr_guest_size(mem);
+        view.writable = true;
+        view.executable = true;
+    }
+    return view;
+}
+}  // namespace
+
 static void* threadTrampoline(void* arg) {
     ThreadInfo* info = static_cast<ThreadInfo*>(arg);
-    if (info->startAddr) {
-        typedef uint64_t (*ThreadProc)(uint64_t);
-        ThreadProc proc = reinterpret_cast<ThreadProc>(info->startAddr);
-        proc(info->param);
-    }
+    const uint64_t startAddr = info->startAddr;
+    const uint64_t param = info->param;
     delete info;
+
+    rottr_cpu cpu{};
+    const X64GuestMemory guest = makeGuestMemoryView();
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+
+    constexpr size_t kThreadStackSize = 1U << 20U;
+    void* stack = rottr_VirtualAlloc(nullptr, kThreadStackSize,
+                                     ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                     ROTTR_PAGE_READWRITE);
+    void* teb = rottr_VirtualAlloc(nullptr, ROTTR_GUEST_PAGE_SIZE,
+                                   ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                   ROTTR_PAGE_READWRITE);
+    const size_t slotCount =
+            registry == nullptr ? 1 : std::max<size_t>(1, registry->moduleCount());
+    void* tlsVector = rottr_VirtualAlloc(
+            nullptr, slotCount * sizeof(uint64_t),
+            ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+    if (stack == nullptr || teb == nullptr || tlsVector == nullptr) return nullptr;
+
+    const uint64_t tebAddress = reinterpret_cast<uint64_t>(teb);
+    const uint64_t tlsAddress = reinterpret_cast<uint64_t>(tlsVector);
+    uint64_t pebAddress = guestProcessPebAddress();
+    rottr_guest_write(mem, tebAddress + 0x30U, &tebAddress, sizeof(tebAddress));
+    rottr_guest_write(mem, tebAddress + 0x58U, &tlsAddress, sizeof(tlsAddress));
+    rottr_guest_write(mem, tebAddress + 0x60U, &pebAddress, sizeof(pebAddress));
+
+    if (registry != nullptr)
+        registry->initializeThreadTLS(tlsAddress, slotCount,
+                                      g_threadTlsAllocations);
+
+    const uint64_t stackTop = reinterpret_cast<uint64_t>(stack) +
+                              kThreadStackSize - sizeof(uint64_t);
+    rottr_cpu_reset(&cpu, startAddr, stackTop);
+    cpu.gsBase = tebAddress;
+    cpu.gpr[1] = param;  // RCX = lpParameter
+
+    if (registry != nullptr)
+        registry->runThreadCallbacks(cpu, guest, 2U);  // DLL_THREAD_ATTACH
+
+    if (startAddr != 0) runX64Backend(cpu, guest, UINT64_MAX);
+
+    if (registry != nullptr) {
+        registry->runThreadCallbacks(cpu, guest, 0U);  // DLL_THREAD_DETACH
+        if (!g_threadTlsAllocations.empty()) {
+            registry->releaseThreadTLS(g_threadTlsAllocations);
+            g_threadTlsAllocations.clear();
+        }
+    }
     return nullptr;
 }
 // ---- Thread-local last error ----
@@ -747,6 +818,16 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
 extern "C" uint64_t host_ExitThread(uint64_t exitCode, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)exitCode;
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (registry != nullptr && cpu != nullptr && memory != nullptr) {
+        registry->runThreadCallbacks(*cpu, *memory, 0U);  // DLL_THREAD_DETACH
+        if (!g_threadTlsAllocations.empty()) {
+            registry->releaseThreadTLS(g_threadTlsAllocations);
+            g_threadTlsAllocations.clear();
+        }
+    }
     pthread_exit(nullptr);
     return 0; // unreachable
 }
@@ -2588,48 +2669,107 @@ extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
     }
     return 1;
 }
+// ---- C7: TlsAlloc/TlsGetValue/TlsSetValue/TlsFree over TEB slots ----
+namespace {
+constexpr uint64_t kTebTlsSlotsOffset = 0x1480;     // 64 * 8 bytes
+constexpr uint64_t kTebTlsExpansionOffset = 0x1800;  // TlsExpansionSlots
+constexpr uint64_t kTebTlsBaseSlotCount = 64;
+
+uint64_t currentTebAddress() {
+    rottr_cpu* cpu = activeGuestCpu();
+    return cpu == nullptr ? 0 : cpu->gsBase;
+}
+
+// Resolves the guest address of a TEB TLS slot. For indices >= 64 the
+// per-thread expansion block is allocated on demand (allocateExpansion).
+bool tebSlotAddress(uint64_t teb, uint64_t index, bool allocateExpansion,
+                    uint64_t& outAddress) {
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr || teb == 0) return false;
+    if (index < kTebTlsBaseSlotCount) {
+        outAddress = teb + kTebTlsSlotsOffset + index * sizeof(uint64_t);
+        return true;
+    }
+    uint64_t expansion = 0;
+    if (rottr_guest_read(mem, teb + kTebTlsExpansionOffset, &expansion,
+                         sizeof(expansion)) != 0)
+        return false;
+    if (expansion == 0) {
+        if (!allocateExpansion) return false;
+        void* block = rottr_VirtualAlloc(
+                nullptr, kTebTlsBaseSlotCount * sizeof(uint64_t),
+                ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+        if (block == nullptr) return false;
+        expansion = reinterpret_cast<uint64_t>(block);
+        if (rottr_guest_write(mem, teb + kTebTlsExpansionOffset, &expansion,
+                              sizeof(expansion)) != 0)
+            return false;
+    }
+    outAddress = expansion + (index - kTebTlsBaseSlotCount) * sizeof(uint64_t);
+    return true;
+}
+}  // namespace
+
+std::mutex g_tlsAllocatedMutex;
+std::vector<uint8_t> g_tlsAllocated;
+
 extern "C" uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
-    pthread_key_t key;
-    if (pthread_key_create(&key, nullptr) != 0) {
-        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+    if (currentTebAddress() == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0xffffffffULL;
     }
-    std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
-    const uint32_t index = g_nextTlsIndex++;
-    g_tlsKeys.emplace(index, key);
+    std::lock_guard<std::mutex> lock(g_tlsAllocatedMutex);
+    uint64_t index = 0;
+    for (; index < g_tlsAllocated.size(); ++index) {
+        if (g_tlsAllocated[index] == 0) {
+            g_tlsAllocated[index] = 1;
+            return index;
+        }
+    }
+    if (g_tlsAllocated.size() >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    g_tlsAllocated.push_back(1);
     return index;
 }
 extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
-    pthread_key_t key;
-    {
-        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
-        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
-        if (found == g_tlsKeys.end()) {
-            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-            return 0;
-        }
-        key = found->second;
+    const uint64_t teb = currentTebAddress();
+    if (teb == 0 || index >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
     }
-    return reinterpret_cast<uint64_t>(pthread_getspecific(key));
+    uint64_t address = 0;
+    if (!tebSlotAddress(teb, index, false, address)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t value = 0;
+    if (rottr_guest_read(rottr_guest_default_mem(), address, &value,
+                         sizeof(value)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return value;
 }
 extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
-    pthread_key_t key;
-    {
-        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
-        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
-        if (found == g_tlsKeys.end()) {
-            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-            return 0;
-        }
-        key = found->second;
+    const uint64_t teb = currentTebAddress();
+    if (teb == 0 || index >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
     }
-    if (pthread_setspecific(key,
-                            reinterpret_cast<const void*>(value)) != 0) {
+    uint64_t address = 0;
+    if (!tebSlotAddress(teb, index, true, address)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (rottr_guest_write(rottr_guest_default_mem(), address, &value,
+                          sizeof(value)) != 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -2637,21 +2777,16 @@ extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
 }
 extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
-    pthread_key_t key;
-    {
-        std::lock_guard<std::mutex> lock(g_tlsKeysMutex);
-        auto found = g_tlsKeys.find(static_cast<uint32_t>(index));
-        if (found == g_tlsKeys.end()) {
-            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-            return 0;
-        }
-        key = found->second;
-        g_tlsKeys.erase(found);
-    }
-    if (pthread_key_delete(key) != 0) {
+    if (index >= 0xffffffffULL) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    std::lock_guard<std::mutex> lock(g_tlsAllocatedMutex);
+    if (index >= g_tlsAllocated.size() || g_tlsAllocated[index] == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_tlsAllocated[index] = 0;
     return 1;
 }
 extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
