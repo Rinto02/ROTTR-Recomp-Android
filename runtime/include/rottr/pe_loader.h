@@ -205,7 +205,12 @@ public:
 
     // Takes ownership of an already mapped image (used for the main EXE).
     PeImage* addImage(std::unique_ptr<PeImage> image, const std::string& name);
+    PeImage* mainModule() const;
     PeImage* findModule(const std::string& name) const;
+    PeImage* findModuleByBase(uint64_t base) const;
+    bool resolveModuleExport(uint64_t base, const std::string& name,
+                             uint16_t ordinal, bool byOrdinal,
+                             uint64_t& address);
     PeImage* loadModule(const std::string& name, std::string* error,
                         const PeLoadOptions& options = {});
     // Used as the import resolver of the main EXE and of every guest DLL.

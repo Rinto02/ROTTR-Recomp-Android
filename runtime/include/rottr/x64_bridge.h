@@ -52,6 +52,8 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
 // Copies a bounded, null-terminated string from the active guest call's memory.
 bool copyGuestString(uint64_t address, std::string& value,
                      size_t maximumLength = 4096);
+bool copyGuestWideString(uint64_t address, std::string& value,
+                         size_t maximumLength = 4096);
 
 // ---- Host-to-guest callbacks (step 30) ----
 // A guest function that host code can call.

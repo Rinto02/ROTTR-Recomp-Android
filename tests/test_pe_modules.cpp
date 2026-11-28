@@ -1,6 +1,8 @@
 // Roadmap step 14: Load guest DLLs with dependencies and reference counts.
 // Pass: your EXE calls your DLL; a dependency cycle does not hang.
 #include "rottr/pe_loader.h"
+#include "rottr/win32_host.h"
+#include "rottr/x64_bridge.h"
 
 #include "pe_fixture.h"
 
@@ -296,6 +298,86 @@ int main() {
         return 1;
     rottr::X64GuestMemory guest{
             guestBase, static_cast<uint8_t*>(guestRegion.host), guestSize, true, true};
+
+    // LoadLibrary/GetProcAddress must resolve guest DLL exports through the
+    // active process registry, not only host-implemented Windows modules.
+    const uint64_t apiStack = guestBase + 0xff800U;
+    const uint64_t narrowName = guestBase + 0xff100U;
+    const uint64_t exportName = guestBase + 0xff120U;
+    const uint64_t wideName = guestBase + 0xff180U;
+    const char moduleName[] = "base.dll";
+    const char functionName[] = "BaseFunc";
+    const uint16_t wideModuleName[] = {'b', 'a', 's', 'e', '.', 'd', 'l', 'l', 0};
+    if (!expect(rottr_guest_write(memory, narrowName, moduleName,
+                                  sizeof(moduleName)) == 0,
+                "write dynamic DLL name") ||
+        !expect(rottr_guest_write(memory, exportName, functionName,
+                                  sizeof(functionName)) == 0,
+                "write dynamic export name") ||
+        !expect(rottr_guest_write(memory, wideName, wideModuleName,
+                                  sizeof(wideModuleName)) == 0,
+                "write wide dynamic DLL name"))
+        return 1;
+
+    const uint64_t loadLibraryA = rottr::resolveHostExport(
+            "kernel32.dll", "LoadLibraryA", 0, false);
+    const uint64_t loadLibraryW = rottr::resolveHostExport(
+            "kernel32.dll", "LoadLibraryW", 0, false);
+    const uint64_t getModuleHandleA = rottr::resolveHostExport(
+            "kernel32.dll", "GetModuleHandleA", 0, false);
+    const uint64_t getModuleHandleW = rottr::resolveHostExport(
+            "kernel32.dll", "GetModuleHandleW", 0, false);
+    const uint64_t getProcAddress = rottr::resolveHostExport(
+            "kernel32.dll", "GetProcAddress", 0, false);
+    if (!expect(loadLibraryA != 0 && loadLibraryW != 0 &&
+                        getModuleHandleA != 0 && getModuleHandleW != 0 &&
+                        getProcAddress != 0,
+                "dynamic module APIs must be registered"))
+        return 1;
+
+    rottr::setGuestModuleRegistry(&registry);
+    rottr_cpu apiCpu{};
+    apiCpu.gpr[1] = narrowName;
+    apiCpu.gpr[4] = apiStack;
+    uint64_t loadedBase = 0;
+    if (!expect(rottr::callHostProc(loadLibraryA, apiCpu, guest, loadedBase),
+                "call LoadLibraryA host bridge") ||
+        !expect(loadedBase == base->base(),
+                "LoadLibraryA must return the mapped guest module base"))
+        return 1;
+
+    apiCpu.gpr[1] = loadedBase;
+    apiCpu.gpr[2] = exportName;
+    uint64_t loadedExport = 0;
+    if (!expect(rottr::callHostProc(getProcAddress, apiCpu, guest, loadedExport),
+                "call GetProcAddress host bridge"))
+        return 1;
+    rottr::PeExport baseFunction;
+    if (!expect(base->findExport("BaseFunc", baseFunction) &&
+                        loadedExport == baseFunction.address,
+                "GetProcAddress must resolve a loaded guest DLL export"))
+        return 1;
+
+    apiCpu.gpr[1] = wideName;
+    uint64_t wideLoadedBase = 0;
+    if (!expect(rottr::callHostProc(loadLibraryW, apiCpu, guest,
+                                    wideLoadedBase) &&
+                        wideLoadedBase == base->base(),
+                "LoadLibraryW must resolve a loaded guest DLL"))
+        return 1;
+    apiCpu.gpr[1] = 0;
+    uint64_t mainModuleBase = 0;
+    if (!expect(rottr::callHostProc(getModuleHandleA, apiCpu, guest,
+                                    mainModuleBase) &&
+                        mainModuleBase == mainImage->base(),
+                "GetModuleHandleA(NULL) must return the main image base") ||
+        !expect(rottr::callHostProc(getModuleHandleW, apiCpu, guest,
+                                    mainModuleBase) &&
+                        mainModuleBase == mainImage->base(),
+                "GetModuleHandleW(NULL) must return the main image base"))
+        return 1;
+    rottr::setGuestModuleRegistry(nullptr);
+
     rottr_cpu cpu{};
     rottr_cpu_reset(&cpu, mainImage->entryPoint(), guestBase + 0x100000U);
     const rottr::X64RunResult run = rottr::runX64Interpreter(cpu, guest, 32);

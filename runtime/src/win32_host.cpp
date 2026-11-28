@@ -4,6 +4,8 @@
 
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
+#include "rottr/pe_loader.h"
+#include "rottr/win32_host.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -61,6 +63,8 @@ struct HandleEntry {
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
+PeModuleRegistry* g_guestModuleRegistry = nullptr;
+std::mutex g_guestModuleRegistryMutex;
 std::map<uint32_t, pthread_key_t> g_tlsKeys;
 std::mutex g_tlsKeysMutex;
 uint32_t g_nextTlsIndex = 1;
@@ -91,7 +95,17 @@ uint64_t allocFileHandle(const char* path, const char* mode) {
     auto it = g_handles.find(h);
     return it == g_handles.end() ? nullptr : &it->second;
 }
+
+PeModuleRegistry* activeGuestModuleRegistry() {
+    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
+    return g_guestModuleRegistry;
+}
 }  // namespace
+
+void setGuestModuleRegistry(PeModuleRegistry* registry) {
+    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
+    g_guestModuleRegistry = registry;
+}
 
 // ---- Critical sections ----
 struct CriticalSectionEntry {
@@ -497,16 +511,42 @@ extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     std::string name;
-    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+    if (namePtr != 0 && !copyGuestString(namePtr, name)) {
         g_lastError = 87;
         return 0;
     }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (namePtr == 0) {
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) g_lastError = 6;
+        return image == nullptr ? 0 : image->base();
+    }
     const std::string normalized = normalizeHostModuleName(name);
-    if (!hasRegisteredHostModule(normalized)) {
-        g_lastError = 126;
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
+}
+
+extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
+        g_lastError = 87;
         return 0;
     }
-    return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (namePtr == 0) {
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) g_lastError = 6;
+        return image == nullptr ? 0 : image->base();
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
 }
 
 extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
@@ -516,23 +556,38 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
     {
         std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
         const auto it = g_loadedHostModuleHandles.find(module);
-        if (it == g_loadedHostModuleHandles.end()) {
-            g_lastError = 6;
-            return 0;
+        if (it != g_loadedHostModuleHandles.end()) {
+            moduleName = it->second;
         }
-        moduleName = it->second;
     }
 
     uint64_t address = 0;
-    if (procName <= 0xffffU) {
-        address = resolveHostExport(moduleName, {}, static_cast<uint16_t>(procName), true);
+    if (!moduleName.empty()) {
+        if (procName <= 0xffffU) {
+            address = resolveHostExport(moduleName, {},
+                                        static_cast<uint16_t>(procName), true);
+        } else {
+            std::string functionName;
+            if (!copyGuestString(procName, functionName)) {
+                g_lastError = 87;
+                return 0;
+            }
+            address = resolveHostExport(moduleName, functionName, 0, false);
+        }
     } else {
         std::string functionName;
-        if (!copyGuestString(procName, functionName)) {
+        const bool byOrdinal = procName <= 0xffffU;
+        if (!byOrdinal && !copyGuestString(procName, functionName)) {
             g_lastError = 87;
             return 0;
         }
-        address = resolveHostExport(moduleName, functionName, 0, false);
+        PeModuleRegistry* registry = activeGuestModuleRegistry();
+        if (registry != nullptr)
+            registry->resolveModuleExport(
+                    module, functionName, static_cast<uint16_t>(procName),
+                    byOrdinal, address);
+        else
+            g_lastError = 6;
     }
     if (address == 0) g_lastError = 127;
     return address;
@@ -547,11 +602,35 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
         return 0;
     }
     const std::string normalized = normalizeHostModuleName(name);
-    if (!hasRegisteredHostModule(normalized)) {
-        g_lastError = 126;
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
+}
+
+extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    std::string name;
+    if (namePtr == 0 || !copyGuestWideString(namePtr, name)) {
+        g_lastError = 87;
         return 0;
     }
-    return hostModuleHandle(normalized);
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
+}
+
+extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
 }
 
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
@@ -1622,8 +1701,11 @@ void registerHostModules() {
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
         {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
         {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
+        {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
         {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
         {"LoadLibraryA", reinterpret_cast<uint64_t>(&host_LoadLibraryA)},
+        {"LoadLibraryW", reinterpret_cast<uint64_t>(&host_LoadLibraryW)},
+        {"LoadLibraryExW", reinterpret_cast<uint64_t>(&host_LoadLibraryExW)},
         {"VirtualAlloc", reinterpret_cast<uint64_t>(&host_VirtualAlloc)},
         {"VirtualFree", reinterpret_cast<uint64_t>(&host_VirtualFree)},
         {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},

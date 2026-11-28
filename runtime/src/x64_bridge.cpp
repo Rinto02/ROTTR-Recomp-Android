@@ -151,6 +151,71 @@ bool copyGuestString(uint64_t address, std::string& value,
     return false;
 }
 
+bool copyGuestWideString(uint64_t address, std::string& value,
+                         size_t maximumLength) {
+    value.clear();
+    const X64GuestMemory* memory = g_activeGuestMemory;
+    if (memory == nullptr || memory->data == nullptr ||
+        address < memory->base || maximumLength == 0)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset > memory->size) return false;
+    const size_t available = memory->size - static_cast<size_t>(offset);
+    const size_t codeUnitLimit =
+            std::min(maximumLength, available / sizeof(uint16_t));
+    auto appendUtf8 = [&value](uint32_t codePoint) {
+        if (codePoint <= 0x7fU) {
+            value.push_back(static_cast<char>(codePoint));
+        } else if (codePoint <= 0x7ffU) {
+            value.push_back(static_cast<char>(0xc0U | (codePoint >> 6U)));
+            value.push_back(static_cast<char>(0x80U | (codePoint & 0x3fU)));
+        } else if (codePoint <= 0xffffU) {
+            value.push_back(static_cast<char>(0xe0U | (codePoint >> 12U)));
+            value.push_back(static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3fU)));
+            value.push_back(static_cast<char>(0x80U | (codePoint & 0x3fU)));
+        } else {
+            value.push_back(static_cast<char>(0xf0U | (codePoint >> 18U)));
+            value.push_back(static_cast<char>(0x80U | ((codePoint >> 12U) & 0x3fU)));
+            value.push_back(static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3fU)));
+            value.push_back(static_cast<char>(0x80U | (codePoint & 0x3fU)));
+        }
+    };
+
+    for (size_t i = 0; i < codeUnitLimit; ++i) {
+        uint16_t first = 0;
+        std::memcpy(&first,
+                    memory->data + static_cast<size_t>(offset) + i * sizeof(first),
+                    sizeof(first));
+        if (first == 0) return true;
+        uint32_t codePoint = first;
+        if (first >= 0xd800U && first <= 0xdbffU) {
+            if (i + 1U >= codeUnitLimit) {
+                value.clear();
+                return false;
+            }
+            uint16_t second = 0;
+            std::memcpy(&second,
+                        memory->data + static_cast<size_t>(offset) +
+                                (i + 1U) * sizeof(second),
+                        sizeof(second));
+            if (second < 0xdc00U || second > 0xdfffU) {
+                value.clear();
+                return false;
+            }
+            codePoint = 0x10000U +
+                        ((static_cast<uint32_t>(first) - 0xd800U) << 10U) +
+                        (static_cast<uint32_t>(second) - 0xdc00U);
+            ++i;
+        } else if (first >= 0xdc00U && first <= 0xdfffU) {
+            value.clear();
+            return false;
+        }
+        appendUtf8(codePoint);
+    }
+    value.clear();
+    return false;
+}
+
 uint64_t registerGuestCallback(uint64_t guestAddr) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     uint64_t handle = nextGuestCallbackHandle;

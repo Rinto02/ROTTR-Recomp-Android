@@ -25,6 +25,7 @@
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/vulkan_renderer.h"
+#include "rottr/win32_host.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -67,6 +68,16 @@ struct GuestImageState {
             for (void* region : processRegions)
                 rottr_guest_release_region(memory.get(), region, 0);
         }
+    }
+};
+
+struct GuestModuleRegistryScope {
+    explicit GuestModuleRegistryScope(rottr::PeModuleRegistry* registry) {
+        rottr::setGuestModuleRegistry(registry);
+    }
+
+    ~GuestModuleRegistryScope() {
+        rottr::setGuestModuleRegistry(nullptr);
     }
 };
 
@@ -435,10 +446,11 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         }
         rottr::PeImage* mainImage =
                 state->modules->addImage(std::move(executable), "ROTTR.exe");
-        env->DeleteLocalRef(folderClass);
-        if (mainImage == nullptr)
+        if (mainImage == nullptr) {
+            env->DeleteLocalRef(folderClass);
             return env->NewStringUTF(
                     "0\nCould not retain the loaded ROTTR.exe image.\n");
+        }
 
         const std::vector<rottr::PeImage*> images =
                 state->modules->initializationOrder();
@@ -469,10 +481,14 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
             }
             if (shown == 8) break;
         }
+        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
+        {
+            GuestModuleRegistryScope registryScope(state->modules.get());
+            report += attempt_guest_startup(*state, mainImage);
+        }
         if (!storageFailure.empty()) report += storageFailure + "\n";
         state->modules->setFileOpener({});
-        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
-        report += attempt_guest_startup(*state, mainImage);
+        env->DeleteLocalRef(folderClass);
         report += "This is a bounded startup probe, not gameplay: unresolved imports, "
                   "complete Windows process services, CPU coverage, and the D3D11/DXGI "
                   "to Vulkan COM bridge are still incomplete.\n";

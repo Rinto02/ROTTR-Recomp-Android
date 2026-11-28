@@ -673,6 +673,38 @@ PeImage* PeModuleRegistry::findModule(const std::string& name) const {
     return module == nullptr ? nullptr : module->image.get();
 }
 
+PeImage* PeModuleRegistry::mainModule() const {
+    for (const Module& module : modules_) {
+        if (module.image != nullptr && module.image->loaded() &&
+            !module.image->isDll())
+            return module.image.get();
+    }
+    for (const Module& module : modules_) {
+        if (module.image != nullptr && module.image->loaded())
+            return module.image.get();
+    }
+    return nullptr;
+}
+
+PeImage* PeModuleRegistry::findModuleByBase(uint64_t base) const {
+    if (base == 0) return nullptr;
+    for (const Module& module : modules_) {
+        if (module.image != nullptr && module.image->loaded() &&
+            module.image->base() == base)
+            return module.image.get();
+    }
+    return nullptr;
+}
+
+bool PeModuleRegistry::resolveModuleExport(uint64_t base,
+                                          const std::string& name,
+                                          uint16_t ordinal, bool byOrdinal,
+                                          uint64_t& address) {
+    PeImage* image = findModuleByBase(base);
+    if (image == nullptr) return false;
+    return resolveExport(image, name, ordinal, byOrdinal, address, 0);
+}
+
 PeImage* PeModuleRegistry::addImage(std::unique_ptr<PeImage> image,
                                     const std::string& name) {
     if (!image || !image->loaded()) return nullptr;
