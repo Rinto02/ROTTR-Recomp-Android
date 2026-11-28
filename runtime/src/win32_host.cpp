@@ -40,10 +40,12 @@ namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 
+// ---- ntdll / kernelbase exports ----
+extern "C" uint64_t host_RtlCaptureContext(uint64_t rcx, uint64_t rdx, uint64_t r8,
+                                           uint64_t r9, uint64_t a5, uint64_t a6,
+                                           uint64_t a7, uint64_t a8);
+
 struct EventEntry;
-struct MutexEntry;
-struct SemEntry;
-struct SrwLockEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
 extern std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
@@ -2871,6 +2873,57 @@ void registerHostModules() {
     registerComHostModule();
     registerNetHostModule();
     registerSystemHostModule();
+
+    // ntdll.dll exports needed by guest CRT and system libraries.
+    {
+        HostModule ntdll;
+        ntdll.name = "ntdll.dll";
+        ntdll.exportsByName = {
+            {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
+            {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},
+            {"RtlVirtualUnwind", reinterpret_cast<uint64_t>(&host_RtlVirtualUnwind)},
+            {"RtlUnwindEx", reinterpret_cast<uint64_t>(&host_RtlUnwindEx)},
+            {"RtlAddFunctionTable", reinterpret_cast<uint64_t>(&host_RtlAddFunctionTable)},
+            {"RtlDeleteFunctionTable", reinterpret_cast<uint64_t>(&host_RtlDeleteFunctionTable)},
+            {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
+            {"RtlGetVersion", reinterpret_cast<uint64_t>(&host_RtlGetVersion)},
+            {"RtlInitUnicodeString", reinterpret_cast<uint64_t>(&host_RtlInitUnicodeString)},
+            {"RtlAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlAllocateHeap)},
+            {"RtlFreeHeap", reinterpret_cast<uint64_t>(&host_RtlFreeHeap)},
+            {"RtlReAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlReAllocateHeap)},
+            {"RtlSizeHeap", reinterpret_cast<uint64_t>(&host_RtlSizeHeap)},
+            {"RtlEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlEnterCriticalSection)},
+            {"RtlLeaveCriticalSection", reinterpret_cast<uint64_t>(&host_RtlLeaveCriticalSection)},
+            {"RtlTryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlTryEnterCriticalSection)},
+            {"RtlInitializeSListHead", reinterpret_cast<uint64_t>(&host_RtlInitializeSListHead)},
+            {"RtlInterlockedPushEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPushEntrySList)},
+            {"RtlInterlockedPopEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPopEntrySList)},
+            {"RtlFlushSList", reinterpret_cast<uint64_t>(&host_RtlFlushSList)},
+            {"NtQueryInformationProcess", reinterpret_cast<uint64_t>(&host_NtQueryInformationProcess)},
+            {"NtQueryInformationThread", reinterpret_cast<uint64_t>(&host_NtQueryInformationThread)},
+            {"NtQuerySystemInformation", reinterpret_cast<uint64_t>(&host_NtQuerySystemInformation)},
+            {"NtDelayExecution", reinterpret_cast<uint64_t>(&host_NtDelayExecution)},
+            {"NtYieldExecution", reinterpret_cast<uint64_t>(&host_NtYieldExecution)},
+            {"NtContinue", reinterpret_cast<uint64_t>(&host_NtContinue)},
+            {"NtRaiseException", reinterpret_cast<uint64_t>(&host_NtRaiseException)},
+            {"NtTerminateProcess", reinterpret_cast<uint64_t>(&host_NtTerminateProcess)},
+            {"NtClose", reinterpret_cast<uint64_t>(&host_NtClose)},
+            {"NtWaitForSingleObject", reinterpret_cast<uint64_t>(&host_NtWaitForSingleObject)},
+            {"NtSetEvent", reinterpret_cast<uint64_t>(&host_NtSetEvent)},
+        };
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(ntdll));
+    }
+
+    // kernelbase.dll is an alias of kernel32 exports for guest modules that
+    // import from it directly.
+    {
+        HostModule kbase;
+        kbase.name = "kernelbase.dll";
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(kbase));
+    }
+
     // Allocate guest call addresses for each host export so the IAT can
     // point to them.
     for (HostModule& mod : hostModules()) {
@@ -2886,6 +2939,385 @@ void registerHostModules() {
             kv.second = guestAddr;
         }
     }
+}
+
+}  // namespace rottr
+
+// =====================================================================
+// ntdll.dll / kernelbase.dll host implementations
+// =====================================================================
+
+namespace rottr {
+
+extern "C" uint64_t host_RtlCaptureContext(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_RtlUnwindEx(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    return 1;
+}
+
+extern "C" uint64_t host_RtlDeleteFunctionTable(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return 1;
+}
+
+extern "C" uint64_t host_RtlCaptureStackBackTrace(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_RtlGetVersion(uint64_t versionInfoPtr,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (versionInfoPtr == 0) return 0;
+    uint8_t* p = reinterpret_cast<uint8_t*>(versionInfoPtr);
+    uint32_t size = 96;
+    std::memcpy(p, &size, sizeof(size));
+    uint32_t major = 10;
+    std::memcpy(p + 4, &major, sizeof(major));
+    uint32_t minor = 0;
+    std::memcpy(p + 8, &minor, sizeof(minor));
+    uint32_t build = 19045;
+    std::memcpy(p + 12, &build, sizeof(build));
+    uint32_t platform = 2;
+    std::memcpy(p + 16, &platform, sizeof(platform));
+    return 0;
+}
+
+extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
+                                              uint64_t srcPtr,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    if (dstPtr == 0 || srcPtr == 0) return 0;
+    uint8_t* dst = reinterpret_cast<uint8_t*>(dstPtr);
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(srcPtr);
+    uint32_t length = 0;
+    while (src[length] != 0) ++length;
+    length = static_cast<uint32_t>(length * 2);
+    uint16_t len16 = static_cast<uint16_t>(length);
+    uint16_t max16 = static_cast<uint16_t>(length + 2);
+    std::memcpy(dst, &srcPtr, sizeof(srcPtr));
+    std::memcpy(dst + 2, &len16, sizeof(len16));
+    std::memcpy(dst + 4, &max16, sizeof(max16));
+    return 0;
+}
+
+}  // namespace rottr
+
+// =====================================================================
+// More ntdll.dll / kernelbase.dll host implementations
+// =====================================================================
+
+namespace rottr {
+
+extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
+                                         uint64_t size, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (size == 0) return 0;
+    void* p = std::malloc(static_cast<size_t>(size));
+    if (!p) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    (void)flags;
+    return reinterpret_cast<uint64_t>(p);
+}
+
+extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t flags,
+                                     uint64_t ptr, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    if (ptr == 0) return 1;
+    std::free(reinterpret_cast<void*>(ptr));
+    (void)flags;
+    return 1;
+}
+
+extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t flags,
+                                           uint64_t ptr, uint64_t size,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    if (ptr == 0) return host_RtlAllocateHeap(0, flags, size, 0, 0, 0, 0, 0);
+    void* p = std::realloc(reinterpret_cast<void*>(ptr),
+                           static_cast<size_t>(size));
+    if (!p && size != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    (void)flags;
+    return reinterpret_cast<uint64_t>(p);
+}
+
+extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
+                                     uint64_t ptr, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    if (ptr == 0) return 0;
+    return static_cast<uint64_t>(std::malloc_usable_size
+        ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
+}
+
+extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_lock(m) != 0) return 0;
+    return 1;
+}
+
+extern "C" uint64_t host_RtlLeaveCriticalSection(uint64_t address,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_unlock(m) != 0) return 0;
+    return 1;
+}
+
+extern "C" uint64_t host_RtlTryEnterCriticalSection(uint64_t address,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_trylock(m) == 0) return 1;
+    return 0;
+}
+
+extern "C" uint64_t host_RtlInitializeSListHead(uint64_t address,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t) {
+    if (address == 0) return 0;
+    uint8_t* head = reinterpret_cast<uint8_t*>(address);
+    std::memset(head, 0, 16);
+    return 1;
+}
+
+extern "C" uint64_t host_RtlInterlockedPushEntrySList(uint64_t headPtr,
+                                                      uint64_t entryPtr,
+                                                      uint64_t, uint64_t,
+                                                      uint64_t, uint64_t,
+                                                      uint64_t, uint64_t) {
+    if (headPtr == 0 || entryPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t next = *head;
+    *head = entryPtr;
+    return next;
+}
+
+extern "C" uint64_t host_RtlInterlockedPopEntrySList(uint64_t headPtr,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t) {
+    if (headPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t entry = *head;
+    return entry;
+}
+
+extern "C" uint64_t host_RtlFlushSList(uint64_t headPtr, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    if (headPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t first = *head;
+    *head = 0;
+    return first;
+}
+
+}  // namespace rottr
+
+// =====================================================================
+// Nt* system call implementations (part 1)
+// =====================================================================
+
+namespace rottr {
+
+extern "C" uint64_t host_NtQueryInformationProcess(uint64_t processHandle,
+                                                  uint64_t infoClass,
+                                                  uint64_t infoPtr,
+                                                  uint64_t infoSize,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    (void)processHandle; (void)infoClass;
+    return 0;
+}
+
+extern "C" uint64_t host_NtQueryInformationThread(uint64_t threadHandle,
+                                                 uint64_t infoClass,
+                                                 uint64_t infoPtr,
+                                                 uint64_t infoSize,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    (void)threadHandle; (void)infoClass;
+    return 0;
+}
+
+extern "C" uint64_t host_NtQuerySystemInformation(uint64_t infoClass,
+                                                  uint64_t infoPtr,
+                                                  uint64_t infoSize,
+                                                  uint64_t returnLen,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    if (returnLen != 0) {
+        uint32_t len = 0;
+        std::memcpy(reinterpret_cast<uint8_t*>(returnLen), &len, sizeof(len));
+    }
+    (void)infoClass;
+    return 0;
+}
+
+extern "C" uint64_t host_NtDelayExecution(uint64_t alertable,
+                                          uint64_t delayPtr,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    if (delayPtr == 0) return 0xC000000D;
+    int64_t delay = 0;
+    std::memcpy(&delay, reinterpret_cast<const uint8_t*>(delayPtr),
+                sizeof(delay));
+    if (delay < 0) {
+        uint64_t ms = static_cast<uint64_t>(-delay) / 10000ULL;
+        host_Sleep(ms, 0, 0, 0, 0, 0, 0, 0);
+    }
+    (void)alertable;
+    return 0;
+}
+
+extern "C" uint64_t host_NtYieldExecution(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    sched_yield();
+    return 0;
+}
+
+}  // namespace rottr
+
+// =====================================================================
+// Nt* system call implementations (part 2)
+// =====================================================================
+
+namespace rottr {
+
+extern "C" uint64_t host_NtContinue(uint64_t contextPtr, uint64_t alertable,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t) {
+    (void)contextPtr; (void)alertable;
+    return 0;
+}
+
+extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
+                                          uint64_t contextPtr,
+                                          uint64_t firstChance,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    (void)exceptionRecordPtr; (void)contextPtr; (void)firstChance;
+    return 0;
+}
+
+extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,
+                                            uint64_t exitCode,
+                                            uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t) {
+    rottr::requestX64ExecutionStop();
+    rottr::setExitCode(static_cast<uint32_t>(exitCode));
+    (void)processHandle;
+    return 0;
+}
+
+extern "C" uint64_t host_NtClose(uint64_t handle, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    if (it->second.file) std::fclose(it->second.file);
+    if (it->second.safFd >= 0) ::close(it->second.safFd);
+    g_handles.erase(it);
+    return 0;
+}
+
+extern "C" uint64_t host_NtWaitForSingleObject(uint64_t handle,
+                                               uint64_t alertable,
+                                               uint64_t timeoutPtr,
+                                               uint64_t, uint64_t,
+                                               uint64_t, uint64_t,
+                                               uint64_t) {
+    (void)alertable;
+    int64_t timeoutMs = -1;
+    if (timeoutPtr != 0) {
+        int64_t timeout = 0;
+        std::memcpy(&timeout, reinterpret_cast<const uint8_t*>(timeoutPtr),
+                    sizeof(timeout));
+        if (timeout < 0) {
+            timeoutMs = static_cast<int64_t>(
+                static_cast<uint64_t>(-timeout) / 10000ULL);
+        } else {
+            timeoutMs = -1;
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    if (it->second.signaled) return 0;
+    return 0x102;
+}
+
+extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    it->second.signaled = true;
+    return 0;
 }
 
 }  // namespace rottr

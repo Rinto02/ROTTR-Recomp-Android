@@ -775,6 +775,67 @@ bool PeModuleRegistry::resolveImport(const PeImportRequest& request,
     return resolveImportAtDepth(request, address, 0);
 }
 
+namespace {
+
+// API-set resolver: maps api-ms-win-* and ext-ms-win-* stub DLL names to the
+// real host module that implements them, per Windows API-set schema.
+std::string resolveApiSetModule(const std::string& name) {
+    const std::string lower = [](const std::string& s) {
+        std::string r;
+        r.reserve(s.size());
+        for (char c : s) r.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        return r;
+    }(name);
+
+    // api-ms-win-crt-* -> ucrtbase.dll
+    if (lower.compare(0, 16, "api-ms-win-crt-") == 0) return "ucrtbase.dll";
+    // api-ms-win-core-* -> kernel32.dll / kernelbase.dll
+    if (lower.compare(0, 15, "api-ms-win-core-") == 0) return "kernel32.dll";
+    // ext-ms-win-* -> kernelbase.dll
+    if (lower.compare(0, 12, "ext-ms-win-") == 0) return "kernelbase.dll";
+    // api-ms-win-eventing-* -> advapi32.dll
+    if (lower.compare(0, 21, "api-ms-win-eventing-") == 0) return "advapi32.dll";
+    // api-ms-win-security-* -> advapi32.dll
+    if (lower.compare(0, 20, "api-ms-win-security-") == 0) return "advapi32.dll";
+    // api-ms-win-synch-* -> kernel32.dll
+    if (lower.compare(0, 18, "api-ms-win-synch-") == 0) return "kernel32.dll";
+    // api-ms-win-service-* -> advapi32.dll
+    if (lower.compare(0, 20, "api-ms-win-service-") == 0) return "advapi32.dll";
+    // api-ms-win-service-management-* -> advapi32.dll
+    if (lower.compare(0, 30, "api-ms-win-service-management-") == 0) return "advapi32.dll";
+    // api-ms-win-stats-* -> kernel32.dll
+    if (lower.compare(0, 18, "api-ms-win-stats-") == 0) return "kernel32.dll";
+    // api-ms-win-time-* -> kernel32.dll
+    if (lower.compare(0, 17, "api-ms-win-time-") == 0) return "kernel32.dll";
+    // api-ms-win-console-* -> kernel32.dll
+    if (lower.compare(0, 21, "api-ms-win-console-") == 0) return "kernel32.dll";
+    // api-ms-win-process-* -> kernel32.dll
+    if (lower.compare(0, 20, "api-ms-win-process-") == 0) return "kernel32.dll";
+    // api-ms-win-threadpool-legacy -> kernel32.dll
+    if (lower.compare(0, 24, "api-ms-win-threadpool-legacy") == 0) return "kernel32.dll";
+    // api-ms-win-threadpool-apis-l1-1-0 -> kernel32.dll
+    if (lower.compare(0, 27, "api-ms-win-threadpool-") == 0) return "kernel32.dll";
+    // api-ms-win-ntuser-* -> user32.dll
+    if (lower.compare(0, 18, "api-ms-win-ntuser-") == 0) return "user32.dll";
+    // api-ms-win-gdi-* -> gdi32.dll
+    if (lower.compare(0, 16, "api-ms-win-gdi-") == 0) return "gdi32.dll";
+    // api-ms-win-shlwapi- -> shlwapi.dll
+    if (lower.compare(0, 19, "api-ms-win-shlwapi-") == 0) return "shlwapi.dll";
+    // api-ms-win-shell- -> shell32.dll
+    if (lower.compare(0, 18, "api-ms-win-shell-") == 0) return "shell32.dll";
+    // api-ms-win-version- -> version.dll
+    if (lower.compare(0, 20, "api-ms-win-version-") == 0) return "version.dll";
+    // api-ms-win-winsock- -> ws2_32.dll
+    if (lower.compare(0, 19, "api-ms-win-winsock-") == 0) return "ws2_32.dll";
+    // api-ms-win-net- -> ws2_32.dll
+    if (lower.compare(0, 17, "api-ms-win-net-") == 0) return "ws2_32.dll";
+    // api-ms-win-security-base -> advapi32.dll
+    if (lower.compare(0, 21, "api-ms-win-security-base") == 0) return "advapi32.dll";
+    return {};
+}
+
+}  // namespace
+
 bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
                                             uint64_t& address,
                                             unsigned depth) {
@@ -784,6 +845,25 @@ bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
                                               request.ordinal, request.byOrdinal)) {
         address = hostAddr;
         return true;
+    }
+
+    // API-set aliasing: api-ms-win-* / ext-ms-win-* names map to real DLLs
+    // that are registered as host modules. Retry resolution under the real
+    // module name so imports like api-ms-win-core-file-l1-1-0!CreateFileW bind
+    // to the host kernel32 implementation.
+    if (request.module.rfind("api-ms-win-", 0) == 0 ||
+        request.module.rfind("ext-ms-win-", 0) == 0) {
+        const std::string realModule = resolveApiSetModule(request.module);
+        if (!realModule.empty()) {
+            PeImportRequest aliased = request;
+            aliased.module = realModule;
+            if (uint64_t hostAddr = resolveHostExport(
+                    realModule, request.function, request.ordinal,
+                    request.byOrdinal)) {
+                address = hostAddr;
+                return true;
+            }
+        }
     }
 
     Module* module = findModuleEntry(request.module);
