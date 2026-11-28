@@ -1350,6 +1350,32 @@ extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
     return h;
 }
 
+extern "C" uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
+                                      uint64_t initialState, uint64_t name,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (name != 0) {
+        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_CreateEventA(sa, manualReset, initialState, 0, 0, 0, 0, 0);
+}
+
+extern "C" uint64_t host_CreateEventExW(uint64_t sa, uint64_t name,
+                                        uint64_t flags, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    constexpr uint64_t kManualReset = 0x1U;
+    constexpr uint64_t kInitialSet = 0x2U;
+    if ((flags & ~(kManualReset | kInitialSet)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_CreateEventW(sa, (flags & kManualReset) != 0,
+                             (flags & kInitialSet) != 0, name,
+                             0, 0, 0, 0);
+}
+
 extern "C" uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
     std::shared_ptr<EventEntry> entry;
@@ -1362,6 +1388,25 @@ extern "C" uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
     pthread_mutex_lock(&entry->mutex);
     entry->signaled = true;
     pthread_cond_broadcast(&entry->cond);
+    pthread_mutex_unlock(&entry->mutex);
+    return 1;
+}
+
+extern "C" uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    std::shared_ptr<EventEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_events.find(event);
+        if (it == g_events.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry = it->second;
+    }
+    pthread_mutex_lock(&entry->mutex);
+    entry->signaled = false;
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
@@ -1498,6 +1543,18 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
     }
 
     return kWaitFailed;
+}
+
+extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
+                                               uint64_t timeout,
+                                               uint64_t alertable,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    if (alertable != 0) {
+        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    return host_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
 }
 
 extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
@@ -1763,8 +1820,12 @@ void registerHostModules() {
         {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
         {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
         {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
+        {"CreateEventW", reinterpret_cast<uint64_t>(&host_CreateEventW)},
+        {"CreateEventExW", reinterpret_cast<uint64_t>(&host_CreateEventExW)},
         {"SetEvent", reinterpret_cast<uint64_t>(&host_SetEvent)},
+        {"ResetEvent", reinterpret_cast<uint64_t>(&host_ResetEvent)},
         {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
+        {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
         {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
         {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
         {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},

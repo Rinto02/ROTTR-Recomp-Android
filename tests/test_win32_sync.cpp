@@ -26,11 +26,22 @@ uint64_t host_DeleteCriticalSection(uint64_t csPtr, uint64_t,
 uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
                            uint64_t initialState, uint64_t name,
                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
+                           uint64_t initialState, uint64_t name,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateEventExW(uint64_t sa, uint64_t name, uint64_t flags,
+                             uint64_t desiredAccess, uint64_t, uint64_t,
+                             uint64_t, uint64_t);
 uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
                        uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
+                         uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
                                   uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t);
+uint64_t host_WaitForSingleObjectEx(uint64_t handle, uint64_t timeout,
+                                    uint64_t alertable, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t);
 uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
@@ -424,6 +435,35 @@ int main() {
                 "manual-reset event must remain signaled"))
         return 1;
 
+    const uint64_t wideEvent =
+            rottr::host_CreateEventW(0, 1, 1, 0, 0, 0, 0, 0);
+    if (!expect(wideEvent != 0 &&
+                        rottr::host_WaitForSingleObjectEx(
+                                wideEvent, 0, 0, 0, 0, 0, 0, 0) ==
+                                kWaitObject0,
+                "CreateEventW and non-alertable WaitForSingleObjectEx must work") ||
+        !expect(rottr::host_ResetEvent(wideEvent, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_WaitForSingleObject(
+                                wideEvent, 0, 0, 0, 0, 0, 0, 0) ==
+                                kWaitTimeout,
+                "ResetEvent must clear a manual-reset event") ||
+        !expect(rottr::host_WaitForSingleObjectEx(
+                                wideEvent, 0, 1, 0, 0, 0, 0, 0) ==
+                                kWaitFailed &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                120,
+                "alertable waits must fail explicitly until APC delivery exists"))
+        return 1;
+
+    const uint64_t eventEx =
+            rottr::host_CreateEventExW(0, 0, 0x3, 0, 0, 0, 0, 0);
+    if (!expect(eventEx != 0 &&
+                        rottr::host_WaitForSingleObject(
+                                eventEx, 0, 0, 0, 0, 0, 0, 0) ==
+                                kWaitObject0,
+                "CreateEventExW must map manual-reset and initially-signaled flags"))
+        return 1;
+
     // ---- Mutex: ownership, recursion, and owner-only release ----
     const uint64_t mutex = rottr::host_CreateMutexA(0, 0, 0, 0, 0, 0, 0, 0);
     if (!expect(mutex != 0, "CreateMutexA must succeed") ||
@@ -549,6 +589,8 @@ int main() {
     rottr::host_DeleteCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(event, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(manualEvent, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(wideEvent, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(eventEx, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(mutex, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(initiallyOwnedMutex, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(sem, 0, 0, 0, 0, 0, 0, 0);
