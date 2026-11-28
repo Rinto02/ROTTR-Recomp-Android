@@ -55,6 +55,8 @@ struct HandleEntry {
     uint64_t type;
     int32_t refCount = 1;
     bool signaled = false;
+    bool readable = true;
+    bool writable = false;
     FILE* file = nullptr;     // for file handles
     uint64_t offset = 0;      // current file offset
     std::string path;         // file path for handles backed by a file
@@ -78,13 +80,16 @@ uint64_t allocHandle(uint64_t type) {
     return h;
 }
 
-uint64_t allocFileHandle(const char* path, const char* mode) {
+uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
+                         bool writable) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     uint64_t h = g_nextHandle += 4;
     FILE* f = std::fopen(path, mode);
     if (!f) return 0;
     HandleEntry entry{};
     entry.type = 1;
+    entry.readable = readable;
+    entry.writable = writable;
     entry.file = f;
     entry.path = path;
     g_handles.emplace(h, std::move(entry));
@@ -738,14 +743,22 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
                                      uint64_t share, uint64_t sa,
                                      uint64_t disp, uint64_t flags,
                                      uint64_t templateFile, uint64_t) {
-    (void)access; (void)share; (void)sa;
+    (void)share; (void)sa;
     (void)disp; (void)flags; (void)templateFile;
     const char* path = reinterpret_cast<const char*>(namePtr);
     if (!path) return allocHandle(1); // file handle without opening a file
+    const bool readable = access == 0 ||
+        (access & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
+    const bool writable =
+        (access & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
+    const char* mode = writable ? "r+b" : "rb";
 
     // Case-insensitive open: try exact path first, then scan directory.
-    FILE* f = std::fopen(path, "rb");
-    if (f) return allocFileHandle(path, "rb");
+    FILE* f = std::fopen(path, mode);
+    if (f) {
+        std::fclose(f);
+        return allocFileHandle(path, mode, readable, writable);
+    }
 
     // Split path into directory + filename.
     std::string fullPath(path);
@@ -770,9 +783,10 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     closedir(dirp);
     if (matchedPath.empty()) return static_cast<uint64_t>(-1);
 
-    f = std::fopen(matchedPath.c_str(), "rb");
+    f = std::fopen(matchedPath.c_str(), mode);
     if (!f) return static_cast<uint64_t>(-1);
-    return allocFileHandle(matchedPath.c_str(), "rb");
+    std::fclose(f);
+    return allocFileHandle(matchedPath.c_str(), mode, readable, writable);
 }
 
 extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
@@ -782,7 +796,8 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
     (void)bytesRead; (void)overlapped;
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) return 0; // FALSE
+    if (it == g_handles.end() || !it->second.file || !it->second.readable)
+        return 0; // FALSE
     HandleEntry& e = it->second;
     std::fseek(e.file, static_cast<long>(e.offset), SEEK_SET);
     uint8_t* dst = reinterpret_cast<uint8_t*>(buffer);
@@ -795,6 +810,42 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
     return static_cast<uint64_t>(got > 0 ? 1 : 0); // TRUE/FALSE
 }
 
+extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0; // FILE_TYPE_UNKNOWN
+    }
+    return 1; // FILE_TYPE_DISK
+}
+
+extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    HandleEntry& entry = it->second;
+    if (!entry.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (entry.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        std::fflush(entry.file) != 0 ||
+        ftruncate(fileno(entry.file), static_cast<off_t>(entry.offset)) != 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0;
+    }
+    std::clearerr(entry.file);
+    return 1;
+}
+
 extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
                                    uint64_t bytesToWrite, uint64_t bytesWritten,
                                    uint64_t overlapped, uint64_t, uint64_t,
@@ -802,7 +853,8 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
     (void)bytesWritten; (void)overlapped;
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) return 0; // FALSE
+    if (it == g_handles.end() || !it->second.file || !it->second.writable)
+        return 0; // FALSE
     HandleEntry& e = it->second;
     std::fseek(e.file, static_cast<long>(e.offset), SEEK_SET);
     const uint8_t* src = reinterpret_cast<const uint8_t*>(buffer);
@@ -1850,8 +1902,10 @@ void registerHostModules() {
         {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},
         {"VirtualQuery", reinterpret_cast<uint64_t>(&host_VirtualQuery)},
         {"CreateFileA", reinterpret_cast<uint64_t>(&host_CreateFileA)},
+        {"GetFileType", reinterpret_cast<uint64_t>(&host_GetFileType)},
         {"ReadFile", reinterpret_cast<uint64_t>(&host_ReadFile)},
         {"WriteFile", reinterpret_cast<uint64_t>(&host_WriteFile)},
+        {"SetEndOfFile", reinterpret_cast<uint64_t>(&host_SetEndOfFile)},
         {"CloseHandle", reinterpret_cast<uint64_t>(&host_CloseHandle)},
         {"SetFilePointer", reinterpret_cast<uint64_t>(&host_SetFilePointer)},
         {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <sys/stat.h>
 
 extern "C" {
 namespace rottr {
@@ -25,6 +26,10 @@ uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
                              uint64_t high, uint64_t method,
                              uint64_t, uint64_t, uint64_t,
                              uint64_t);
+uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
                              uint64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t);
@@ -70,6 +75,9 @@ int main() {
                                          0, 0, 0, 0, 0, 0, 0);
     if (!expect(h != static_cast<uint64_t>(-1) && h != 0,
                 "case-insensitive open must succeed"))
+        return 1;
+    if (!expect(rottr::host_GetFileType(h, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "disk file handle must report FILE_TYPE_DISK"))
         return 1;
 
     uint8_t buf[64] = {};
@@ -129,6 +137,64 @@ int main() {
     if (!expect(eofResult2 == 0, "ReadFile at EOF must return FALSE"))
         return 1;
     rottr::host_CloseHandle(h3, 0, 0, 0, 0, 0, 0, 0);
+
+    // ---- Test 5: writable handle can truncate at its current position ----
+    const char* truncateFile = "/tmp/rottr_step34_test/Truncate.txt";
+    {
+        FILE* f = std::fopen(truncateFile, "wb");
+        if (!f) { std::fprintf(stderr, "cannot create truncate test file\n"); return 1; }
+        std::fwrite("123456789", 1, 9, f);
+        std::fclose(f);
+    }
+    constexpr uint64_t kGenericRead = 0x80000000ULL;
+    constexpr uint64_t kGenericWrite = 0x40000000ULL;
+    uint64_t writable = rottr::host_CreateFileA(
+        reinterpret_cast<uint64_t>(truncateFile),
+        kGenericRead | kGenericWrite, 0, 0, 3, 0, 0, 0);
+    if (!expect(writable != static_cast<uint64_t>(-1) && writable != 0,
+                "CreateFileA must open an existing file for read/write"))
+        return 1;
+    if (!expect(rottr::host_SetFilePointer(writable, 4, 0, 0, 0, 0, 0, 0) == 4,
+                "SetFilePointer must position before truncation"))
+        return 1;
+    if (!expect(rottr::host_SetEndOfFile(writable, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "SetEndOfFile must truncate a writable file"))
+        return 1;
+    rottr::host_CloseHandle(writable, 0, 0, 0, 0, 0, 0, 0);
+
+    struct stat truncateStat{};
+    if (!expect(stat(truncateFile, &truncateStat) == 0 && truncateStat.st_size == 4,
+                "SetEndOfFile must set the file length to the current position"))
+        return 1;
+
+    uint64_t readOnly = rottr::host_CreateFileA(
+        reinterpret_cast<uint64_t>(truncateFile), kGenericRead, 0, 0, 3, 0, 0, 0);
+    if (!expect(readOnly != static_cast<uint64_t>(-1) && readOnly != 0,
+                "CreateFileA must still open read-only handles"))
+        return 1;
+    if (!expect(rottr::host_SetEndOfFile(readOnly, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "SetEndOfFile must reject a read-only handle"))
+        return 1;
+    if (!expect(rottr::host_WriteFile(readOnly, reinterpret_cast<uint64_t>("x"),
+                                      1, 0, 0, 0, 0, 0) == 0,
+                "WriteFile must reject a read-only handle"))
+        return 1;
+    rottr::host_CloseHandle(readOnly, 0, 0, 0, 0, 0, 0, 0);
+
+    uint64_t writeOnly = rottr::host_CreateFileA(
+        reinterpret_cast<uint64_t>(truncateFile), kGenericWrite, 0, 0, 3, 0, 0, 0);
+    if (!expect(writeOnly != static_cast<uint64_t>(-1) && writeOnly != 0,
+                "CreateFileA must open an existing file for write"))
+        return 1;
+    if (!expect(rottr::host_ReadFile(writeOnly, reinterpret_cast<uint64_t>(eofBuf),
+                                     1, 0, 0, 0, 0, 0) == 0,
+                "ReadFile must reject a write-only handle"))
+        return 1;
+    rottr::host_CloseHandle(writeOnly, 0, 0, 0, 0, 0, 0, 0);
+
+    if (!expect(rottr::host_GetFileType(0, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "invalid handles must report FILE_TYPE_UNKNOWN"))
+        return 1;
 
     std::puts("OK");
     return 0;
