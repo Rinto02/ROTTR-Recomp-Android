@@ -1451,7 +1451,8 @@ extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
                                        uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0;
     }
@@ -1464,12 +1465,17 @@ extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
         host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    struct stat status{};
-    if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
-        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
-        return 0;
+    int64_t size = 0;
+    if (it->second.safFd >= 0) {
+        size = static_cast<int64_t>(it->second.safSize);
+    } else {
+        struct stat status{};
+        if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
+            host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+            return 0;
+        }
+        size = static_cast<int64_t>(status.st_size);
     }
-    const int64_t size = static_cast<int64_t>(status.st_size);
     std::memcpy(output, &size, sizeof(size));
     return 1;
 }
@@ -1479,13 +1485,19 @@ extern "C" uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0;
     }
     if (!it->second.writable) {
         host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
         return 0;
+    }
+    if (it->second.safFd >= 0) {
+        // SAF-backed handles have no write path (WriteFile rejects them), so
+        // no data can be pending and there is nothing to flush.
+        return 1;
     }
     if (std::fflush(it->second.file) != 0 ||
         fsync(fileno(it->second.file)) != 0) {
@@ -1500,12 +1512,19 @@ extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file) {
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
         host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
         return 0;
     }
     HandleEntry& entry = it->second;
     if (!entry.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (entry.safFd >= 0) {
+        // The SAF game folder is read-only; truncation is only possible on
+        // files in the app-private write overlay (step C5).
         host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
         return 0;
     }

@@ -25,6 +25,13 @@ bool saf_available();
 
 std::string saf_normalize_path(const std::string& path);
 
+// Virtual game-root prefix (completed in step D4). Paths below this Windows
+// path (for example C:\Program Files (x86)\Steam\steamapps\common\Rise of the
+// Tomb Raider\data\x.bin) are stripped to the game-folder-relative key.
+// An empty root disables the stripping.
+void saf_set_virtual_game_root(const std::string& rootPath);
+std::string saf_virtual_game_root();
+
 // Returns pointer to entry or nullptr. Does not open.
 const SafEntry* saf_lookup(const std::string& path);
 bool saf_stat(const std::string& path, uint64_t& size, bool& isDir);

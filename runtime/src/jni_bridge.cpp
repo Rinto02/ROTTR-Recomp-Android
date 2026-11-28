@@ -31,7 +31,8 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/vulkan_renderer.h"
-#include "rottr/saf_fs.h"#include "rottr/win32_host.h"
+#include "rottr/saf_fs.h"
+#include "rottr/win32_host.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -97,6 +98,13 @@ std::mutex g_guestExecutionMutex;
 pthread_t g_guestExecutionThread{};
 bool g_guestExecutionStarted = false;
 std::atomic<bool> g_guestUserStopRequested{false};
+
+// SAF opener JNI cache. Resolved on the Java thread in build_saf_index, because
+// FindClass from a native worker thread cannot see application classes.
+std::mutex g_safJniMutex;
+jclass g_safFolderClass = nullptr;     // global ref to GameFolder
+jmethodID g_safOpenMethod = nullptr;   // GameFolder.openFileDescriptor
+jobject g_safResolver = nullptr;       // global ref to the ContentResolver
 
 bool stop_guest_execution();
 bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
@@ -633,39 +641,69 @@ static void build_saf_index(JNIEnv* env, jobject resolver, jobject tree) {
         if (sizeStr) env->DeleteLocalRef(sizeStr);
         if (isDirStr) env->DeleteLocalRef(isDirStr);
     }
-    jobject globalResolver = env->NewGlobalRef(resolver);
-    rottr::saf_set_opener([globalResolver](const std::string& uri) -> int {
-        if (g_jvm == nullptr) return -1;
-        JNIEnv* e = nullptr;
-        bool attached = false;
-        if (g_jvm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
-            if (g_jvm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true;
-            else return -1;
+    // Cache the class, method ID and resolver as global references on this (Java)
+    // thread, replacing and releasing the ones from any previous index build.
+    jclass openerClass = static_cast<jclass>(env->NewGlobalRef(folderClass));
+    const jmethodID openMethod = env->GetStaticMethodID(
+            folderClass, "openFileDescriptor",
+            "(Landroid/content/ContentResolver;Ljava/lang/String;)I");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jobject openerResolver = env->NewGlobalRef(resolver);
+    if (openerClass == nullptr || openMethod == nullptr || openerResolver == nullptr) {
+        LOGE("SAF opener unavailable: GameFolder.openFileDescriptor could not be resolved");
+        if (openerClass != nullptr) env->DeleteGlobalRef(openerClass);
+        if (openerResolver != nullptr) env->DeleteGlobalRef(openerResolver);
+        rottr::saf_set_opener({});
+        std::lock_guard<std::mutex> lock(g_safJniMutex);
+        if (g_safFolderClass != nullptr) env->DeleteGlobalRef(g_safFolderClass);
+        if (g_safResolver != nullptr) env->DeleteGlobalRef(g_safResolver);
+        g_safFolderClass = nullptr;
+        g_safOpenMethod = nullptr;
+        g_safResolver = nullptr;
+    } else {
+        {
+            std::lock_guard<std::mutex> lock(g_safJniMutex);
+            if (g_safFolderClass != nullptr) env->DeleteGlobalRef(g_safFolderClass);
+            if (g_safResolver != nullptr) env->DeleteGlobalRef(g_safResolver);
+            g_safFolderClass = openerClass;
+            g_safOpenMethod = openMethod;
+            g_safResolver = openerResolver;
         }
-        if (e == nullptr) {
-            if (attached) g_jvm->DetachCurrentThread();
-            return -1;
-        }
-        int fd = -1;
-        jclass fc = e->FindClass("com/rottr/recomp/GameFolder");
-        if (fc) {
-            const jmethodID m = e->GetStaticMethodID(
-                    fc, "openFileDescriptor",
-                    "(Landroid/content/ContentResolver;Ljava/lang/String;)I");
-            if (m) {
-                jstring uriStr = e->NewStringUTF(uri.c_str());
-                fd = e->CallStaticIntMethod(fc, m, globalResolver, uriStr);
-                if (e->ExceptionCheck()) {
-                    e->ExceptionClear();
-                    fd = -1;
-                }
-                if (uriStr) e->DeleteLocalRef(uriStr);
+        rottr::saf_set_opener([](const std::string& uri) -> int {
+            if (g_jvm == nullptr) return -1;
+            JNIEnv* e = nullptr;
+            bool attached = false;
+            if (g_jvm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
+                if (g_jvm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true;
+                else return -1;
             }
-            e->DeleteLocalRef(fc);
-        }
-        if (attached) g_jvm->DetachCurrentThread();
-        return fd;
-    });
+            if (e == nullptr) {
+                if (attached) g_jvm->DetachCurrentThread();
+                return -1;
+            }
+            int fd = -1;
+            {
+                std::lock_guard<std::mutex> lock(g_safJniMutex);
+                if (g_safFolderClass != nullptr && g_safOpenMethod != nullptr &&
+                    g_safResolver != nullptr) {
+                    jstring uriStr = e->NewStringUTF(uri.c_str());
+                    if (uriStr != nullptr) {
+                        fd = e->CallStaticIntMethod(g_safFolderClass, g_safOpenMethod,
+                                                    g_safResolver, uriStr);
+                        if (e->ExceptionCheck()) {
+                            e->ExceptionClear();
+                            fd = -1;
+                        }
+                        e->DeleteLocalRef(uriStr);
+                    } else if (e->ExceptionCheck()) {
+                        e->ExceptionClear();
+                    }
+                }
+            }
+            if (attached) g_jvm->DetachCurrentThread();
+            return fd;
+        });
+    }
     env->DeleteLocalRef(result);
     env->DeleteLocalRef(folderClass);
 }

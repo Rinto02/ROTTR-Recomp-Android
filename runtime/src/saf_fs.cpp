@@ -62,7 +62,7 @@ static std::string toLower(std::string s) {
     return s;
 }
 
-std::string saf_normalize_path(const std::string& path) {
+static std::string normalizeBasic(const std::string& path) {
     std::string result = path;
     // Backslashes to slashes.
     for (char& c : result) if (c == '\\') c = '/';
@@ -78,6 +78,41 @@ std::string saf_normalize_path(const std::string& path) {
     result = toLower(result);
     // Remove trailing slash.
     while (result.size() > 1 && result.back() == '/') result.pop_back();
+    return result;
+}
+
+namespace {
+// Normalized (lowercase, slash-separated, no drive) virtual game root. Guarded
+// by its own mutex because saf_normalize_path runs under g_safMutex.
+std::mutex g_rootMutex;
+std::string g_virtualGameRoot =
+        "program files (x86)/steam/steamapps/common/rise of the tomb raider";
+} // namespace
+
+void saf_set_virtual_game_root(const std::string& rootPath) {
+    const std::string normalized = normalizeBasic(rootPath);
+    std::lock_guard<std::mutex> lock(g_rootMutex);
+    g_virtualGameRoot = normalized;
+}
+
+std::string saf_virtual_game_root() {
+    std::lock_guard<std::mutex> lock(g_rootMutex);
+    return g_virtualGameRoot;
+}
+
+std::string saf_normalize_path(const std::string& path) {
+    std::string result = normalizeBasic(path);
+    std::string root;
+    {
+        std::lock_guard<std::mutex> lock(g_rootMutex);
+        root = g_virtualGameRoot;
+    }
+    if (!root.empty() && result.size() >= root.size() &&
+        result.compare(0, root.size(), root) == 0 &&
+        (result.size() == root.size() || result[root.size()] == '/')) {
+        result.erase(0, root.size());
+        while (!result.empty() && result.front() == '/') result.erase(result.begin());
+    }
     return result;
 }
 
