@@ -42,6 +42,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/census.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_inspect.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_user.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/saf_fs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_window.cpp

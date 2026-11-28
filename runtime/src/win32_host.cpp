@@ -3174,6 +3174,7 @@ void registerHostModules() {
     }
     registerRegistryHostModule();
     registerWindowHostModule();
+    registerUserHostModules();
     registerComHostModule();
     registerNetHostModule();
     registerSystemHostModule();

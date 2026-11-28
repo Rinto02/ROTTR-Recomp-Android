@@ -18,6 +18,10 @@ PeModuleRegistry* activeGuestModuleRegistry();
 // later can inherit the process environment block (C7: TLS end to end).
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress);
 uint64_t guestProcessPebAddress();
+
+// C11: registers the USER32/GDI32/COMDLG32/SHELL32/SHLWAPI/UXTHEME host
+// modules. Defined in win32_user.cpp.
+void registerUserHostModules();
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
         const X64GuestMemory& memory);
