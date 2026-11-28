@@ -599,6 +599,11 @@ static void build_saf_index(JNIEnv* env, jobject resolver, jobject tree) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         return;
     }
+    if (g_gameFolderClass != nullptr) {
+        env->DeleteGlobalRef(g_gameFolderClass);
+        g_gameFolderClass = nullptr;
+    }
+    g_gameFolderClass = static_cast<jclass>(env->NewGlobalRef(folderClass));
     const jmethodID indexMethod = env->GetStaticMethodID(
             folderClass, "indexTree",
             "(Landroid/content/ContentResolver;Landroid/net/Uri;)[Ljava/lang/String;");
