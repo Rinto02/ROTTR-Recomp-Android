@@ -3664,4 +3664,35 @@ extern "C" uint64_t host_ResumeThread(uint64_t, uint64_t, uint64_t, uint64_t, ui
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+
+extern "C" uint64_t host_UCRTBASE_Init(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_CRT_LoadDLLs(uint64_t gameFolder, uint64_t commonRedist,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_memcpy(uint64_t dst, uint64_t src, uint64_t count,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Host-accelerated memcpy
+    std::memcpy(reinterpret_cast<void*>(dst), reinterpret_cast<const void*>(src), static_cast<size_t>(count));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return count;
+}
+
+extern "C" uint64_t host_memset(uint64_t dst, uint64_t value, uint64_t count,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Host-accelerated memset
+    std::memset(reinterpret_cast<void*>(dst), static_cast<int>(value), static_cast<size_t>(count));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return count;
+}
 }  // namespace rottr
