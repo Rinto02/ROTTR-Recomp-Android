@@ -2,7 +2,7 @@
 
 A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raider (ROTTR), with Vulkan rendering and Android-native controls.
 
-> **Current result: not playable.** The repository contains an Android app foundation, read-only PE inspection, a diagnostic Vulkan presentation path, partial D3D11/Vulkan graphics primitives, a limited x86-64 interpreter, and a partial AArch64 DBT wired into guest callbacks. The game is not executing on Android, and no actual ROTTR frame has been rendered.
+> **Current result: not playable.** The repository contains an Android app foundation, an Android PE image/dependency mapping path, a diagnostic Vulkan presentation path, partial D3D11/Vulkan graphics primitives, a limited x86-64 interpreter, and a partial AArch64 DBT wired into guest callbacks. The game entry point is not executing on Android, and no actual ROTTR frame has been rendered.
 
 ## Evidence-based status
 
@@ -10,12 +10,12 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 |---|---|---|
 | Android app / ARM64 packaging | Android Gradle module, JNI and native ARM64 build configuration | ARM64 debug APK built successfully on 2026-11-28; device execution not verified |
 | Game folder selection | Android storage picker / launcher code | Implemented foundation; does not boot game |
-| PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection; not a loader |
+| PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only header/import inspection |
 | x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; host CTest suite passes (architecture-dependent skips apply), including native differential arithmetic checks |
 | x86-64 → ARM64 DBT/JIT | Partial translator, block cache, and production callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
-| PE32+ loading | `PeImage`: section mapping, relocations, imports/exports, TLS and entry callbacks | Partial loader; no complete guest process startup |
+| PE32+ loading | `PeImage` and `PeModuleRegistry`; Android Play maps ROTTR.exe and available DLL dependencies from the selected game folder | Partial; unresolved imports are trapped/reported, and guest process startup/entry execution is not integrated |
 | Windows API / NT compatibility | Host export modules with tested API subsets | Partial; dynamically required APIs and exact Windows semantics are incomplete |
-| DLL/dependency loading | `PeModuleRegistry`: dependency resolution, exports, forwarders and initialization order | Partial; dynamic lookup supports registered host modules only; guest dynamic loading and game DLL coverage remain incomplete |
+| DLL/dependency loading | `PeModuleRegistry` resolves host exports and maps available imported DLL files from Android's selected folder | Partial; missing dependencies/imports remain trapped, and guest dynamic loading is not integrated |
 | Vulkan Android presentation | Native surface/swapchain diagnostic renderer | Foundation present; diagnostic output, not game rendering |
 | D3D11-to-Vulkan | `runtime/src/graphics/d3d11_device.*`, `runtime/src/graphics/vulkan_backend.*` | Project primitives are partial; DXVK Native selected, not integrated |
 | Vulkan resources and commands | `runtime/src/graphics/vulkan_backend.*` | Partial backend primitives; not connected to game calls |

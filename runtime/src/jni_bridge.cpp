@@ -14,11 +14,14 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "rottr/guest_mem.h"
+#include "rottr/pe_loader.h"
 #include "rottr/pe_inspect.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/vulkan_renderer.h"
@@ -43,6 +46,21 @@ std::unique_ptr<rottr::VulkanRenderer> g_renderer;
 std::thread g_thread;
 std::atomic<bool> g_running{false};
 int g_stagesDone = 1;
+
+struct GuestMemoryDeleter {
+    void operator()(rottr_guest_mem* memory) const {
+        if (memory != nullptr) rottr_guest_release(memory);
+    }
+};
+
+struct GuestImageState {
+    std::unique_ptr<rottr_guest_mem, GuestMemoryDeleter> memory;
+    std::unique_ptr<rottr::PeModuleRegistry> modules;
+};
+
+std::mutex g_guestImageMutex;
+std::unique_ptr<GuestImageState> g_guestImage;
+uint64_t g_guestImageGeneration = 0;
 
 void render_loop(rottr::VulkanRenderer* renderer) {
     using clock = std::chrono::steady_clock;
@@ -126,35 +144,87 @@ bool start_rendering(ANativeWindow* window) {
     return true;
 }
 
-// Reads the whole file behind fd (which stays owned by the caller) and checks its headers.
-std::string inspect_fd(int fd, bool& passed) {
+bool read_fd(int fd, std::vector<uint8_t>& bytes, std::string& error) {
     constexpr off_t kMaxBytes = 512 * 1024 * 1024;
     struct stat info{};
     if (fstat(fd, &info) != 0 || info.st_size <= 0 || info.st_size > kMaxBytes) {
         LOGE("PE inspection rejected input: cannot size it, empty, or larger than 512 MiB");
-        return "Header check failed: cannot size the file, or it is empty or over 512 MiB\n";
+        error = "Cannot size the file, or it is empty or over 512 MiB.";
+        return false;
     }
-    LOGI("Read-only PE inspection started: %lld bytes",
-         static_cast<long long>(info.st_size));
-    std::vector<uint8_t> bytes;
     try {
         bytes.resize(static_cast<size_t>(info.st_size));
     } catch (const std::bad_alloc&) {
-        return "Header check failed: not enough memory\n";
+        error = "Not enough memory to read the file.";
+        return false;
     }
     size_t done = 0;
     while (done < bytes.size()) {
         const ssize_t n = pread(fd, bytes.data() + done, bytes.size() - done, static_cast<off_t>(done));
         if (n <= 0) {
             LOGE("PE inspection read failed at offset %zu", done);
-            return "Header check failed: could not read the file\n";
+            error = "Could not read the complete file.";
+            return false;
         }
         done += static_cast<size_t>(n);
     }
+    return true;
+}
+
+// Reads the whole file behind fd (which stays owned by the caller) and checks its headers.
+std::string inspect_fd(int fd, bool& passed) {
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!read_fd(fd, bytes, error))
+        return "Header check failed: " + error + "\n";
+    LOGI("Read-only PE inspection started: %zu bytes", bytes.size());
     const rottr::PeReport report = rottr::inspectPe(bytes.data(), bytes.size());
     passed = report.passed();
     LOGI("Read-only PE inspection completed: %s", passed ? "passed" : "failed");
     return rottr::describePe(report);
+}
+
+bool read_saf_module(JNIEnv* env, jclass folderClass, jmethodID readMethod,
+                     jobject resolver, jobject tree, const std::string& name,
+                     std::vector<uint8_t>& bytes, std::string& error) {
+    jstring moduleName = env->NewStringUTF(name.c_str());
+    if (moduleName == nullptr) {
+        error = "Could not allocate a module name for Android storage lookup.";
+        return false;
+    }
+    auto content = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+            folderClass, readMethod, resolver, tree, moduleName));
+    env->DeleteLocalRef(moduleName);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        error = "Android storage failed while reading dependency " + name + ".";
+        return false;
+    }
+    if (content == nullptr) return false;
+
+    const jsize length = env->GetArrayLength(content);
+    if (length <= 0 || static_cast<uint64_t>(length) > (512ULL << 20U)) {
+        env->DeleteLocalRef(content);
+        error = "Dependency " + name + " is empty or larger than 512 MiB.";
+        return false;
+    }
+    try {
+        bytes.resize(static_cast<size_t>(length));
+    } catch (const std::bad_alloc&) {
+        env->DeleteLocalRef(content);
+        error = "Not enough memory to read dependency " + name + ".";
+        return false;
+    }
+    env->GetByteArrayRegion(content, 0, length,
+                            reinterpret_cast<jbyte*>(bytes.data()));
+    env->DeleteLocalRef(content);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        bytes.clear();
+        error = "Android storage could not copy dependency " + name + ".";
+        return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -174,6 +244,140 @@ Java_com_rottr_recomp_NativeBridge_nativeInspectExe(JNIEnv* env, jclass, jint fd
     bool passed = false;
     const std::string text = inspect_fd(fd, passed);
     return env->NewStringUTF(((passed ? "1\n" : "0\n") + text).c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
+        JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree) {
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_guestImageMutex);
+        g_guestImage.reset();
+        generation = ++g_guestImageGeneration;
+    }
+    try {
+        if (resolver == nullptr || tree == nullptr)
+            return env->NewStringUTF("0\nGame folder access is unavailable.\n");
+
+        std::vector<uint8_t> executableBytes;
+        std::string error;
+        if (!read_fd(fd, executableBytes, error))
+            return env->NewStringUTF(
+                    ("0\nCould not read ROTTR.exe: " + error + "\n").c_str());
+
+        auto state = std::make_unique<GuestImageState>();
+        state->memory.reset(
+                rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE));
+        if (!state->memory)
+            return env->NewStringUTF("0\nCould not reserve guest address space.\n");
+        state->modules =
+                std::make_unique<rottr::PeModuleRegistry>(state->memory.get());
+
+        jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+        if (folderClass == nullptr || env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return env->NewStringUTF(
+                    "0\nAndroid game-folder reader is unavailable.\n");
+        }
+        const jmethodID readMethod = env->GetStaticMethodID(
+                folderClass, "readNamedFile",
+                "(Landroid/content/ContentResolver;Landroid/net/Uri;"
+                "Ljava/lang/String;)[B");
+        if (readMethod == nullptr || env->ExceptionCheck()) {
+            env->ExceptionClear();
+            env->DeleteLocalRef(folderClass);
+            return env->NewStringUTF("0\nAndroid DLL reader is unavailable.\n");
+        }
+
+        std::string storageFailure;
+        state->modules->setFileOpener(
+                [env, folderClass, readMethod, resolver, tree, &storageFailure](
+                        const std::string& name, std::vector<uint8_t>& bytes) {
+                    std::string readError;
+                    const bool opened = read_saf_module(
+                            env, folderClass, readMethod, resolver, tree, name,
+                            bytes, readError);
+                    if (!readError.empty())
+                        storageFailure = std::move(readError);
+                    return opened;
+                });
+
+        auto executable = std::make_unique<rottr::PeImage>();
+        rottr::PeLoadOptions options;
+        options.importResolver = [&modules = *state->modules](
+                                         const rottr::PeImportRequest& request,
+                                         uint64_t& address) {
+            return modules.resolveImport(request, address);
+        };
+        const rottr::PeLoadError loadStatus = executable->load(
+                state->memory.get(), executableBytes.data(),
+                executableBytes.size(), options);
+        if (loadStatus != rottr::PeLoadError::None) {
+            env->DeleteLocalRef(folderClass);
+            return env->NewStringUTF(
+                    (std::string("0\nPE image load failed: ") +
+                     rottr::describePeLoadError(loadStatus) + "\n").c_str());
+        }
+        rottr::PeImage* mainImage =
+                state->modules->addImage(std::move(executable), "ROTTR.exe");
+        env->DeleteLocalRef(folderClass);
+        if (mainImage == nullptr)
+            return env->NewStringUTF(
+                    "0\nCould not retain the loaded ROTTR.exe image.\n");
+
+        const std::vector<rottr::PeImage*> images =
+                state->modules->initializationOrder();
+        size_t importCount = 0;
+        size_t unresolvedCount = 0;
+        std::string report =
+                "Mapped ROTTR.exe and available DLL dependencies into guest memory.\n";
+        report += "Guest images mapped: " + std::to_string(images.size()) + "\n";
+        report += "ROTTR.exe imports: " +
+                  std::to_string(mainImage->imports().size()) +
+                  "; unresolved: " +
+                  std::to_string(mainImage->missingImports().size()) + "\n";
+        for (const rottr::PeImage* image : images) {
+            importCount += image->imports().size();
+            unresolvedCount += image->missingImports().size();
+        }
+        report += "Imports across mapped images: " +
+                  std::to_string(importCount) + "; unresolved: " +
+                  std::to_string(unresolvedCount) + "\n";
+
+        size_t shown = 0;
+        for (const rottr::PeImage* image : images) {
+            for (const rottr::PeMissingImport& missing :
+                 image->missingImports()) {
+                if (shown == 8) break;
+                report += "  Missing: " + missing.description + "\n";
+                ++shown;
+            }
+            if (shown == 8) break;
+        }
+        if (!storageFailure.empty()) report += storageFailure + "\n";
+        report += "Entry point not executed: imports, process startup, CPU coverage, "
+                  "and DirectX runtime are still incomplete.\n";
+        LOGI("Guest PE images mapped=%zu imports=%zu unresolved=%zu",
+             images.size(), importCount, unresolvedCount);
+        {
+            std::lock_guard<std::mutex> lock(g_guestImageMutex);
+            if (generation != g_guestImageGeneration)
+                return env->NewStringUTF("0\nGuest image load cancelled.\n");
+            g_guestImage = std::move(state);
+        }
+        return env->NewStringUTF(("1\n" + report).c_str());
+    } catch (const std::bad_alloc&) {
+        LOGE("Guest PE image load ran out of memory");
+        return env->NewStringUTF(
+                "0\nNot enough memory to map the executable and dependencies.\n");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(g_guestImageMutex);
+    ++g_guestImageGeneration;
+    g_guestImage.reset();
 }
 
 JNIEXPORT jboolean JNICALL

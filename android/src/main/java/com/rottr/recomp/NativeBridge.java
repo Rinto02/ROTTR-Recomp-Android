@@ -1,5 +1,7 @@
 package com.rottr.recomp;
 
+import android.content.ContentResolver;
+import android.net.Uri;
 import android.util.Log;
 import android.view.Surface;
 
@@ -53,7 +55,21 @@ public final class NativeBridge {
         return sNativeAvailable ? nativeInspectExe(fd) : "0\nNative library unavailable\n";
     }
 
+    /** Maps the selected executable and available imported DLLs; does not execute guest code. */
+    public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder) {
+        return sNativeAvailable
+                ? nativeLoadGameImage(fd, resolver, gameFolder)
+                : "0\nNative library unavailable\n";
+    }
+
+    public static void releaseGameImage() {
+        if (sNativeAvailable) nativeReleaseGameImage();
+    }
+
     private static native String nativeInspectExe(int fd);
+    private static native String nativeLoadGameImage(
+            int fd, ContentResolver resolver, Uri gameFolder);
+    private static native void nativeReleaseGameImage();
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();

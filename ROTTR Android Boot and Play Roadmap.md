@@ -105,7 +105,7 @@ The current host is x86-64. In this audit CTest skips all six tests that execute
 
 ## Phase H: Boot the game
 
-62. Load `ROTTR.exe` and all its DLLs without running it. **Pass:** every import resolves to real code.
+62. Load `ROTTR.exe` and all its DLLs without running it. **Partial:** Android's Play path now maps the EXE and available DLL dependencies from the selected game folder using `PeImage`/`PeModuleRegistry`, resolves implemented host imports, and reports unresolved import traps. It does not execute the entry point; missing dependencies/imports and complete coverage remain blockers.
 63. Make Steam and EOS work legitimately with real components. **Pass:** ownership is verified normally. If impossible, stop here.
 64. Run to the entry point and C runtime start. **Pass:** execution reaches the game's main function.
 65. Repeat: run, take the first failure, write a small test that reproduces it, fix it. **Pass:** the game creates its window.

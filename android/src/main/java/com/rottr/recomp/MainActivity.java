@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     }
 
     private void showLauncher() {
+        NativeBridge.releaseGameImage();
         bootScreenVisible = false;
         launcher = new LauncherScreen(this, new LauncherScreen.Listener() {
             @Override public void onChooseGameFolder() { chooseGameFolder(); }
@@ -114,15 +115,14 @@ public class MainActivity extends Activity {
         NativeBridge.setStagesDone(1);
         setContentView(boot);
         boot.addLine("CPU execution backend status:\n" + NativeBridge.x64RuntimeStatus());
-        boot.addLine("Game launch remains blocked until a Windows x86-64 execution backend and Windows/DirectX runtime are integrated.\n");
-        boot.addLine("Checking ROTTR.exe (read-only)...");
-        checkGameExe(boot, gameFolder);
+        boot.addLine("Loading ROTTR.exe and available DLL dependencies (mapping only; not executing)...");
+        loadGameImage(boot, gameFolder);
     }
 
-    private void checkGameExe(BootScreen boot, Uri folder) {
+    private void loadGameImage(BootScreen boot, Uri folder) {
         new Thread(() -> {
             String report;
-            boolean passed = false;
+            boolean loaded = false;
             try {
                 Uri exe = GameFolder.findFile(getContentResolver(), folder, "ROTTR.exe");
                 if (exe == null) {
@@ -131,25 +131,26 @@ public class MainActivity extends Activity {
                     try (android.os.ParcelFileDescriptor file =
                                  getContentResolver().openFileDescriptor(exe, "r")) {
                         if (file == null) throw new java.io.IOException("file could not be opened");
-                        String result = NativeBridge.inspectExe(file.getFd());
-                        passed = result.startsWith("1\n");
+                        String result = NativeBridge.loadGameImage(
+                                file.getFd(), getContentResolver(), folder);
+                        loaded = result.startsWith("1\n");
                         report = result.substring(result.indexOf('\n') + 1);
                     }
                 }
             } catch (Exception error) {
-                LogUtils.exception("check ROTTR.exe", error);
-                report = "Could not check ROTTR.exe: " + error.getMessage()
+                LogUtils.exception("load ROTTR.exe and dependencies", error);
+                report = "Could not load ROTTR.exe: " + error.getMessage()
                         + "\nTry selecting the game folder again.";
             }
             final String text = report;
-            final boolean ok = passed;
+            final boolean ok = loaded;
             runOnUiThread(() -> {
                 // The user may have gone back while the file was being read.
                 if (isDestroyed() || !boot.isAttachedToWindow()) return;
-                if (ok) NativeBridge.setStagesDone(2);
+                if (ok) NativeBridge.setStagesDone(3);
                 boot.addLine(text);
             });
-        }, "ROTTR-exe-check").start();
+        }, "ROTTR-pe-loader").start();
     }
 
     @Override public void onBackPressed() {
@@ -229,7 +230,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         LogUtils.i(TAG, "onDestroy");
-        try { NativeBridge.releaseSurface(); } catch (Throwable error) { LogUtils.exception("NativeBridge.releaseSurface", error); }
+        try {
+            NativeBridge.releaseGameImage();
+            NativeBridge.releaseSurface();
+        } catch (Throwable error) {
+            LogUtils.exception("release native game/surface state", error);
+        }
         LogUtils.close();
         super.onDestroy();
     }
