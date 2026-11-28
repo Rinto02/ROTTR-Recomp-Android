@@ -8,10 +8,10 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 
 | Area | Repository evidence | Status |
 |---|---|---|
-| Android app / ARM64 packaging | Android Gradle module, JNI and native ARM64 build configuration | Foundation present; current build not verified in this documentation update |
+| Android app / ARM64 packaging | Android Gradle module, JNI and native ARM64 build configuration | ARM64 debug APK built successfully on 2026-11-28; device execution not verified |
 | Game folder selection | Android storage picker / launcher code | Implemented foundation; does not boot game |
 | PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection; not a loader |
-| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; tests authored, not build/test verified |
+| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; 49-test host suite passes, including native differential arithmetic checks |
 | x86-64 → ARM64 DBT/JIT | No decoder-to-IR translator, AArch64 emitter or executable code cache | Not implemented; selected architecture only |
 | PE32+ loading | No complete image mapping, relocations, TLS and import loader | Not implemented |
 | Windows API / NT compatibility | A few stubs and abstractions only | Not sufficient for ROTTR |

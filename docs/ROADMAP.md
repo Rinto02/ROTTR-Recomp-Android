@@ -18,10 +18,10 @@ This file is the project status source of truth. Status describes code present i
 
 | Workstream | Evidence in repository | Honest status |
 |---|---|---|
-| Android app / ARM64 project | Gradle app, JNI, native renderer sources | Foundation implemented; latest build not verified here |
+| Android app / ARM64 project | Gradle app, JNI, native renderer sources | Foundation implemented; ARM64 debug APK built successfully on 2026-11-28 |
 | Game directory selection | Android launcher/storage selection code | Basic UI path exists; no game boot |
 | PE inspection | `runtime/src/pe_inspect.cpp` | Read-only inspection implemented; no PE loader |
-| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime header and CMake test target | Limited subset implemented; `tests/test_x64_interpreter` passes on host (`ctest` green). |
+| x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime header and CMake test target | Limited subset implemented; host suite and native differential ADD/logic/compare tests pass. |
 | x86-64 → AArch64 DBT/JIT | ADR 0002 only | Selected, not implemented |
 | Windows PE loader | No complete image mapper/relocator/TLS/import pipeline | Not started |
 | Windows API / NT layer | Some stubs and basic structures | Insufficient; not game compatible |
@@ -184,10 +184,14 @@ Required after first real frame/gameplay:
 
 ## Verification record for this documentation update
 
-- Repository source and Markdown files were inspected on `roadmap/boot-and-play`.
-- Source code was changed: `runtime/src/x64_interpreter.cpp`, `runtime/src/x64_bridge.cpp`, `tests/test_x64_bridge.cpp`.
-- CMake build succeeded and `ctest` passed: 13/13 tests passed, 2 skipped (`test_x64_interpreter` and `test_x64_bridge` both green).
-- Gradle/APK build and device tests not performed.
+- Repository source and Markdown files were inspected on 2026-11-28.
+- Host CMake build succeeded with Clang/Ninja.
+- CTest passed 49/49 runnable tests after Vulkan development tools were installed; ARM64 generated-code tests remain skipped on the x86-64 host.
+- Native x86-64 differential testing now passes for ADD, XOR, CMP, OR and AND register results and arithmetic flags.
+- FS/GS bases are distinct in CPU state and the interpreter.
+- Windows `TlsAlloc`, `TlsGetValue`, `TlsSetValue` and `TlsFree` APIs are implemented and covered in the host thread test.
+- Gradle/APK build succeeded and produced `android/build/outputs/apk/debug/android-debug.apk`.
+- No Android device was connected, so ARM64 memory, translated-code, graphics-device and gameplay checks remain unverified.
 
 ## Rules for future status changes
 
