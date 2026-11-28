@@ -235,6 +235,12 @@ public:
     // Step 17: Call each loaded DLL's DllMain with DLL_PROCESS_ATTACH in
     // dependency order. Returns false if an entry point faults or rejects load.
     bool callEntryPoints(rottr_cpu& cpu, const X64GuestMemory& memory);
+    // Initializes a DLL loaded during guest execution. Static TLS must already
+    // be available for modules with TLS; dynamic TLS allocation is not yet
+    // supported.
+    bool initializeModule(PeImage* image, rottr_cpu& cpu,
+                          const X64GuestMemory& memory,
+                          bool staticTlsReady);
     size_t moduleCount() const { return modules_.size(); }
     std::string describe() const;
 
@@ -245,6 +251,8 @@ private:
         int refs = 0;
         bool loading = false;
         bool failed = false;
+        bool initializing = false;
+        bool initialized = false;
         std::vector<std::string> dependencies;
     };
 

@@ -100,6 +100,13 @@ PeModuleRegistry* activeGuestModuleRegistry() {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     return g_guestModuleRegistry;
 }
+
+bool initializeLoadedGuestModule(PeModuleRegistry* registry, PeImage* image) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    return registry != nullptr && cpu != nullptr && memory != nullptr &&
+           registry->initializeModule(image, *cpu, *memory, false);
+}
 }  // namespace
 
 void setGuestModuleRegistry(PeModuleRegistry* registry) {
@@ -606,8 +613,15 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
     PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
-    if (image == nullptr) g_lastError = 126;
-    return image == nullptr ? 0 : image->base();
+    if (image == nullptr) {
+        g_lastError = 126;
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;
+        return 0;
+    }
+    return image->base();
 }
 
 extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
@@ -623,8 +637,15 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
     PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
-    if (image == nullptr) g_lastError = 126;
-    return image == nullptr ? 0 : image->base();
+    if (image == nullptr) {
+        g_lastError = 126;
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;
+        return 0;
+    }
+    return image->base();
 }
 
 extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,

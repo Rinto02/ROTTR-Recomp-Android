@@ -25,14 +25,20 @@ struct GuestCallbackEntry {
 std::vector<GuestCallbackEntry> g_guestCallbacks;
 uint64_t nextGuestCallbackHandle = 0x8000000000000000ull;
 thread_local const X64GuestMemory* g_activeGuestMemory = nullptr;
+thread_local rottr_cpu* g_activeGuestCpu = nullptr;
 
 struct GuestMemoryScope {
-    explicit GuestMemoryScope(const X64GuestMemory& memory)
-        : previous(g_activeGuestMemory) {
+    GuestMemoryScope(const X64GuestMemory& memory, rottr_cpu& cpu)
+        : previousMemory(g_activeGuestMemory), previousCpu(g_activeGuestCpu) {
         g_activeGuestMemory = &memory;
+        g_activeGuestCpu = &cpu;
     }
-    ~GuestMemoryScope() { g_activeGuestMemory = previous; }
-    const X64GuestMemory* previous;
+    ~GuestMemoryScope() {
+        g_activeGuestMemory = previousMemory;
+        g_activeGuestCpu = previousCpu;
+    }
+    const X64GuestMemory* previousMemory;
+    rottr_cpu* previousCpu;
 };
 
 bool sameModuleName(const std::string& left, const std::string& right) {
@@ -123,11 +129,19 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
                     sizeof(stackArgs[i]));
     }
 
-    GuestMemoryScope memoryScope(memory);
+    GuestMemoryScope memoryScope(memory, cpu);
     result = proc(arg1, arg2, arg3, arg4,
                   stackArgs[0], stackArgs[1],
                   stackArgs[2], stackArgs[3]);
     return true;
+}
+
+rottr_cpu* activeGuestCpu() {
+    return g_activeGuestCpu;
+}
+
+const X64GuestMemory* activeGuestMemory() {
+    return g_activeGuestMemory;
 }
 
 bool copyGuestString(uint64_t address, std::string& value,

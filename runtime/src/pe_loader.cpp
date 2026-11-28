@@ -884,16 +884,83 @@ std::vector<PeImage*> PeModuleRegistry::initializationOrder() const {
 
 bool PeModuleRegistry::callEntryPoints(rottr_cpu& cpu,
                                       const X64GuestMemory& memory) {
-    constexpr uint32_t kDllProcessAttach = 1U;
     for (PeImage* image : initializationOrder()) {
         if (image == nullptr || !image->isDll()) continue;
-        uint64_t result = 0;
-        if (!runTlsCallbacks(image, cpu, memory) ||
-            !image->callDllMain(cpu, memory, kDllProcessAttach, result) ||
-            result == 0)
-            return false;
+        if (!initializeModule(image, cpu, memory, true)) return false;
     }
     return true;
+}
+
+bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
+                                       const X64GuestMemory& memory,
+                                       bool staticTlsReady) {
+    if (image == nullptr || !image->loaded()) return false;
+    Module* entry = nullptr;
+    for (Module& module : modules_) {
+        if (module.image.get() == image) {
+            entry = &module;
+            break;
+        }
+    }
+    if (entry == nullptr) return false;
+    if (entry->failed) {
+        entry->initializing = false;
+        return false;
+    }
+    if (!image->isDll()) {
+        entry->initialized = true;
+        return true;
+    }
+    if (entry->initialized || entry->initializing) return true;
+    entry->initializing = true;
+    const std::vector<std::string> dependencies = entry->dependencies;
+    for (const std::string& dependency : dependencies) {
+        Module* dependencyEntry = findModuleEntry(dependency);
+        if (dependencyEntry == nullptr || dependencyEntry->image == nullptr ||
+            !dependencyEntry->image->isDll())
+            continue;
+        if (!initializeModule(dependencyEntry->image.get(), cpu, memory,
+                              staticTlsReady)) {
+            for (Module& module : modules_) {
+                if (module.image.get() == image) {
+                    module.initializing = false;
+                    module.failed = true;
+                    break;
+                }
+            }
+            return false;
+        }
+    }
+
+    entry = nullptr;
+    for (Module& module : modules_) {
+        if (module.image.get() == image) {
+            entry = &module;
+            break;
+        }
+    }
+    if (entry == nullptr || entry->failed) return false;
+    const bool tlsReady = staticTlsReady ||
+                          image->staticTlsSlotIndex_ != 0xffffffffU;
+    if (image->hasTls() && !tlsReady) {
+        entry->initializing = false;
+        entry->failed = true;
+        return false;
+    }
+
+    uint64_t result = 0;
+    const bool initialized =
+            (!image->hasTls() || image->runTlsCallbacks(cpu, memory)) &&
+            image->callDllMain(cpu, memory, 1U, result) && result != 0;
+
+    for (Module& module : modules_) {
+        if (module.image.get() != image) continue;
+        module.initializing = false;
+        module.initialized = initialized;
+        module.failed = !initialized;
+        break;
+    }
+    return initialized;
 }
 
 bool PeModuleRegistry::runTlsCallbacks(PeImage* image, rottr_cpu& cpu,

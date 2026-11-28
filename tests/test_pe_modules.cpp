@@ -62,6 +62,15 @@ static std::vector<uint8_t> buildBaseDll() {
     return builder.build();
 }
 
+static std::vector<uint8_t> buildRejectingDll() {
+    Builder builder(0x140000000ULL, 0x5000, 0x4000);
+    builder.dll(true);
+    builder.entry(0x1000);
+    builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    builder.raw(0x200, {0x31, 0xc0, 0xc3});
+    return builder.build();
+}
+
 // Build "dep.dll" importing "BaseFunc" from base.dll.
 static std::vector<uint8_t> buildDepDll() {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
@@ -158,6 +167,7 @@ int main() {
     rottr::PeModuleRegistry registry(memory);
 
     std::vector<uint8_t> baseDll = buildBaseDll();
+    std::vector<uint8_t> rejectingDll = buildRejectingDll();
     std::vector<uint8_t> depDll = buildDepDll();
     std::vector<uint8_t> cycADll = buildCycADll();
     std::vector<uint8_t> cycBDll = buildCycBDll();
@@ -169,6 +179,7 @@ int main() {
     registry.setFileOpener([&](const std::string& name,
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "base.dll") { bytes = baseDll; return true; }
+        if (name == "reject.dll") { bytes = rejectingDll; return true; }
         if (name == "dep.dll") { bytes = depDll; return true; }
         if (name == "cyc_a.dll") { bytes = cycADll; return true; }
         if (name == "cyc_b.dll") { bytes = cycBDll; return true; }
@@ -305,7 +316,7 @@ int main() {
     const uint64_t narrowName = guestBase + 0xff100U;
     const uint64_t exportName = guestBase + 0xff120U;
     const uint64_t wideName = guestBase + 0xff180U;
-    const char moduleName[] = "base.dll";
+    const char moduleName[] = "dep.dll";
     const char functionName[] = "BaseFunc";
     const uint16_t wideModuleName[] = {'b', 'a', 's', 'e', '.', 'd', 'l', 'l', 0};
     if (!expect(rottr_guest_write(memory, narrowName, moduleName,
@@ -329,9 +340,11 @@ int main() {
             "kernel32.dll", "GetModuleHandleW", 0, false);
     const uint64_t getProcAddress = rottr::resolveHostExport(
             "kernel32.dll", "GetProcAddress", 0, false);
+    const uint64_t getLastError = rottr::resolveHostExport(
+            "kernel32.dll", "GetLastError", 0, false);
     if (!expect(loadLibraryA != 0 && loadLibraryW != 0 &&
                         getModuleHandleA != 0 && getModuleHandleW != 0 &&
-                        getProcAddress != 0,
+                        getProcAddress != 0 && getLastError != 0,
                 "dynamic module APIs must be registered"))
         return 1;
 
@@ -342,11 +355,11 @@ int main() {
     uint64_t loadedBase = 0;
     if (!expect(rottr::callHostProc(loadLibraryA, apiCpu, guest, loadedBase),
                 "call LoadLibraryA host bridge") ||
-        !expect(loadedBase == base->base(),
+        !expect(loadedBase == dep->base(),
                 "LoadLibraryA must return the mapped guest module base"))
         return 1;
 
-    apiCpu.gpr[1] = loadedBase;
+    apiCpu.gpr[1] = base->base();
     apiCpu.gpr[2] = exportName;
     uint64_t loadedExport = 0;
     if (!expect(rottr::callHostProc(getProcAddress, apiCpu, guest, loadedExport),
@@ -375,6 +388,24 @@ int main() {
                                     mainModuleBase) &&
                         mainModuleBase == mainImage->base(),
                 "GetModuleHandleW(NULL) must return the main image base"))
+        return 1;
+    constexpr char rejectingModuleName[] = "reject.dll";
+    const uint64_t rejectingName = guestBase + 0xff200U;
+    if (!expect(rottr_guest_write(memory, rejectingName, rejectingModuleName,
+                                  sizeof(rejectingModuleName)) == 0,
+                "write DLL name for DllMain failure test"))
+        return 1;
+    apiCpu.gpr[1] = rejectingName;
+    uint64_t rejectedModuleBase = 1;
+    if (!expect(rottr::callHostProc(loadLibraryA, apiCpu, guest,
+                                   rejectedModuleBase) &&
+                        rejectedModuleBase == 0,
+                "LoadLibraryA must fail when a dynamically loaded DllMain rejects attach"))
+        return 1;
+    uint64_t lastError = 0;
+    if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 1114,
+                "failed dynamic DLL initialization must report ERROR_DLL_INIT_FAILED"))
         return 1;
     rottr::setGuestModuleRegistry(nullptr);
 

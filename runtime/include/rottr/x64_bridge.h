@@ -49,6 +49,8 @@ HostProc resolveHostCallProc(uint64_t guestAddr);
 // Returns the host function's return value (to be placed in guest RAX).
 bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
                   const X64GuestMemory& memory, uint64_t& result);
+rottr_cpu* activeGuestCpu();
+const X64GuestMemory* activeGuestMemory();
 // Copies a bounded, null-terminated string from the active guest call's memory.
 bool copyGuestString(uint64_t address, std::string& value,
                      size_t maximumLength = 4096);
