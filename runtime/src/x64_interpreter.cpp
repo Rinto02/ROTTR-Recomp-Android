@@ -8,7 +8,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iomanip>
 #include <limits>
+#include <sstream>
+
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 
 namespace rottr {
 namespace {
@@ -297,6 +303,30 @@ void updateLogicalFlags(rottr_cpu& cpu, uint64_t result, size_t size) {
     if (computeParity(result, size)) cpu.rflags |= kFlagParity;
 }
 
+std::string formatUnsupportedInstruction(const X64GuestMemory& memory,
+                                         const Decoder& decoder,
+                                         uint64_t address) {
+    std::ostringstream message;
+    message << "unsupported x86-64 instruction rip=0x" << std::hex
+            << address << " bytes=";
+    std::array<uint8_t, kMaximumInstructionLength> bytes{};
+    const size_t length = decoder.length();
+    if (length == 0 || length > bytes.size() || !memory.executable ||
+        !contains(memory, address, length)) {
+        message << "<unavailable>";
+    } else {
+        std::memcpy(bytes.data(),
+                    memory.data + static_cast<size_t>(address - memory.base),
+                    length);
+        for (size_t i = 0; i < length; ++i) {
+            if (i != 0) message << ' ';
+            message << std::setw(2) << std::setfill('0')
+                    << static_cast<unsigned>(bytes[i]);
+        }
+    }
+    return message.str();
+}
+
 struct RexPrefix {
     bool w = false;
     bool r = false;
@@ -552,6 +582,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
             if (!writeGuest(memory, cpu.gpr[4], &value, 8)) return false;
             return true;
         }
+        stopReason = X64StopReason::UnsupportedInstruction;
         return false;
     }
 
@@ -1091,6 +1122,13 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
             return false;
         }
         // ---- MOVZX/MOVSX: 0F B6/B7/BE/BF ----
+        if (opcode2 != 0xb6 && opcode2 != 0xb7 &&
+            opcode2 != 0xbe && opcode2 != 0xbf &&
+            opcode2 != 0xc0 && opcode2 != 0xc1 &&
+            opcode2 != 0xb0 && opcode2 != 0xb1) {
+            stopReason = X64StopReason::UnsupportedInstruction;
+            return false;
+        }
         uint8_t modrm = 0;
         if (!decoder.byte(modrm)) return false;
         RmOperand rm;
@@ -1257,6 +1295,7 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         return true;
     }
 
+    stopReason = X64StopReason::UnsupportedInstruction;
     return false;
 }
 
@@ -1293,6 +1332,14 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
         if (!ok) {
             result.reason = stopReason;
             result.faultAddress = instStart;
+            if (stopReason == X64StopReason::UnsupportedInstruction) {
+                result.detail = formatUnsupportedInstruction(
+                        memory, decoder, instStart);
+#if defined(__ANDROID__)
+                __android_log_print(ANDROID_LOG_ERROR, "ROTTR-X64", "%s",
+                                    result.detail.c_str());
+#endif
+            }
             break;
         }
         if (!ripUpdated) cpu.rip = decoder.next();

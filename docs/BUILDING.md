@@ -47,6 +47,8 @@ The host bridge follows the Windows x64 register, shadow-space and stack-argumen
 
 The Android ARM64 build compiles this path, but it does not verify generated-code execution on a device. Translation coverage is partial, and there is no complete Windows process startup, API/runtime or DirectX COM implementation. `hasWindowsX64ExecutionBackend()` correctly remains false.
 
+An unsupported x86-64 instruction reports its guest RIP and up to 15 instruction bytes in the run result and Android logcat. This is diagnostic support only; the app does not yet execute ROTTR, so a game instruction inventory is still unavailable.
+
 PE static TLS templates can be copied into per-thread guest blocks with `PeModuleRegistry::initializeThreadTLS`; the caller supplies and connects each TEB TLS vector and releases returned blocks at thread exit. `callEntryPoints` invokes DLL TLS callbacks before `DllMain`. The host TLS test exercises relocated TLS VAs, zero-fill, separate thread blocks and the `GS:[0x58]` lookup pattern. CI also builds an MSVC static-TLS fixture; neither check establishes device execution.
 
 ## Graphics compiler dependency

@@ -72,6 +72,24 @@ int main() {
                 "truncated REX prefix must report an instruction-fetch fault"))
         return 1;
 
+    std::array<uint8_t, 2> unsupportedBytes{0x0f, 0x0b};
+    rottr::X64GuestMemory unsupportedMemory{
+            0x2900, unsupportedBytes.data(), unsupportedBytes.size(), true, true};
+    rottr_cpu unsupportedCpu{};
+    rottr_cpu_reset(&unsupportedCpu, unsupportedMemory.base,
+                    unsupportedMemory.base);
+    const auto unsupportedResult = rottr::runX64Interpreter(
+            unsupportedCpu, unsupportedMemory, 1);
+    if (!expect(unsupportedResult.reason ==
+                        rottr::X64StopReason::UnsupportedInstruction &&
+                    unsupportedResult.faultAddress == unsupportedMemory.base &&
+                    unsupportedResult.detail.find("rip=0x2900") !=
+                            std::string::npos &&
+                    unsupportedResult.detail.find("bytes=0f 0b") !=
+                            std::string::npos,
+                "unsupported instructions must report their RIP and opcode bytes"))
+        return 1;
+
     std::array<uint8_t, 258> guardedMemory{};
     std::array<uint8_t, 256> randomProgram{};
     constexpr uint8_t kGuard = 0xa5;
