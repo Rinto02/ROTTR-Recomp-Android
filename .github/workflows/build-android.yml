@@ -41,6 +41,10 @@ jobs:
           x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -std=c11 \
             -o tests/windows/rottr-win64-test.exe tests/windows/rottr_win64_test.c
           head -c 2 tests/windows/rottr-win64-test.exe | od -An -tx1 | grep -q '4d 5a'
+          x86_64-w64-mingw32-objdump -f tests/windows/rottr-win64-test.exe \
+            | grep -q 'architecture: i386:x86-64'
+          x86_64-w64-mingw32-objdump -p tests/windows/rottr-win64-test.exe \
+            | grep -Eq 'VirtualAlloc|VirtualFree|VirtualProtect|VirtualQuery'
           ls -lh tests/windows/rottr-win64-test.exe
 
       - name: Import coverage report (roadmap step 45)
