@@ -3640,4 +3640,28 @@ extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFile
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+
+extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Return current thread ID
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(pthread_self());
+}
+
+extern "C" uint64_t host_SuspendThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_ResumeThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
 }  // namespace rottr
