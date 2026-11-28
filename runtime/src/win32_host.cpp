@@ -40,6 +40,26 @@ namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 
+// C3 exports defined at the end of this translation unit. They are referenced
+// by registerHostModules() above, so declare them here.
+extern "C" uint64_t host_VirtualLock(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_VirtualUnlock(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetWriteWatch(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ResetWriteWatch(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t);
+extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t);
+
 // ---- ntdll / kernelbase exports ----
 extern "C" uint64_t host_RtlCaptureContext(uint64_t rcx, uint64_t rdx, uint64_t r8,
                                            uint64_t r9, uint64_t a5, uint64_t a6,
@@ -1003,9 +1023,13 @@ extern "C" uint64_t host_VirtualProtect(uint64_t addr, uint64_t size,
                                        static_cast<uint32_t>(newProt), &old);
     if (result) x64DecodeInvalidateRange(addr, size);
     if (result && oldProtPtr) {
-        // Write old protection back to guest memory - not possible without
-        // guest memory context. Skip for now.
-        (void)oldProtPtr;
+        uint8_t* output = nullptr;
+        if (callbackMemoryRange(oldProtPtr, sizeof(uint32_t), true, output)) {
+            std::memcpy(output, &old, sizeof(old));
+        } else {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+            return 0;
+        }
     }
     return static_cast<uint64_t>(result);
 }
@@ -1014,10 +1038,21 @@ extern "C" uint64_t host_VirtualQuery(uint64_t addr, uint64_t bufferPtr,
                                       uint64_t length, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     rottr_mem_region_info info;
+    std::memset(&info, 0, sizeof(info));
     int result = rottr_VirtualQuery(reinterpret_cast<const void*>(addr), &info,
-                                     static_cast<size_t>(length));
-    // Write back to guest memory - not possible without guest context
-    (void)bufferPtr; (void)length;
+                                     sizeof(info));
+    if (bufferPtr == 0 || static_cast<size_t>(length) < sizeof(info)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    {
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(bufferPtr, sizeof(info), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+            return 0;
+        }
+        std::memcpy(output, &info, sizeof(info));
+    }
     return static_cast<uint64_t>(result);
 }
 
@@ -1601,16 +1636,28 @@ struct MappingEntry {
     size_t size = 0;
     bool writable = false;
     bool anonymous = false;
+    bool reserveView = false;   // SEC_RESERVE: views are guest reservations
+    std::string name;           // named section, lowercased
 };
 
 std::map<uint64_t, MappingEntry> g_mappings;
 std::mutex g_mappingsMutex;
 uint64_t g_nextMapping = 0x2000000;
+std::map<std::string, uint64_t> g_namedMappings;
+std::mutex g_namedMappingsMutex;
+
+std::string lowerAscii(std::string value) {
+    for (char& c : value) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return value;
+}
 
 struct ViewEntry {
     void* address = nullptr;
     size_t size = 0;
     uint64_t mapping = 0;
+    bool guestView = false;     // address is in the guest reservation
 };
 
 std::map<void*, ViewEntry> g_views;
@@ -1628,7 +1675,11 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
                 std::lock_guard<std::mutex> vlock(g_viewsMutex);
                 for (auto vit = g_views.begin(); vit != g_views.end();) {
                     if (vit->second.mapping == handle) {
-                        munmap(vit->second.address, vit->second.size);
+                        if (vit->second.guestView) {
+                            rottr_VirtualFree(vit->second.address, 0, ROTTR_MEM_RELEASE);
+                        } else {
+                            munmap(vit->second.address, vit->second.size);
+                        }
                         vit = g_views.erase(vit);
                     } else {
                         ++vit;
@@ -1636,6 +1687,12 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
                 }
             }
             if (mit->second.fd >= 0) close(mit->second.fd);
+            if (!mit->second.name.empty()) {
+                std::lock_guard<std::mutex> nlock(g_namedMappingsMutex);
+                auto nit = g_namedMappings.find(mit->second.name);
+                if (nit != g_namedMappings.end() && nit->second == handle)
+                    g_namedMappings.erase(nit);
+            }
             g_mappings.erase(mit);
             return 1;
         }
@@ -1938,13 +1995,20 @@ extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
 }
 
 // ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
-extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t protect,
-                                            uint64_t maxHigh, uint64_t maxLow,
-                                            uint64_t, uint64_t, uint64_t) {
+static uint64_t createFileMapping(uint64_t file, uint64_t protect,
+                                  uint64_t maxHigh, uint64_t maxLow,
+                                  const std::string& sectionName) {
     // PAGE_READWRITE=0x04, PAGE_WRITECOPY=0x08, PAGE_EXECUTE_READWRITE=0x40
     const bool writable = (protect & 0x04U) || (protect & 0x08U) || (protect & 0x40U);
     const uint64_t requested = (maxHigh << 32) | (maxLow & 0xffffffffULL);
     const bool anonymous = (file == 0 || file == static_cast<uint64_t>(-1));
+    const std::string name = lowerAscii(sectionName);
+
+    if (!name.empty()) {
+        std::lock_guard<std::mutex> lock(g_namedMappingsMutex);
+        auto it = g_namedMappings.find(name);
+        if (it != g_namedMappings.end()) return it->second;
+    }
 
     std::string path;
     if (!anonymous) {
@@ -1975,8 +2039,40 @@ extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t pr
     entry.size = size;
     entry.writable = writable;
     entry.anonymous = anonymous;
+    entry.reserveView = (protect & ROTTR_SEC_RESERVE) != 0;
+    entry.name = name;
     g_mappings.emplace(h, entry);
+    if (!name.empty()) {
+        std::lock_guard<std::mutex> nlock(g_namedMappingsMutex);
+        g_namedMappings[name] = h;
+    }
     return h;
+}
+
+extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t protect,
+                                            uint64_t maxHigh, uint64_t maxLow,
+                                            uint64_t name, uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name != 0 && !copyGuestString(name, sectionName)) return 0;
+    return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
+}
+
+extern "C" uint64_t host_CreateFileMappingW(uint64_t file, uint64_t, uint64_t protect,
+                                            uint64_t maxHigh, uint64_t maxLow,
+                                            uint64_t name, uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name != 0 && !copyGuestWideString(name, sectionName)) return 0;
+    return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
+}
+
+extern "C" uint64_t host_OpenFileMappingW(uint64_t, uint64_t, uint64_t name,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name == 0 || !copyGuestWideString(name, sectionName)) return 0;
+    std::lock_guard<std::mutex> lock(g_namedMappingsMutex);
+    auto it = g_namedMappings.find(lowerAscii(sectionName));
+    return it == g_namedMappings.end() ? 0 : it->second;
 }
 
 extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
@@ -1997,6 +2093,21 @@ extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
     if (offset >= entry.size) return 0;
     const size_t length = bytes ? static_cast<size_t>(bytes)
                                 : entry.size - static_cast<size_t>(offset);
+    if (entry.reserveView) {
+        /* SEC_RESERVE: the view is a guest reservation with no committed
+         * pages; the guest commits them later with VirtualAlloc. */
+        void* guest = rottr_VirtualAlloc(nullptr, length, ROTTR_MEM_RESERVE,
+                                         ROTTR_PAGE_NOACCESS);
+        if (guest == nullptr) return 0;
+        std::lock_guard<std::mutex> lock(g_viewsMutex);
+        ViewEntry view;
+        view.address = guest;
+        view.size = length;
+        view.mapping = mapping;
+        view.guestView = true;
+        g_views.emplace(guest, view);
+        return reinterpret_cast<uint64_t>(guest);
+    }
     const int prot = PROT_READ | (entry.writable ? PROT_WRITE : 0);
     void* addr = nullptr;
     if (entry.anonymous) {
@@ -2011,6 +2122,59 @@ extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
     return reinterpret_cast<uint64_t>(addr);
 }
 
+extern "C" uint64_t host_MapViewOfFileEx(uint64_t mapping, uint64_t access,
+                                         uint64_t offsetHigh, uint64_t offsetLow,
+                                         uint64_t bytes, uint64_t baseAddress,
+                                         uint64_t, uint64_t) {
+    if (baseAddress == 0) {
+        return host_MapViewOfFile(mapping, access, offsetHigh, offsetLow,
+                                  bytes, 0, 0, 0);
+    }
+    MappingEntry entry;
+    {
+        std::lock_guard<std::mutex> lock(g_mappingsMutex);
+        auto it = g_mappings.find(mapping);
+        if (it == g_mappings.end()) return 0;
+        entry = it->second;
+    }
+    if (!entry.reserveView) {
+        /* Win32 requires an exact 64 KB boundary for a fixed host view. */
+        if ((baseAddress & (ROTTR_ALLOC_GRANULARITY - 1)) != 0) return 0;
+    }
+    const uint64_t offset = (offsetHigh << 32) | (offsetLow & 0xffffffffULL);
+    const size_t length = bytes ? static_cast<size_t>(bytes)
+                                : entry.size - static_cast<size_t>(offset);
+    void* guest = rottr_VirtualAlloc(reinterpret_cast<void*>(baseAddress), length,
+                                     ROTTR_MEM_RESERVE, ROTTR_PAGE_NOACCESS);
+    if (guest != reinterpret_cast<void*>(baseAddress)) {
+        if (guest != nullptr)
+            rottr_VirtualFree(guest, 0, ROTTR_MEM_RELEASE);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    ViewEntry view;
+    view.address = guest;
+    view.size = length;
+    view.mapping = mapping;
+    view.guestView = true;
+    g_views.emplace(guest, view);
+    return baseAddress;
+}
+
+extern "C" uint64_t host_FlushViewOfFile(uint64_t address, uint64_t bytes,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    auto it = g_views.find(reinterpret_cast<void*>(address));
+    if (it == g_views.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (it->second.guestView) return 1;
+    const size_t length = bytes ? static_cast<size_t>(bytes) : it->second.size;
+    return msync(it->second.address, length, MS_SYNC) == 0 ? 1 : 0;
+}
+
 extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t) {
@@ -2018,7 +2182,11 @@ extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
     std::lock_guard<std::mutex> lock(g_viewsMutex);
     auto it = g_views.find(addr);
     if (it == g_views.end()) return 0;
-    munmap(addr, it->second.size);
+    if (it->second.guestView) {
+        rottr_VirtualFree(addr, 0, ROTTR_MEM_RELEASE);
+    } else {
+        munmap(addr, it->second.size);
+    }
     g_views.erase(it);
     return 1;
 }
@@ -2824,7 +2992,11 @@ void registerHostModules() {
         {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
         {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
         {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
+        {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
+        {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
         {"MapViewOfFile", reinterpret_cast<uint64_t>(&host_MapViewOfFile)},
+        {"MapViewOfFileEx", reinterpret_cast<uint64_t>(&host_MapViewOfFileEx)},
+        {"FlushViewOfFile", reinterpret_cast<uint64_t>(&host_FlushViewOfFile)},
         {"UnmapViewOfFile", reinterpret_cast<uint64_t>(&host_UnmapViewOfFile)},
         {"HeapAlloc", reinterpret_cast<uint64_t>(&host_HeapAlloc)},
         {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
@@ -2863,6 +3035,12 @@ void registerHostModules() {
         {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
         {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
         {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
+        {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
+        {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
+        {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},
+        {"ResetWriteWatch", reinterpret_cast<uint64_t>(&host_ResetWriteWatch)},
+        {"SetProcessWorkingSetSize", reinterpret_cast<uint64_t>(&host_SetProcessWorkingSetSize)},
+        {"GetLargePageMinimum", reinterpret_cast<uint64_t>(&host_GetLargePageMinimum)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
@@ -2902,6 +3080,7 @@ void registerHostModules() {
             {"NtQueryInformationProcess", reinterpret_cast<uint64_t>(&host_NtQueryInformationProcess)},
             {"NtQueryInformationThread", reinterpret_cast<uint64_t>(&host_NtQueryInformationThread)},
             {"NtQuerySystemInformation", reinterpret_cast<uint64_t>(&host_NtQuerySystemInformation)},
+            {"NtQueryVirtualMemory", reinterpret_cast<uint64_t>(&host_NtQueryVirtualMemory)},
             {"NtDelayExecution", reinterpret_cast<uint64_t>(&host_NtDelayExecution)},
             {"NtYieldExecution", reinterpret_cast<uint64_t>(&host_NtYieldExecution)},
             {"NtContinue", reinterpret_cast<uint64_t>(&host_NtContinue)},
@@ -3317,6 +3496,171 @@ extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
     auto it = g_handles.find(handle);
     if (it == g_handles.end()) return 0xC0000008;
     it->second.signaled = true;
+    return 0;
+}
+
+}  // namespace rottr
+
+// =====================================================================
+// C3: Virtual memory completeness
+// =====================================================================
+
+namespace rottr {
+
+extern "C" uint64_t host_VirtualLock(uint64_t address, uint64_t size,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t) {
+    // VirtualLock on Android: no-op success (pages cannot be locked into
+    // RAM, but Windows semantics treat the call as advisory).
+    (void)address; (void)size;
+    return 1;
+}
+
+extern "C" uint64_t host_VirtualUnlock(uint64_t address, uint64_t size,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t) {
+    // VirtualUnlock: no-op success.
+    (void)address; (void)size;
+    return 1;
+}
+
+extern "C" uint64_t host_GetWriteWatch(uint64_t flags, uint64_t address,
+                                       uint64_t size, uint64_t buffer,
+                                       uint64_t bufferSize, uint64_t countPtr,
+                                       uint64_t, uint64_t) {
+    rottr_guest_mem* memory = rottr_guest_default_mem();
+    uint8_t* countOut = nullptr;
+    uintptr_t guestBase = 0;
+    uintptr_t first = 0;
+    uintptr_t last = 0;
+    uint64_t pageCount = 0;
+    uint64_t dirtyPages = 0;
+    std::vector<uint8_t> bitmap;
+    std::vector<uint64_t> addresses;
+
+    if (memory == nullptr || countPtr == 0 || size == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 1;
+    }
+    if (!callbackMemoryRange(countPtr, sizeof(uint64_t), true, countOut)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+        return 1;
+    }
+    guestBase = reinterpret_cast<uintptr_t>(rottr_guest_base(memory));
+    if (address < guestBase || address - guestBase > rottr_guest_size(memory) ||
+        size > rottr_guest_size(memory) - (address - guestBase)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    pageCount = rottr_guest_size(memory) / ROTTR_GUEST_PAGE_SIZE;
+    bitmap.assign(static_cast<size_t>(pageCount), 0);
+    if (rottr_guest_get_write_bitmap(memory, bitmap.data(), bitmap.size()) < 0) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    first = (address - guestBase) / ROTTR_GUEST_PAGE_SIZE;
+    last = (address - guestBase + size - 1) / ROTTR_GUEST_PAGE_SIZE;
+    for (uintptr_t page = first; page <= last; ++page) {
+        if (page < bitmap.size() && bitmap[static_cast<size_t>(page)] != 0) {
+            ++dirtyPages;
+        }
+    }
+    if (buffer == 0 || bufferSize < sizeof(uint64_t)) {
+        std::memcpy(countOut, &dirtyPages, sizeof(dirtyPages));
+        return 0;
+    }
+    {
+        uint64_t capacity = 0;
+        std::memcpy(&capacity, countOut, sizeof(capacity));
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(buffer, bufferSize, true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        }
+        for (uintptr_t page = first; page <= last && addresses.size() < capacity; ++page) {
+            if (page < bitmap.size() && bitmap[static_cast<size_t>(page)] != 0) {
+                addresses.push_back(guestBase +
+                                    static_cast<uint64_t>(page) * ROTTR_GUEST_PAGE_SIZE);
+            }
+        }
+        if (!addresses.empty()) {
+            const size_t bytes = addresses.size() * sizeof(uint64_t);
+            if (bytes > static_cast<size_t>(bufferSize)) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 1;
+            }
+            std::memcpy(output, addresses.data(), bytes);
+        }
+        dirtyPages = static_cast<uint64_t>(addresses.size());
+        std::memcpy(countOut, &dirtyPages, sizeof(dirtyPages));
+    }
+    if (flags & 0x1ULL) { // WRITE_WATCH_FLAG_RESET
+        (void)rottr_guest_clear_write_range(memory, static_cast<uintptr_t>(address),
+                                            static_cast<size_t>(size));
+    }
+    return 0;
+}
+
+extern "C" uint64_t host_ResetWriteWatch(uint64_t address, uint64_t size,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    rottr_guest_mem* memory = rottr_guest_default_mem();
+    if (memory == nullptr) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOT_ENOUGH_MEMORY
+        return 1;
+    }
+    if (rottr_guest_clear_write_range(memory, static_cast<uintptr_t>(address),
+                                      static_cast<size_t>(size)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t address,
+                                             uint64_t informationClass,
+                                             uint64_t buffer, uint64_t length,
+                                             uint64_t returnLength,
+                                             uint64_t, uint64_t) {
+    rottr_mem_region_info info;
+    uint8_t* output = nullptr;
+    uint8_t* written = nullptr;
+
+    if (informationClass != 0 || buffer == 0 ||
+        static_cast<size_t>(length) < sizeof(info)) { // MemoryBasicInformation
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // STATUS_INVALID_PARAMETER
+        return 0xc000000dULL;
+    }
+    std::memset(&info, 0, sizeof(info));
+    rottr_VirtualQuery(reinterpret_cast<const void*>(address), &info, sizeof(info));
+    if (!callbackMemoryRange(buffer, sizeof(info), true, output)) {
+        return 0xc000000dULL;
+    }
+    std::memcpy(output, &info, sizeof(info));
+    if (returnLength != 0 && callbackMemoryRange(returnLength, sizeof(uint64_t), true, written)) {
+        const uint64_t size = sizeof(info);
+        std::memcpy(written, &size, sizeof(size));
+    }
+    return 0; // STATUS_SUCCESS
+}
+
+extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t process,
+                                                  uint64_t minSize,
+                                                  uint64_t maxSize,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t) {
+    // No-op success: Android does not expose working set controls.
+    (void)process; (void)minSize; (void)maxSize;
+    return 1;
+}
+
+extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    // Large pages are not supported on Android; return 0 as the documented
+    // failure code (GetLastError = ERROR_NOT_SUPPORTED = 50).
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 

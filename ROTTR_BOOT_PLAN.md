@@ -376,7 +376,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B11 | BLOCKED(requires page cache and fast paths; deferred to H1) | | |
 | C1 | DONE-CODE | | API-set resolver maps api-ms-win-crt-* to ucrtbase.dll, api-ms-win-core-*, ext-ms-win-* and related stubs to kernel32/kernelbase/user32/gdi32/advapi32/shlwapi/shell32/version/ws2_32. Aliasing retries import resolution under the real module name so api-ms-win imports bind to host implementations. |
 | C2 | DONE-CODE | | ntdll.dll exports: RtlCaptureContext/LookupFunctionEntry/VirtualUnwind/UnwindEx/AddFunctionTable/DeleteFunctionTable/CaptureStackBackTrace/GetVersion/InitUnicodeString/AllocateHeap/FreeHeap/ReAllocateHeap/SizeHeap/EnterCriticalSection/LeaveCriticalSection/TryEnterCriticalSection/InitializeSListHead/InterlockedPushEntrySList/InterlockedPopEntrySList/FlushSList plus NtQueryInformationProcess/Thread/SystemInformation/NtDelayExecution/NtYieldExecution/NtContinue/NtRaiseException/NtTerminateProcess/NtClose/NtWaitForSingleObject/NtSetEvent. kernelbase.dll registered as alias module. |
-| C3 | TODO | | |
+| C3 | DONE-CODE | | Sparse 16 GB guest reservation (MAP_NORESERVE, 4 GB fallback), top-down and bottom-up allocation, partial MEM_COMMIT inside a reservation, MEM_RESET, PAGE_GUARD one-shot tracking, VirtualLock/Unlock, GetWriteWatch/ResetWriteWatch with per-page dirty bits, NtQueryVirtualMemory and VirtualQuery write-back, VirtualProtect old-protection write-back, anonymous/named sections with SEC_RESERVE guest views, MapViewOfFileEx/FlushViewOfFile, working-set no-op and large-page failure with ERROR_NOT_SUPPORTED. Exports registered in kernel32.dll and ntdll.dll. |
 | C4 | TODO | | |
 | C5 | TODO | | |
 | C6 | TODO | | |

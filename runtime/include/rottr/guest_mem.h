@@ -14,8 +14,12 @@ extern "C" {
  * to this size. */
 #define ROTTR_ALLOC_GRANULARITY 65536u
 
-/* Default size of the reserved guest address space. */
-#define ROTTR_GUEST_DEFAULT_RANGE_SIZE (1ull << 32) /* 4 GB */
+/* Default size of the reserved guest address space. The reservation is
+ * sparse (PROT_NONE | MAP_NORESERVE), so 16 GB costs only the page tables
+ * that are actually touched. A 4 GB fallback is used on hosts that refuse
+ * the larger sparse mapping. */
+#define ROTTR_GUEST_DEFAULT_RANGE_SIZE (16ull << 30) /* 16 GB */
+#define ROTTR_GUEST_FALLBACK_RANGE_SIZE (1ull << 32) /* 4 GB */
 
 /* Page permission bits. Tracked in software so 4 KB granularity is enforced
  * even on hosts with 16 KB pages (mprotect can only act on whole host
@@ -112,6 +116,9 @@ int rottr_guest_write(rottr_guest_mem *mem, uintptr_t addr, const void *src,
 #define ROTTR_MEM_RESERVE      0x2000u
 #define ROTTR_MEM_DECOMMIT     0x4000u
 #define ROTTR_MEM_RELEASE      0x8000u
+#define ROTTR_MEM_RESET        0x80000u
+#define ROTTR_MEM_TOP_DOWN     0x100000u
+#define ROTTR_SEC_RESERVE      0x8000000u
 
 #define ROTTR_PAGE_NOACCESS          0x01u
 #define ROTTR_PAGE_READONLY          0x02u
@@ -121,6 +128,7 @@ int rottr_guest_write(rottr_guest_mem *mem, uintptr_t addr, const void *src,
 #define ROTTR_PAGE_EXECUTE_READ      0x20u
 #define ROTTR_PAGE_EXECUTE_READWRITE 0x40u
 #define ROTTR_PAGE_EXECUTE_WRITECOPY 0x80u
+#define ROTTR_PAGE_GUARD              0x100u
 
 /* Windows-style error codes, matching GetLastError semantics. */
 #define ROTTR_ERROR_SUCCESS             0u
@@ -142,6 +150,37 @@ int rottr_VirtualQuery(const void *addr, rottr_mem_region_info *buffer,
 
 uint32_t rottr_GetLastError(void);
 void rottr_SetLastError(uint32_t error);
+
+/* ---- C3: write watch, guard pages and large reservations ---- */
+
+/* Record [addr, addr+size) as written for GetWriteWatch accounting. Returns
+ * 0 on success, -1 when the range is not a committed guest range. */
+int rottr_guest_mark_written(rottr_guest_mem *mem, uintptr_t addr, size_t size);
+
+/* Copy the one-byte-per-page dirty bitmap into a host buffer. Returns the
+ * number of bytes copied, or -1 when the buffer is too small. */
+int rottr_guest_get_write_bitmap(rottr_guest_mem *mem, uint8_t *hostBuffer,
+                                 size_t bufferSize);
+
+/* Clear all write-watch dirty bits. */
+void rottr_guest_clear_write_bitmap(rottr_guest_mem *mem);
+
+/* Clear write-watch dirty bits only inside [addr, addr+size). */
+int rottr_guest_clear_write_range(rottr_guest_mem *mem, uintptr_t addr,
+                                  size_t size);
+
+/* Consume a one-shot guard page: clear PAGE_GUARD on the pages touched and
+ * return 1 if any guard page was hit, 0 otherwise. The address of the last
+ * guard hit is kept for the guest exception dispatcher. */
+int rottr_guest_take_guard(rottr_guest_mem *mem, uintptr_t addr, size_t size);
+uintptr_t rottr_guest_last_guard_address(void);
+void rottr_guest_clear_last_guard(void);
+
+/* Reserve additional sparse guest address space (MAP_NORESERVE). */
+rottr_guest_mem *rottr_guest_reserve_sparse(size_t size);
+
+/* Size in bytes of a guest reservation. */
+size_t rottr_guest_size(const rottr_guest_mem *mem);
 
 #ifdef __cplusplus
 }

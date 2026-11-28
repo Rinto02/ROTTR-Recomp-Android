@@ -9,15 +9,25 @@
 /* Maximum number of tracked sub-regions inside one reservation. */
 #define ROTTR_MAX_REGIONS 4096
 
+/* Internal permission bit for one-shot PAGE_GUARD pages. It is deliberately
+ * outside the Windows PAGE_* bit space and never stored in a region's
+ * public Protect field. */
+#define ROTTR_MEM_GUARD_INTERNAL 0x08u
+
 struct rottr_guest_mem {
     void *base;                 /* mmap'd host address of the reservation */
     size_t size;                /* reservation size in bytes */
     size_t page_count;          /* size / ROTTR_GUEST_PAGE_SIZE */
     uint8_t *state;             /* per 4 KB page: committed or not */
     uint8_t *prot;              /* per 4 KB page: permission bits */
+    uint8_t *dirty;             /* per 4 KB page: GetWriteWatch dirty bit */
     rottr_mem_region_info regions[ROTTR_MAX_REGIONS];
     size_t region_count;
 };
+
+/* Address of the most recently consumed guard page. The guest exception
+ * dispatcher reads this to build EXCEPTION_RECORD.ExceptionInformation[1]. */
+static uintptr_t g_lastGuardAddress;
 
 static size_t host_page_size(void)
 {
@@ -82,7 +92,7 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
     {
         const size_t raw_size = size + ROTTR_ALLOC_GRANULARITY;
         void *raw = mmap(NULL, raw_size, PROT_NONE,
-                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         uintptr_t aligned;
         if (raw == MAP_FAILED) {
             free(mem);
@@ -102,10 +112,12 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
     }
     mem->state = calloc(page_count, sizeof(*mem->state));
     mem->prot = calloc(page_count, sizeof(*mem->prot));
-    if (mem->state == NULL || mem->prot == NULL) {
+    mem->dirty = calloc(page_count, sizeof(*mem->dirty));
+    if (mem->state == NULL || mem->prot == NULL || mem->dirty == NULL) {
         munmap(mem->base, size);
         free(mem->state);
         free(mem->prot);
+        free(mem->dirty);
         free(mem);
         return NULL;
     }
@@ -124,6 +136,7 @@ void rottr_guest_release(rottr_guest_mem *mem)
     }
     free(mem->state);
     free(mem->prot);
+    free(mem->dirty);
     free(mem);
 }
 
@@ -155,6 +168,11 @@ static size_t align_up64k(size_t size)
 {
     return (size + ROTTR_ALLOC_GRANULARITY - 1) &
            ~(ROTTR_ALLOC_GRANULARITY - 1);
+}
+
+static uintptr_t align_down64k(uintptr_t value)
+{
+    return value & ~(uintptr_t)(ROTTR_ALLOC_GRANULARITY - 1);
 }
 
 void *rottr_guest_reserve_region(rottr_guest_mem *mem, void *addr, size_t size)
@@ -315,7 +333,8 @@ int rottr_guest_protect_pages(rottr_guest_mem *mem, uintptr_t addr,
 {
     size_t first, last, i;
 
-    if (prot & ~(ROTTR_MEM_READ | ROTTR_MEM_WRITE | ROTTR_MEM_EXEC)) {
+    if (prot & ~(ROTTR_MEM_READ | ROTTR_MEM_WRITE | ROTTR_MEM_EXEC |
+                 ROTTR_MEM_GUARD_INTERNAL)) {
         return -1;
     }
     if (check_range(mem, addr, size, &first, &last) != 0) {
@@ -355,6 +374,16 @@ int rottr_guest_check(rottr_guest_mem *mem, uintptr_t addr, size_t size,
         return 0;
     }
     for (i = first; i <= last; i++) {
+        if (mem->prot[i] & ROTTR_MEM_GUARD_INTERNAL) {
+            /* One-shot guard page: record the fault address, clear the guard
+             * bit and make the page accessible again. The guest exception
+             * dispatcher consumes g_lastGuardAddress; stack-growth code calls
+             * rottr_guest_commit_pages for the pages below the fault. */
+            g_lastGuardAddress = (uintptr_t)mem->base +
+                                 (uintptr_t)i * ROTTR_GUEST_PAGE_SIZE;
+            mem->prot[i] &= (uint8_t)~ROTTR_MEM_GUARD_INTERNAL;
+            apply_mprotect(mem, i, i, mem->prot[i]);
+        }
         if (mem->state[i] != ROTTR_REGION_COMMITTED ||
             (mem->prot[i] & prot) != prot) {
             return 0;
@@ -363,6 +392,98 @@ int rottr_guest_check(rottr_guest_mem *mem, uintptr_t addr, size_t size,
     result->host = (void *)((uintptr_t)mem->base + (addr - (uintptr_t)mem->base));
     result->ok = 1;
     return 1;
+}
+
+int rottr_guest_mark_written(rottr_guest_mem *mem, uintptr_t addr, size_t size)
+{
+    size_t first, last, i;
+
+    if (check_range(mem, addr, size, &first, &last) != 0) {
+        return -1;
+    }
+    for (i = first; i <= last; i++) {
+        if (mem->state[i] == ROTTR_REGION_COMMITTED) {
+            mem->dirty[i] = 1;
+        }
+    }
+    return 0;
+}
+
+int rottr_guest_get_write_bitmap(rottr_guest_mem *mem, uint8_t *hostBuffer,
+                                 size_t bufferSize)
+{
+    size_t bytes;
+
+    if (mem == NULL || hostBuffer == NULL) {
+        return -1;
+    }
+    bytes = mem->page_count;
+    if (bufferSize < bytes) {
+        bytes = bufferSize;
+    }
+    memcpy(hostBuffer, mem->dirty, bytes);
+    return (int)bytes;
+}
+
+void rottr_guest_clear_write_bitmap(rottr_guest_mem *mem)
+{
+    if (mem != NULL && mem->dirty != NULL) {
+        memset(mem->dirty, 0, mem->page_count);
+    }
+}
+
+int rottr_guest_clear_write_range(rottr_guest_mem *mem, uintptr_t addr,
+                                  size_t size)
+{
+    size_t first, last, i;
+
+    if (check_range(mem, addr, size, &first, &last) != 0) {
+        return -1;
+    }
+    for (i = first; i <= last; i++) {
+        mem->dirty[i] = 0;
+    }
+    return 0;
+}
+
+int rottr_guest_take_guard(rottr_guest_mem *mem, uintptr_t addr, size_t size)
+{
+    size_t first, last, i;
+    int hit = 0;
+
+    if (check_range(mem, addr, size, &first, &last) != 0) {
+        return 0;
+    }
+    for (i = first; i <= last; i++) {
+        if (mem->prot[i] & ROTTR_MEM_GUARD_INTERNAL) {
+            g_lastGuardAddress = (uintptr_t)mem->base +
+                                 (uintptr_t)i * ROTTR_GUEST_PAGE_SIZE;
+            mem->prot[i] &= (uint8_t)~ROTTR_MEM_GUARD_INTERNAL;
+            apply_mprotect(mem, i, i, mem->prot[i]);
+            hit = 1;
+        }
+    }
+    return hit;
+}
+
+uintptr_t rottr_guest_last_guard_address(void)
+{
+    return g_lastGuardAddress;
+}
+
+void rottr_guest_clear_last_guard(void)
+{
+    g_lastGuardAddress = 0;
+}
+
+rottr_guest_mem *rottr_guest_reserve_sparse(size_t size)
+{
+    return rottr_guest_reserve(size);
+}
+
+size_t rottr_guest_size(const rottr_guest_mem *mem)
+{
+    return mem == NULL ? 0 : mem->size;
 }
 
 int rottr_guest_read(rottr_guest_mem *mem, uintptr_t addr, void *dst,
@@ -384,6 +505,7 @@ int rottr_guest_write(rottr_guest_mem *mem, uintptr_t addr, const void *src,
         return -1;
     }
     memcpy(r.host, src, size);
+    (void)rottr_guest_mark_written(mem, addr, size);
     return 0;
 }
 
@@ -396,6 +518,9 @@ rottr_guest_mem *rottr_guest_default_mem(void)
 {
     if (g_default_mem == NULL) {
         g_default_mem = rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE);
+        if (g_default_mem == NULL) {
+            g_default_mem = rottr_guest_reserve(ROTTR_GUEST_FALLBACK_RANGE_SIZE);
+        }
     }
     return g_default_mem;
 }
@@ -412,29 +537,44 @@ void rottr_SetLastError(uint32_t error)
 
 static uint32_t map_prot_in(uint32_t prot)
 {
-    switch (prot) {
-    case ROTTR_PAGE_NOACCESS:          return ROTTR_MEM_NONE;
-    case ROTTR_PAGE_READONLY:          return ROTTR_MEM_READ;
-    case ROTTR_PAGE_READWRITE:         return ROTTR_MEM_READ | ROTTR_MEM_WRITE;
-    case ROTTR_PAGE_WRITECOPY:         return ROTTR_MEM_READ | ROTTR_MEM_WRITE;
-    case ROTTR_PAGE_EXECUTE:           return ROTTR_MEM_EXEC;
-    case ROTTR_PAGE_EXECUTE_READ:      return ROTTR_MEM_EXEC | ROTTR_MEM_READ;
-    case ROTTR_PAGE_EXECUTE_READWRITE: return ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE;
-    case ROTTR_PAGE_EXECUTE_WRITECOPY: return ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE;
+    uint32_t base;
+    uint32_t result;
+
+    if (prot & ~((ROTTR_PAGE_EXECUTE_WRITECOPY | ROTTR_PAGE_GUARD))) {
+        /* Reject bits outside the valid Windows page-protection set. */
+        return 0x80000000u;
+    }
+    base = prot & (uint32_t)~ROTTR_PAGE_GUARD;
+    switch (base) {
+    case ROTTR_PAGE_NOACCESS:          result = ROTTR_MEM_NONE; break;
+    case ROTTR_PAGE_READONLY:          result = ROTTR_MEM_READ; break;
+    case ROTTR_PAGE_READWRITE:         result = ROTTR_MEM_READ | ROTTR_MEM_WRITE; break;
+    case ROTTR_PAGE_WRITECOPY:         result = ROTTR_MEM_READ | ROTTR_MEM_WRITE; break;
+    case ROTTR_PAGE_EXECUTE:           result = ROTTR_MEM_EXEC; break;
+    case ROTTR_PAGE_EXECUTE_READ:      result = ROTTR_MEM_EXEC | ROTTR_MEM_READ; break;
+    case ROTTR_PAGE_EXECUTE_READWRITE: result = ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE; break;
+    case ROTTR_PAGE_EXECUTE_WRITECOPY: result = ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE; break;
     default:                           return 0x80000000u; /* invalid marker */
     }
+    if (prot & ROTTR_PAGE_GUARD) {
+        result |= ROTTR_MEM_GUARD_INTERNAL;
+    }
+    return result;
 }
 
 static uint32_t map_prot_out(uint32_t prot)
 {
-    if (prot == ROTTR_MEM_NONE) return ROTTR_PAGE_NOACCESS;
-    if (prot == ROTTR_MEM_READ) return ROTTR_PAGE_READONLY;
-    if (prot == (ROTTR_MEM_READ | ROTTR_MEM_WRITE)) return ROTTR_PAGE_READWRITE;
-    if (prot == ROTTR_MEM_EXEC) return ROTTR_PAGE_EXECUTE;
-    if (prot == (ROTTR_MEM_EXEC | ROTTR_MEM_READ)) return ROTTR_PAGE_EXECUTE_READ;
-    if (prot == (ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE))
-        return ROTTR_PAGE_EXECUTE_READWRITE;
-    return ROTTR_PAGE_READWRITE;
+    uint32_t guard = (prot & ROTTR_MEM_GUARD_INTERNAL) ? ROTTR_PAGE_GUARD : 0u;
+    uint32_t base = prot & (uint32_t)~ROTTR_MEM_GUARD_INTERNAL;
+
+    if (base == ROTTR_MEM_NONE) return ROTTR_PAGE_NOACCESS | guard;
+    if (base == ROTTR_MEM_READ) return ROTTR_PAGE_READONLY | guard;
+    if (base == (ROTTR_MEM_READ | ROTTR_MEM_WRITE)) return ROTTR_PAGE_READWRITE | guard;
+    if (base == ROTTR_MEM_EXEC) return ROTTR_PAGE_EXECUTE | guard;
+    if (base == (ROTTR_MEM_EXEC | ROTTR_MEM_READ)) return ROTTR_PAGE_EXECUTE_READ | guard;
+    if (base == (ROTTR_MEM_EXEC | ROTTR_MEM_READ | ROTTR_MEM_WRITE))
+        return ROTTR_PAGE_EXECUTE_READWRITE | guard;
+    return ROTTR_PAGE_READWRITE | guard;
 }
 
 void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
@@ -461,6 +601,25 @@ void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
         rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    /* MEM_RESET does not allocate anything: it promises that the contents of
+     * committed pages are no longer important. The pages stay committed. */
+    if (flAllocationType & ROTTR_MEM_RESET) {
+        size_t first, last;
+        if ((flAllocationType & (ROTTR_MEM_RESERVE | ROTTR_MEM_COMMIT)) != 0 ||
+            addr == NULL ||
+            check_range(mem, (uintptr_t)addr, size, &first, &last) != 0) {
+            rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+        for (; first <= last; first++) {
+            if (mem->state[first] != ROTTR_REGION_COMMITTED) {
+                rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
+        }
+        rottr_SetLastError(ROTTR_ERROR_SUCCESS);
+        return addr;
+    }
     reserve = (flAllocationType & ROTTR_MEM_RESERVE) != 0;
     commit = (flAllocationType & ROTTR_MEM_COMMIT) != 0;
     if (!reserve && !commit) {
@@ -473,24 +632,94 @@ void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
         return NULL;
     }
     alloc_size = align_up64k(size);
+    if (alloc_size == 0 || alloc_size < size) {
+        rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (alloc_size > mem->size) {
+        rottr_SetLastError(ROTTR_ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     if (addr != NULL) {
         region_base = (uintptr_t)addr;
+    } else if (flAllocationType & ROTTR_MEM_TOP_DOWN) {
+        /* Top-down: start at the highest 64 KB boundary that fits and step
+         * below any region that overlaps the candidate. */
+        uintptr_t candidate = align_down64k((uintptr_t)mem->size - alloc_size);
+        int searching = 1;
+        while (searching) {
+            size_t i;
+            searching = 0;
+            for (i = 0; i < mem->region_count; i++) {
+                uintptr_t rb = (uintptr_t)mem->regions[i].BaseAddress -
+                               (uintptr_t)mem->base;
+                uintptr_t re = rb + mem->regions[i].RegionSize;
+                if (candidate < re && rb < candidate + alloc_size) {
+                    if (rb < alloc_size) {
+                        rottr_SetLastError(ROTTR_ERROR_NOT_ENOUGH_MEMORY);
+                        return NULL;
+                    }
+                    candidate = align_down64k(rb - alloc_size);
+                    searching = 1;
+                    break;
+                }
+            }
+        }
+        region_base = candidate + (uintptr_t)mem->base;
     } else {
-        uintptr_t last_end = mem->region_count == 0
-                                 ? 0
-                                 : (uintptr_t)mem->regions
-                                       [mem->region_count - 1]
-                                       .BaseAddress -
-                                         (uintptr_t)mem->base
-                                     + mem->regions[mem->region_count - 1]
-                                         .RegionSize;
-        region_base = align_up64k(last_end) + (uintptr_t)mem->base;
+        /* Bottom-up first fit, scanning every gap so releases and top-down
+         * allocations do not leave permanent holes. */
+        uintptr_t candidate = 0;
+        int searching = 1;
+        while (searching) {
+            size_t i;
+            searching = 0;
+            for (i = 0; i < mem->region_count; i++) {
+                uintptr_t rb = (uintptr_t)mem->regions[i].BaseAddress -
+                               (uintptr_t)mem->base;
+                uintptr_t re = rb + mem->regions[i].RegionSize;
+                if (candidate < re && rb < candidate + alloc_size) {
+                    candidate = align_up64k((size_t)re);
+                    searching = 1;
+                    break;
+                }
+            }
+        }
+        region_base = candidate + (uintptr_t)mem->base;
     }
     {
         uintptr_t offset = region_base - (uintptr_t)mem->base;
         if (offset > mem->size || alloc_size > mem->size - offset) {
             rottr_SetLastError(ROTTR_ERROR_NOT_ENOUGH_MEMORY);
             return NULL;
+        }
+    }
+    {
+        /* Partial commit inside an existing reservation: Windows permits
+         * MEM_COMMIT of any page-aligned sub-range of a reserved region. */
+        int inside = find_region(mem, region_base);
+        if (!reserve && commit && inside >= 0) {
+            uintptr_t rb = (uintptr_t)mem->regions[inside].BaseAddress;
+            uintptr_t re = rb + mem->regions[inside].RegionSize;
+            if (region_base >= rb && size <= re - region_base &&
+                (region_base & (ROTTR_GUEST_PAGE_SIZE - 1)) == 0 &&
+                (size & (ROTTR_GUEST_PAGE_SIZE - 1)) == 0) {
+                uintptr_t off = region_base - (uintptr_t)mem->base;
+                size_t first = off / ROTTR_GUEST_PAGE_SIZE;
+                size_t last = first + size / ROTTR_GUEST_PAGE_SIZE - 1;
+                size_t i;
+                for (i = first; i <= last; i++) {
+                    mem->state[i] = ROTTR_REGION_COMMITTED;
+                    if (mem->prot[i] == ROTTR_MEM_NONE) {
+                        mem->prot[i] = (uint8_t)prot;
+                    }
+                }
+                apply_mprotect(mem, first, last, ROTTR_MEM_READ | ROTTR_MEM_WRITE);
+                memset((void *)((uintptr_t)mem->base + off), 0, size);
+                apply_mprotect(mem, first, last, prot);
+                rottr_SetLastError(ROTTR_ERROR_SUCCESS);
+                return (void *)region_base;
+            }
         }
     }
     {
