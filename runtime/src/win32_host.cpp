@@ -1,7 +1,6 @@
 // Host implementations of Windows API functions callable from guest code
 // via the x64 call bridge. These run on the host and follow the HostProc
 // signature: (rcx, rdx, r8, r9, a5, a6, a7, a8) -> rax.
-
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/pe_loader.h"
@@ -34,12 +33,9 @@
 #include <cerrno>
 #include <cctype>
 #include <ctime>
-
 namespace rottr {
-
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
-
 // C3 exports defined at the end of this translation unit. They are referenced
 // by registerHostModules() above, so declare them here.
 extern "C" uint64_t host_VirtualLock(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -59,12 +55,10 @@ extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t);
-
 // ---- ntdll / kernelbase exports ----
 extern "C" uint64_t host_RtlCaptureContext(uint64_t rcx, uint64_t rdx, uint64_t r8,
                                            uint64_t r9, uint64_t a5, uint64_t a6,
                                            uint64_t a7, uint64_t a8);
-
 struct EventEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
@@ -74,9 +68,7 @@ extern std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
 extern std::mutex g_semaphoresMutex;
 extern std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
 extern std::mutex g_srwLocksMutex;
-
 namespace {
-
 // ---- Minimal handle table ----
 struct HandleEntry {
     uint64_t type;
@@ -90,7 +82,6 @@ struct HandleEntry {
     uint64_t offset = 0;      // current file offset
     std::string path;         // file path for handles backed by a file
 };
-
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
@@ -99,7 +90,6 @@ std::mutex g_guestModuleRegistryMutex;
 std::map<uint32_t, pthread_key_t> g_tlsKeys;
 std::mutex g_tlsKeysMutex;
 uint32_t g_nextTlsIndex = 1;
-
 uint64_t allocHandle(uint64_t type) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     uint64_t h = g_nextHandle += 4;
@@ -108,7 +98,6 @@ uint64_t allocHandle(uint64_t type) {
     g_handles.emplace(h, std::move(entry));
     return h;
 }
-
 uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
                          bool writable) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -124,24 +113,20 @@ uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
     g_handles.emplace(h, std::move(entry));
     return h;
 }
-
 [[maybe_unused]] HandleEntry* findHandle(uint64_t h) {
     auto it = g_handles.find(h);
     return it == g_handles.end() ? nullptr : &it->second;
 }
-
 PeModuleRegistry* activeGuestModuleRegistry() {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     return g_guestModuleRegistry;
 }
-
 bool initializeLoadedGuestModule(PeModuleRegistry* registry, PeImage* image) {
     rottr_cpu* cpu = activeGuestCpu();
     const X64GuestMemory* memory = activeGuestMemory();
     return registry != nullptr && cpu != nullptr && memory != nullptr &&
            registry->initializeModule(image, *cpu, *memory, false);
 }
-
 bool copyWidePath(uint64_t pathAddress, std::string& path) {
     if (pathAddress == 0 || !copyGuestWideString(pathAddress, path)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
@@ -149,7 +134,6 @@ bool copyWidePath(uint64_t pathAddress, std::string& path) {
     }
     return true;
 }
-
 uint32_t win32FileError(int error) {
     switch (error) {
         case ENOENT: return 2;  // ERROR_FILE_NOT_FOUND
@@ -163,7 +147,6 @@ uint32_t win32FileError(int error) {
         default: return 1;      // ERROR_INVALID_FUNCTION
     }
 }
-
 bool guestRange(uint64_t address, size_t length, bool write, uint8_t*& result) {
     const X64GuestMemory* memory = activeGuestMemory();
     if (memory == nullptr || memory->data == nullptr ||
@@ -176,7 +159,6 @@ bool guestRange(uint64_t address, size_t length, bool write, uint8_t*& result) {
     result = memory->data + static_cast<size_t>(offset);
     return true;
 }
-
 bool callbackMemoryRange(uint64_t address, size_t length, bool write,
                          uint8_t*& result) {
     if (activeGuestMemory() != nullptr)
@@ -185,7 +167,6 @@ bool callbackMemoryRange(uint64_t address, size_t length, bool write,
     result = reinterpret_cast<uint8_t*>(address);
     return true;
 }
-
 bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
     const X64GuestMemory* memory = activeGuestMemory();
     if (memory == nullptr || memory->data == nullptr || address < memory->base)
@@ -210,7 +191,6 @@ bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
     }
     return false;
 }
-
 bool readGuestInput(uint64_t address, uint64_t rawCount, uint32_t unitSize,
                     std::vector<uint8_t>& bytes) {
     size_t length = 0;
@@ -229,14 +209,12 @@ bool readGuestInput(uint64_t address, uint64_t rawCount, uint32_t unitSize,
     bytes.assign(source, source + length);
     return true;
 }
-
 constexpr std::array<uint16_t, 32> kWindows1252Extended = {
     0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
     0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
     0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
     0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
 };
-
 bool decodeUtf8(const std::vector<uint8_t>& bytes, std::vector<uint32_t>& codePoints,
                 bool strict) {
     for (size_t i = 0; i < bytes.size();) {
@@ -284,7 +262,6 @@ bool decodeUtf8(const std::vector<uint8_t>& bytes, std::vector<uint32_t>& codePo
     }
     return true;
 }
-
 void decode1252(const std::vector<uint8_t>& bytes,
                 std::vector<uint32_t>& codePoints) {
     for (uint8_t byte : bytes) {
@@ -293,7 +270,6 @@ void decode1252(const std::vector<uint8_t>& bytes,
         codePoints.push_back(point);
     }
 }
-
 void appendUtf16(uint32_t point, std::vector<uint16_t>& output) {
     if (point <= 0xffffU) {
         output.push_back(static_cast<uint16_t>(point));
@@ -303,7 +279,6 @@ void appendUtf16(uint32_t point, std::vector<uint16_t>& output) {
     output.push_back(static_cast<uint16_t>(0xd800U | (point >> 10U)));
     output.push_back(static_cast<uint16_t>(0xdc00U | (point & 0x3ffU)));
 }
-
 bool decodeUtf16(const std::vector<uint8_t>& bytes,
                  std::vector<uint32_t>& codePoints, bool strict) {
     if (bytes.size() % sizeof(uint16_t) != 0) return false;
@@ -331,7 +306,6 @@ bool decodeUtf16(const std::vector<uint8_t>& bytes,
     }
     return true;
 }
-
 void appendUtf8(uint32_t point, std::vector<uint8_t>& output) {
     if (point <= 0x7fU) {
         output.push_back(static_cast<uint8_t>(point));
@@ -349,7 +323,6 @@ void appendUtf8(uint32_t point, std::vector<uint8_t>& output) {
         output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
     }
 }
-
 bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
     if (point <= 0x7fU || (point >= 0xa0U && point <= 0xffU)) {
         result = static_cast<uint8_t>(point);
@@ -365,12 +338,10 @@ bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
     return false;
 }
 }  // namespace
-
 void setGuestModuleRegistry(PeModuleRegistry* registry) {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     g_guestModuleRegistry = registry;
 }
-
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
         const X64GuestMemory& memory) {
@@ -380,7 +351,6 @@ std::string describeUnimplementedImportTrap(
         if (image == nullptr) continue;
         const std::string import = image->missingImportAt(address);
         if (import.empty()) continue;
-
         std::array<uint64_t, 8> arguments = {
             cpu.gpr[1], cpu.gpr[2], cpu.gpr[9], cpu.gpr[10], 0, 0, 0, 0,
         };
@@ -412,7 +382,6 @@ std::string describeUnimplementedImportTrap(
     }
     return {};
 }
-
 // ---- Critical sections ----
 struct CriticalSectionEntry {
     pthread_mutex_t native{};
@@ -420,15 +389,12 @@ struct CriticalSectionEntry {
     pthread_t owner{};
     unsigned recursion = 0;
     bool initialized = false;
-
     ~CriticalSectionEntry() {
         if (initialized) pthread_mutex_destroy(&native);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<CriticalSectionEntry>> g_criticalSections;
 std::mutex g_criticalSectionsMutex;
-
 // ---- Slim reader/writer locks ----
 struct SrwLockEntry {
     pthread_rwlock_t native{};
@@ -437,17 +403,13 @@ struct SrwLockEntry {
     bool exclusiveHeld = false;
     std::vector<std::pair<pthread_t, unsigned>> sharedOwners;
     bool initialized = false;
-
     ~SrwLockEntry() {
         if (initialized) pthread_rwlock_destroy(&native);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
 std::mutex g_srwLocksMutex;
-
 namespace {
-
 std::shared_ptr<SrwLockEntry> getSrwLock(uint64_t address) {
     if (address == 0) return {};
     std::lock_guard<std::mutex> lock(g_srwLocksMutex);
@@ -463,7 +425,6 @@ std::shared_ptr<SrwLockEntry> getSrwLock(uint64_t address) {
     }
     return entry;
 }
-
 bool addSharedOwner(SrwLockEntry& entry, pthread_t owner) {
     std::lock_guard<std::mutex> lock(entry.stateMutex);
     for (auto& current : entry.sharedOwners) {
@@ -475,7 +436,6 @@ bool addSharedOwner(SrwLockEntry& entry, pthread_t owner) {
     entry.sharedOwners.emplace_back(owner, 1);
     return true;
 }
-
 bool removeSharedOwner(SrwLockEntry& entry, pthread_t owner) {
     std::lock_guard<std::mutex> lock(entry.stateMutex);
     for (auto it = entry.sharedOwners.begin();
@@ -487,27 +447,21 @@ bool removeSharedOwner(SrwLockEntry& entry, pthread_t owner) {
     }
     return false;
 }
-
 }  // namespace
-
 // ---- Condition variables ----
 struct ConditionVariableEntry {
     pthread_mutex_t mutex{};
     pthread_cond_t cond{};
     bool mutexInitialized = false;
     bool condInitialized = false;
-
     ~ConditionVariableEntry() {
         if (condInitialized) pthread_cond_destroy(&cond);
         if (mutexInitialized) pthread_mutex_destroy(&mutex);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<ConditionVariableEntry>> g_conditionVariables;
 std::mutex g_conditionVariablesMutex;
-
 namespace {
-
 std::shared_ptr<ConditionVariableEntry> getConditionVariable(uint64_t address) {
     if (address == 0) return {};
     std::lock_guard<std::mutex> lock(g_conditionVariablesMutex);
@@ -529,7 +483,6 @@ std::shared_ptr<ConditionVariableEntry> getConditionVariable(uint64_t address) {
     }
     return entry;
 }
-
 bool waitCondition(const std::shared_ptr<ConditionVariableEntry>& condition,
                    uint64_t timeout) {
     int result = 0;
@@ -557,7 +510,6 @@ bool waitCondition(const std::shared_ptr<ConditionVariableEntry>& condition,
     }
     return true;
 }
-
 bool releaseCriticalSectionForWait(
         const std::shared_ptr<CriticalSectionEntry>& criticalSection,
         unsigned& recursion) {
@@ -574,7 +526,6 @@ bool releaseCriticalSectionForWait(
         if (pthread_mutex_unlock(&criticalSection->native) != 0) return false;
     return true;
 }
-
 void reacquireCriticalSectionAfterWait(
         const std::shared_ptr<CriticalSectionEntry>& criticalSection,
         unsigned recursion) {
@@ -584,9 +535,7 @@ void reacquireCriticalSectionAfterWait(
     criticalSection->owner = pthread_self();
     criticalSection->recursion = recursion;
 }
-
 }  // namespace
-
 // ---- Events ----
 struct EventEntry {
     bool manualReset = false;
@@ -595,16 +544,13 @@ struct EventEntry {
     pthread_cond_t cond{};
     bool mutexInitialized = false;
     bool condInitialized = false;
-
     ~EventEntry() {
         if (condInitialized) pthread_cond_destroy(&cond);
         if (mutexInitialized) pthread_mutex_destroy(&mutex);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 std::mutex g_eventsMutex;
-
 // ---- Mutexes ----
 struct MutexEntry {
     pthread_mutex_t native{};
@@ -613,39 +559,31 @@ struct MutexEntry {
     unsigned recursion = 0;
     bool owned = false;
     bool initialized = false;
-
     ~MutexEntry() {
         if (initialized) pthread_mutex_destroy(&native);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
 std::mutex g_mutexesMutex;
-
 // ---- Semaphores ----
 struct SemEntry {
     sem_t sem{};
     std::mutex releaseMutex;
     unsigned maxCount = 0;
     bool initialized = false;
-
     ~SemEntry() {
         if (initialized) sem_destroy(&sem);
     }
 };
-
 std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
 std::mutex g_semaphoresMutex;
-
 // ---- Threads ----
 struct ThreadInfo {
     uint64_t startAddr;
     uint64_t param;
 };
-
 std::map<uint64_t, pthread_t> g_threads;
 std::mutex g_threadsMutex;
-
 static void* threadTrampoline(void* arg) {
     ThreadInfo* info = static_cast<ThreadInfo*>(arg);
     if (info->startAddr) {
@@ -656,14 +594,12 @@ static void* threadTrampoline(void* arg) {
     delete info;
     return nullptr;
 }
-
 // ---- Thread-local last error ----
 thread_local uint32_t g_lastError = 0;
 std::map<uint64_t, std::string> g_loadedHostModuleHandles;
 std::map<std::string, uint64_t> g_loadedHostModuleNames;
 std::mutex g_loadedHostModulesMutex;
 uint64_t g_nextHostModuleHandle = 0x6000000000000000ULL;
-
 std::string normalizeHostModuleName(const std::string& name) {
     const size_t separator = name.find_last_of("/\\");
     const size_t start = separator == std::string::npos ? 0 : separator + 1U;
@@ -677,7 +613,6 @@ std::string normalizeHostModuleName(const std::string& name) {
         result += ".dll";
     return result;
 }
-
 bool hasRegisteredHostModule(const std::string& name) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     for (const HostModule& module : hostModules()) {
@@ -685,7 +620,6 @@ bool hasRegisteredHostModule(const std::string& name) {
     }
     return false;
 }
-
 uint64_t hostModuleHandle(const std::string& name) {
     std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
     const auto existing = g_loadedHostModuleNames.find(name);
@@ -696,25 +630,20 @@ uint64_t hostModuleHandle(const std::string& name) {
     g_loadedHostModuleHandles.emplace(handle, name);
     return handle;
 }
-
 // ---- Dummy heap object ----
 uint8_t g_heap[64] = {};
-
 // =====================================================================
 // kernel32.dll host exports
 // =====================================================================
-
 extern "C" uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     return g_lastError;
 }
-
 extern "C" uint64_t host_SetLastError(uint64_t code, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     g_lastError = static_cast<uint32_t>(code);
     return 0;
 }
-
 // ---- Monotonic clock helpers ----
 namespace {
 uint64_t steadyNanoseconds() {
@@ -722,17 +651,14 @@ uint64_t steadyNanoseconds() {
         std::chrono::steady_clock::now().time_since_epoch().count());
 }
 }  // namespace
-
 extern "C" uint64_t host_GetTickCount(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint32_t>(steadyNanoseconds() / 1000000ULL);
 }
-
 extern "C" uint64_t host_GetTickCount64(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
     return steadyNanoseconds() / 1000000ULL;
 }
-
 extern "C" uint64_t host_QueryPerformanceCounter(uint64_t lpCount, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t) {
@@ -741,7 +667,6 @@ extern "C" uint64_t host_QueryPerformanceCounter(uint64_t lpCount, uint64_t, uin
     std::memcpy(reinterpret_cast<void*>(lpCount), &ticks, sizeof(ticks));
     return 1;
 }
-
 extern "C" uint64_t host_QueryPerformanceFrequency(uint64_t lpFreq, uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
                                                    uint64_t, uint64_t) {
@@ -750,7 +675,6 @@ extern "C" uint64_t host_QueryPerformanceFrequency(uint64_t lpFreq, uint64_t, ui
     std::memcpy(reinterpret_cast<void*>(lpFreq), &frequency, sizeof(frequency));
     return 1;
 }
-
 extern "C" uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t) {
     while (ms != 0 && !x64ExecutionStopRequested()) {
@@ -765,23 +689,19 @@ extern "C" uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
     }
     return 0;
 }
-
 extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(getpid());
 }
-
 extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(pthread_self());
 }
-
 extern "C" uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
                                 uint64_t divisor, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t) {
@@ -795,7 +715,6 @@ extern "C" uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
     const int64_t m = signedArgument(multiplier);
     const int64_t d = signedArgument(divisor);
     if (d == 0) return UINT32_MAX;
-
     const int64_t product = n * m;
     int64_t result = product / d;
     const int64_t remainder = product % d;
@@ -809,7 +728,6 @@ extern "C" uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
     if (result < INT32_MIN || result > INT32_MAX) return UINT32_MAX;
     return static_cast<uint32_t>(static_cast<int32_t>(result));
 }
-
 extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
                                       uint64_t startAddr, uint64_t param,
                                       uint64_t flags, uint64_t threadIdPtr,
@@ -826,31 +744,26 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
     g_threads.emplace(h, t);
     return h;
 }
-
 extern "C" uint64_t host_ExitThread(uint64_t exitCode, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)exitCode;
     pthread_exit(nullptr);
     return 0; // unreachable
 }
-
 extern "C" uint64_t host_GetCurrentProcess(uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(-1);
 }
-
 extern "C" uint64_t host_GetCurrentThread(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(-2);
 }
-
 extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
     // Return pointer to an empty command line in guest memory
     // Not implemented: would need to allocate guest memory
     return 0;
 }
-
 extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
@@ -871,7 +784,6 @@ extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
     if (image == nullptr) g_lastError = 126;
     return image == nullptr ? 0 : image->base();
 }
-
 extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
@@ -892,7 +804,6 @@ extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
     if (image == nullptr) g_lastError = 126;
     return image == nullptr ? 0 : image->base();
 }
-
 extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
@@ -904,7 +815,6 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
             moduleName = it->second;
         }
     }
-
     uint64_t address = 0;
     if (!moduleName.empty()) {
         if (procName <= 0xffffU) {
@@ -936,7 +846,6 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
     if (address == 0) g_lastError = 127;
     return address;
 }
-
 extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
@@ -960,7 +869,6 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
     }
     return image->base();
 }
-
 extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t) {
@@ -984,13 +892,11 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
     }
     return image->base();
 }
-
 extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
 }
-
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
                                       uint64_t allocType, uint64_t prot,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1001,7 +907,6 @@ extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
                                        static_cast<uint32_t>(prot));
     return reinterpret_cast<uint64_t>(result);
 }
-
 extern "C" uint64_t host_VirtualFree(uint64_t addr, uint64_t size,
                                      uint64_t freeType, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1013,7 +918,6 @@ extern "C" uint64_t host_VirtualFree(uint64_t addr, uint64_t size,
     if (result) x64DecodeInvalidateRange(addr, size);
     return static_cast<uint64_t>(result);
 }
-
 extern "C" uint64_t host_VirtualProtect(uint64_t addr, uint64_t size,
                                         uint64_t newProt, uint64_t oldProtPtr,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1033,7 +937,6 @@ extern "C" uint64_t host_VirtualProtect(uint64_t addr, uint64_t size,
     }
     return static_cast<uint64_t>(result);
 }
-
 extern "C" uint64_t host_VirtualQuery(uint64_t addr, uint64_t bufferPtr,
                                       uint64_t length, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1055,7 +958,6 @@ extern "C" uint64_t host_VirtualQuery(uint64_t addr, uint64_t bufferPtr,
     }
     return static_cast<uint64_t>(result);
 }
-
 extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
                                      uint64_t share, uint64_t sa,
                                      uint64_t disp, uint64_t flags,
@@ -1069,7 +971,6 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     const bool writable =
         (access & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
     const char* mode = writable ? "r+b" : "rb";
-
     if (rottr::saf_available()) {
         uint64_t safSize = 0;
         bool safIsDir = false;
@@ -1094,14 +995,12 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
             }
         }
     }
-
     // Case-insensitive open: try exact path first, then scan directory.
     FILE* f = std::fopen(path, mode);
     if (f) {
         std::fclose(f);
         return allocFileHandle(path, mode, readable, writable);
     }
-
     // Split path into directory + filename.
     std::string fullPath(path);
     size_t lastSlash = fullPath.find_last_of("/\\");
@@ -1109,7 +1008,6 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
         ? fullPath.substr(0, lastSlash + 1) : "./";
     std::string fileName = (lastSlash != std::string::npos)
         ? fullPath.substr(lastSlash + 1) : fullPath;
-
     // Scan directory for case-insensitive match.
     DIR* dirp = opendir(dir.c_str());
     if (!dirp) return static_cast<uint64_t>(-1);
@@ -1124,13 +1022,11 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     }
     closedir(dirp);
     if (matchedPath.empty()) return static_cast<uint64_t>(-1);
-
     f = std::fopen(matchedPath.c_str(), mode);
     if (!f) return static_cast<uint64_t>(-1);
     std::fclose(f);
     return allocFileHandle(matchedPath.c_str(), mode, readable, writable);
 }
-
 extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
                                      uint64_t share, uint64_t sa,
                                      uint64_t disp, uint64_t flags,
@@ -1140,7 +1036,6 @@ extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
     return host_CreateFileA(reinterpret_cast<uint64_t>(path.c_str()), access,
                             share, sa, disp, flags, templateFile, 0);
 }
-
 extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -1152,7 +1047,6 @@ extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_DeleteFileW(uint64_t namePtr, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -1164,7 +1058,6 @@ extern "C" uint64_t host_DeleteFileW(uint64_t namePtr, uint64_t, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
@@ -1176,7 +1069,6 @@ extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_RemoveDirectoryW(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
@@ -1188,7 +1080,6 @@ extern "C" uint64_t host_RemoveDirectoryW(uint64_t pathPtr, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t) {
@@ -1212,7 +1103,6 @@ extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
     if ((status.st_mode & 0222) == 0) attributes |= 0x1U;
     return attributes;
 }
-
 extern "C" uint64_t host_MultiByteToWideChar(
         uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
         uint64_t sourceCountArg, uint64_t destinationPtr,
@@ -1227,7 +1117,6 @@ extern "C" uint64_t host_MultiByteToWideChar(
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
         return 0;
     }
-
     std::vector<uint8_t> source;
     if (!readGuestInput(sourcePtr, sourceCountArg, 1, source)) {
         host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
@@ -1268,7 +1157,6 @@ extern "C" uint64_t host_MultiByteToWideChar(
         std::memcpy(destination, output.data(), outputBytes);
     return output.size();
 }
-
 extern "C" uint64_t host_WideCharToMultiByte(
         uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
         uint64_t sourceCountArg, uint64_t destinationPtr,
@@ -1287,7 +1175,6 @@ extern "C" uint64_t host_WideCharToMultiByte(
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-
     std::vector<uint8_t> source;
     if (!readGuestInput(sourcePtr, sourceCountArg, sizeof(uint16_t), source)) {
         host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
@@ -1298,7 +1185,6 @@ extern "C" uint64_t host_WideCharToMultiByte(
         host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-
     uint8_t fallback = static_cast<uint8_t>('?');
     if (ansi && defaultCharPtr != 0) {
         uint8_t* defaultChar = nullptr;
@@ -1352,7 +1238,6 @@ extern "C" uint64_t host_WideCharToMultiByte(
         std::memcpy(destination, output.data(), output.size());
     return output.size();
 }
-
 extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
                                   uint64_t bytesToRead, uint64_t bytesRead,
                                   uint64_t overlapped, uint64_t, uint64_t,
@@ -1426,7 +1311,6 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
     }
     return 1;
 }
-
 extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -1439,7 +1323,6 @@ extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
     }
     return 1; // FILE_TYPE_DISK
 }
-
 extern "C" uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -1487,7 +1370,6 @@ extern "C" uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
     }
     return static_cast<uint32_t>(size);
 }
-
 extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
                                        uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
@@ -1521,7 +1403,6 @@ extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
     std::memcpy(output, &size, sizeof(size));
     return 1;
 }
-
 extern "C" uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
@@ -1548,7 +1429,6 @@ extern "C" uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
@@ -1579,7 +1459,6 @@ extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
     std::clearerr(entry.file);
     return 1;
 }
-
 extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
                                    uint64_t bytesToWrite, uint64_t bytesWritten,
                                    uint64_t overlapped, uint64_t, uint64_t,
@@ -1629,7 +1508,6 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
     }
     return 1;
 }
-
 // ---- Memory-mapped file bookkeeping (declared early: CloseHandle uses it) ----
 struct MappingEntry {
     int fd = -1;
@@ -1639,30 +1517,25 @@ struct MappingEntry {
     bool reserveView = false;   // SEC_RESERVE: views are guest reservations
     std::string name;           // named section, lowercased
 };
-
 std::map<uint64_t, MappingEntry> g_mappings;
 std::mutex g_mappingsMutex;
 uint64_t g_nextMapping = 0x2000000;
 std::map<std::string, uint64_t> g_namedMappings;
 std::mutex g_namedMappingsMutex;
-
 std::string lowerAscii(std::string value) {
     for (char& c : value) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return value;
 }
-
 struct ViewEntry {
     void* address = nullptr;
     size_t size = 0;
     uint64_t mapping = 0;
     bool guestView = false;     // address is in the guest reservation
 };
-
 std::map<void*, ViewEntry> g_views;
 std::mutex g_viewsMutex;
-
 extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -1697,7 +1570,6 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
             return 1;
         }
     }
-
     uint64_t type = 0;
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -1707,7 +1579,6 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
         if (it->second.file) std::fclose(it->second.file);
         g_handles.erase(it);
     }
-
     if (type == 2) {
         std::lock_guard<std::mutex> lock(g_eventsMutex);
         if (g_events.erase(handle) == 0) return 0;
@@ -1718,7 +1589,6 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
         std::lock_guard<std::mutex> lock(g_semaphoresMutex);
         if (g_semaphores.erase(handle) == 0) return 0;
     }
-
     // If this was a thread handle, detach the pthread if still running.
     {
         std::lock_guard<std::mutex> tlock(g_threadsMutex);
@@ -1728,10 +1598,8 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
             g_threads.erase(tit);
         }
     }
-
     return 1; // TRUE
 }
-
 extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
                                         uint64_t high, uint64_t method,
                                         uint64_t, uint64_t, uint64_t,
@@ -1772,7 +1640,6 @@ extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
     e.offset = static_cast<uint64_t>(pos);
     return e.offset;
 }
-
 extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
                                           uint64_t newPositionPtr,
                                           uint64_t method, uint64_t, uint64_t,
@@ -1844,7 +1711,6 @@ extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
     }
     return 1;
 }
-
 // ---- Directory listing (FindFirstFileA / FindNextFileA / FindClose) ----
 extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
                                        uint64_t, uint64_t, uint64_t,
@@ -1852,7 +1718,6 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
 extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t);
-
 struct FindEntry {
     DIR* dir = nullptr;
     std::vector<std::string> safEntries;
@@ -1861,17 +1726,14 @@ struct FindEntry {
     std::string parentPath;
     std::string currentName;
 };
-
 std::map<uint64_t, FindEntry> g_findHandles;
 std::mutex g_findMutex;
 uint64_t g_nextFindHandle = 0x1000000;
-
 extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(pathPtr);
     if (!path) return static_cast<uint64_t>(-1);
-
     bool useSaf = false;
     std::vector<std::string> safNames;
     if (rottr::saf_available()) {
@@ -1881,13 +1743,11 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
             safNames = rottr::saf_listdir(path);
         }
     }
-
     DIR* dir = nullptr;
     if (!useSaf) {
         dir = opendir(path);
         if (!dir) return static_cast<uint64_t>(-1);
     }
-
     std::lock_guard<std::mutex> lock(g_findMutex);
     uint64_t h = g_nextFindHandle += 4;
     FindEntry fe{};
@@ -1897,7 +1757,6 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
     fe.safIndex = 0;
     fe.parentPath = path ? path : "";
     g_findHandles.emplace(h, std::move(fe));
-
     // Get first name.
     std::string firstName;
     bool firstIsDir = false;
@@ -1919,7 +1778,6 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
             firstIsDir = (entry->d_type == DT_DIR);
         }
     }
-
     if (firstName.empty()) {
         // no entries; keep handle but FindNext returns 0
         return h;
@@ -1940,7 +1798,6 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
     }
     return h;
 }
-
 extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
@@ -1948,7 +1805,6 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
     auto it = g_findHandles.find(handle);
     if (it == g_findHandles.end()) return 0;
     FindEntry& fe = it->second;
-
     std::string nextName;
     bool nextIsDir = false;
     if (fe.isSaf) {
@@ -1966,7 +1822,6 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
         nextName = entry->d_name;
         nextIsDir = (entry->d_type == DT_DIR);
     }
-
     if (nextName.empty()) return 0;
     fe.currentName = nextName;
     if (!findDataPtr) return 1;
@@ -1982,7 +1837,6 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
     std::memset(fd + 296, 0, 14);
     return 1;
 }
-
 extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t) {
@@ -1993,7 +1847,6 @@ extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
     g_findHandles.erase(it);
     return 1;
 }
-
 // ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
 static uint64_t createFileMapping(uint64_t file, uint64_t protect,
                                   uint64_t maxHigh, uint64_t maxLow,
@@ -2003,13 +1856,11 @@ static uint64_t createFileMapping(uint64_t file, uint64_t protect,
     const uint64_t requested = (maxHigh << 32) | (maxLow & 0xffffffffULL);
     const bool anonymous = (file == 0 || file == static_cast<uint64_t>(-1));
     const std::string name = lowerAscii(sectionName);
-
     if (!name.empty()) {
         std::lock_guard<std::mutex> lock(g_namedMappingsMutex);
         auto it = g_namedMappings.find(name);
         if (it != g_namedMappings.end()) return it->second;
     }
-
     std::string path;
     if (!anonymous) {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -2017,7 +1868,6 @@ static uint64_t createFileMapping(uint64_t file, uint64_t protect,
         if (it == g_handles.end() || it->second.path.empty()) return 0;
         path = it->second.path;
     }
-
     int fd = -1;
     size_t size = static_cast<size_t>(requested);
     if (!anonymous) {
@@ -2031,7 +1881,6 @@ static uint64_t createFileMapping(uint64_t file, uint64_t protect,
         }
     }
     if (size == 0) size = 4096;
-
     std::lock_guard<std::mutex> lock(g_mappingsMutex);
     uint64_t h = g_nextMapping += 4;
     MappingEntry entry;
@@ -2048,7 +1897,6 @@ static uint64_t createFileMapping(uint64_t file, uint64_t protect,
     }
     return h;
 }
-
 extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t protect,
                                             uint64_t maxHigh, uint64_t maxLow,
                                             uint64_t name, uint64_t, uint64_t) {
@@ -2056,7 +1904,6 @@ extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t pr
     if (name != 0 && !copyGuestString(name, sectionName)) return 0;
     return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
 }
-
 extern "C" uint64_t host_CreateFileMappingW(uint64_t file, uint64_t, uint64_t protect,
                                             uint64_t maxHigh, uint64_t maxLow,
                                             uint64_t name, uint64_t, uint64_t) {
@@ -2064,7 +1911,6 @@ extern "C" uint64_t host_CreateFileMappingW(uint64_t file, uint64_t, uint64_t pr
     if (name != 0 && !copyGuestWideString(name, sectionName)) return 0;
     return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
 }
-
 extern "C" uint64_t host_OpenFileMappingW(uint64_t, uint64_t, uint64_t name,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
@@ -2074,7 +1920,6 @@ extern "C" uint64_t host_OpenFileMappingW(uint64_t, uint64_t, uint64_t name,
     auto it = g_namedMappings.find(lowerAscii(sectionName));
     return it == g_namedMappings.end() ? 0 : it->second;
 }
-
 extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
                                        uint64_t offsetHigh, uint64_t offsetLow,
                                        uint64_t bytes, uint64_t, uint64_t,
@@ -2121,7 +1966,6 @@ extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
     g_views.emplace(addr, ViewEntry{addr, length, mapping});
     return reinterpret_cast<uint64_t>(addr);
 }
-
 extern "C" uint64_t host_MapViewOfFileEx(uint64_t mapping, uint64_t access,
                                          uint64_t offsetHigh, uint64_t offsetLow,
                                          uint64_t bytes, uint64_t baseAddress,
@@ -2160,7 +2004,6 @@ extern "C" uint64_t host_MapViewOfFileEx(uint64_t mapping, uint64_t access,
     g_views.emplace(guest, view);
     return baseAddress;
 }
-
 extern "C" uint64_t host_FlushViewOfFile(uint64_t address, uint64_t bytes,
                                          uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t) {
@@ -2174,7 +2017,6 @@ extern "C" uint64_t host_FlushViewOfFile(uint64_t address, uint64_t bytes,
     const size_t length = bytes ? static_cast<size_t>(bytes) : it->second.size;
     return msync(it->second.address, length, MS_SYNC) == 0 ? 1 : 0;
 }
-
 extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t) {
@@ -2190,7 +2032,6 @@ extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
     g_views.erase(it);
     return 1;
 }
-
 extern "C" uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags,
                                    uint64_t bytes, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2198,7 +2039,6 @@ extern "C" uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags,
     void* p = std::malloc(static_cast<size_t>(bytes));
     return reinterpret_cast<uint64_t>(p);
 }
-
 extern "C" uint64_t host_HeapFree(uint64_t heap, uint64_t flags,
                                   uint64_t mem, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2206,7 +2046,6 @@ extern "C" uint64_t host_HeapFree(uint64_t heap, uint64_t flags,
     if (mem) std::free(reinterpret_cast<void*>(mem));
     return 1;
 }
-
 extern "C" uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags,
                                      uint64_t mem, uint64_t bytes,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2215,20 +2054,17 @@ extern "C" uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags,
                            static_cast<size_t>(bytes));
     return reinterpret_cast<uint64_t>(p);
 }
-
 extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t) {
     return reinterpret_cast<uint64_t>(static_cast<void*>(&g_heap));
 }
-
 // ---- Synchronization ----
 extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t) {
     return getSrwLock(lockPtr) ? 1 : 0;
 }
-
 extern "C" uint64_t host_AcquireSRWLockExclusive(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2239,7 +2075,6 @@ extern "C" uint64_t host_AcquireSRWLockExclusive(
     entry->exclusiveHeld = true;
     return 1;
 }
-
 extern "C" uint64_t host_AcquireSRWLockShared(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2248,7 +2083,6 @@ extern "C" uint64_t host_AcquireSRWLockShared(
     addSharedOwner(*entry, pthread_self());
     return 1;
 }
-
 extern "C" uint64_t host_TryAcquireSRWLockExclusive(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2259,7 +2093,6 @@ extern "C" uint64_t host_TryAcquireSRWLockExclusive(
     entry->exclusiveHeld = true;
     return 1;
 }
-
 extern "C" uint64_t host_TryAcquireSRWLockShared(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2268,7 +2101,6 @@ extern "C" uint64_t host_TryAcquireSRWLockShared(
     addSharedOwner(*entry, pthread_self());
     return 1;
 }
-
 extern "C" uint64_t host_ReleaseSRWLockExclusive(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2283,7 +2115,6 @@ extern "C" uint64_t host_ReleaseSRWLockExclusive(
     }
     return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
 }
-
 extern "C" uint64_t host_ReleaseSRWLockShared(
         uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
@@ -2291,7 +2122,6 @@ extern "C" uint64_t host_ReleaseSRWLockShared(
     if (!entry || !removeSharedOwner(*entry, pthread_self())) return 0;
     return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
 }
-
 extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                                    uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
@@ -2312,13 +2142,11 @@ extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
     if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) return 0;
     return 1;
 }
-
 extern "C" uint64_t host_InitializeCriticalSectionAndSpinCount(
         uint64_t csPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
     return host_InitializeCriticalSection(csPtr, 0, 0, 0, 0, 0, 0, 0);
 }
-
 extern "C" uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t) {
@@ -2337,7 +2165,6 @@ extern "C" uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
@@ -2357,7 +2184,6 @@ extern "C" uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_LeaveCriticalSection(uint64_t csPtr, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
@@ -2379,7 +2205,6 @@ extern "C" uint64_t host_LeaveCriticalSection(uint64_t csPtr, uint64_t,
     if (pthread_mutex_unlock(&entry->native) != 0) return 0;
     return 1;
 }
-
 extern "C" uint64_t host_DeleteCriticalSection(uint64_t csPtr, uint64_t,
                                                uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
@@ -2394,13 +2219,11 @@ extern "C" uint64_t host_DeleteCriticalSection(uint64_t csPtr, uint64_t,
     g_criticalSections.erase(it);
     return 1;
 }
-
 extern "C" uint64_t host_InitializeConditionVariable(
         uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t) {
     return getConditionVariable(conditionPtr) ? 1 : 0;
 }
-
 extern "C" uint64_t host_WakeConditionVariable(
         uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t) {
@@ -2411,7 +2234,6 @@ extern "C" uint64_t host_WakeConditionVariable(
     pthread_mutex_unlock(&condition->mutex);
     return result == 0 ? 1 : 0;
 }
-
 extern "C" uint64_t host_WakeAllConditionVariable(
         uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t) {
@@ -2422,7 +2244,6 @@ extern "C" uint64_t host_WakeAllConditionVariable(
     pthread_mutex_unlock(&condition->mutex);
     return result == 0 ? 1 : 0;
 }
-
 extern "C" uint64_t host_SleepConditionVariableCS(
         uint64_t conditionPtr, uint64_t csPtr, uint64_t timeout,
         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2437,7 +2258,6 @@ extern "C" uint64_t host_SleepConditionVariableCS(
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-
     pthread_mutex_lock(&condition->mutex);
     unsigned recursion = 0;
     if (!releaseCriticalSectionForWait(criticalSection, recursion)) {
@@ -2450,7 +2270,6 @@ extern "C" uint64_t host_SleepConditionVariableCS(
     reacquireCriticalSectionAfterWait(criticalSection, recursion);
     return woke ? 1 : 0;
 }
-
 extern "C" uint64_t host_SleepConditionVariableSRW(
         uint64_t conditionPtr, uint64_t lockPtr, uint64_t timeout,
         uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2481,7 +2300,6 @@ extern "C" uint64_t host_SleepConditionVariableSRW(
         host_AcquireSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
     return woke ? 1 : 0;
 }
-
 extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
                                       uint64_t initialState, uint64_t name,
                                       uint64_t, uint64_t, uint64_t,
@@ -2499,7 +2317,6 @@ extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
     g_events.emplace(h, std::move(event));
     return h;
 }
-
 extern "C" uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
                                       uint64_t initialState, uint64_t name,
                                       uint64_t, uint64_t, uint64_t,
@@ -2510,7 +2327,6 @@ extern "C" uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
     }
     return host_CreateEventA(sa, manualReset, initialState, 0, 0, 0, 0, 0);
 }
-
 extern "C" uint64_t host_CreateEventExW(uint64_t sa, uint64_t name,
                                         uint64_t flags, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
@@ -2525,7 +2341,6 @@ extern "C" uint64_t host_CreateEventExW(uint64_t sa, uint64_t name,
                              (flags & kInitialSet) != 0, name,
                              0, 0, 0, 0);
 }
-
 extern "C" uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
     std::shared_ptr<EventEntry> entry;
@@ -2541,7 +2356,6 @@ extern "C" uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
-
 extern "C" uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t) {
@@ -2560,7 +2374,6 @@ extern "C" uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t,
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
-
 extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
                                              uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t) {
@@ -2578,7 +2391,6 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
         return timeout != kInfinite &&
                (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
     };
-
     timespec deadline{};
     if (timeout != 0 && timeout != kInfinite) {
         clock_gettime(CLOCK_REALTIME, &deadline);
@@ -2589,7 +2401,6 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             deadline.tv_nsec -= 1000000000L;
         }
     }
-
     // Try event first.
     {
         std::shared_ptr<EventEntry> entry;
@@ -2640,7 +2451,6 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             return 0; // WAIT_OBJECT_0
         }
     }
-
     // Try mutex
     {
         std::shared_ptr<MutexEntry> entry;
@@ -2675,7 +2485,6 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             return 0; // WAIT_OBJECT_0
         }
     }
-
     // Try semaphore
     {
         std::shared_ptr<SemEntry> entry;
@@ -2694,7 +2503,6 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             }
         }
     }
-
     // Try thread — join until it exits
     {
         pthread_t* t = nullptr;
@@ -2710,16 +2518,13 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             return 0; // WAIT_OBJECT_0
         }
     }
-
     // File handle — always signaled
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
         if (g_handles.count(handle)) return 0;
     }
-
     return kWaitFailed;
 }
-
 extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
                                                uint64_t timeout,
                                                uint64_t alertable,
@@ -2731,7 +2536,6 @@ extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
     }
     return host_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
 }
-
 extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
                                       uint64_t name, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2758,7 +2562,6 @@ extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
     g_mutexes.emplace(h, std::move(entry));
     return h;
 }
-
 extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t) {
@@ -2785,7 +2588,6 @@ extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
     pthread_key_t key;
@@ -2798,7 +2600,6 @@ extern "C" uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
     g_tlsKeys.emplace(index, key);
     return index;
 }
-
 extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
@@ -2814,7 +2615,6 @@ extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
     }
     return reinterpret_cast<uint64_t>(pthread_getspecific(key));
 }
-
 extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
@@ -2835,7 +2635,6 @@ extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
     pthread_key_t key;
@@ -2855,7 +2654,6 @@ extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
     }
     return 1;
 }
-
 extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
                                           uint64_t maxCount, uint64_t name,
                                           uint64_t, uint64_t, uint64_t,
@@ -2874,7 +2672,6 @@ extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
     g_semaphores.emplace(h, std::move(entry));
     return h;
 }
-
 extern "C" uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
                                           uint64_t prevCount, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
@@ -2901,16 +2698,11 @@ extern "C" uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
     }
     return 1;
 }
-
 // ---- Dummy heap object ----
 // (defined near top of file)
-
-}  // namespace rottr
-
 // ---- Process exit ----
 std::atomic<bool> g_exitRequested{false};
 uint32_t g_exitCode = 0;
-
 extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -2918,26 +2710,21 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
     g_exitRequested = true;
     return 0;
 }
-
 // =====================================================================
 // Register host modules with their exports
 // =====================================================================
-
 namespace rottr {
-
 bool isExitRequested() { return g_exitRequested.load(); }
 uint32_t getExitCode() { return g_exitCode; }
 void resetExitRequest() {
     g_exitCode = 0;
     g_exitRequested.store(false);
 }
-
 void registerRegistryHostModule();
 void registerWindowHostModule();
 void registerComHostModule();
 void registerNetHostModule();
 void registerSystemHostModule();
-
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
@@ -3051,7 +2838,6 @@ void registerHostModules() {
     registerComHostModule();
     registerNetHostModule();
     registerSystemHostModule();
-
     // ntdll.dll exports needed by guest CRT and system libraries.
     {
         HostModule ntdll;
@@ -3093,7 +2879,6 @@ void registerHostModules() {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(ntdll));
     }
-
     // kernelbase.dll is an alias of kernel32 exports for guest modules that
     // import from it directly.
     {
@@ -3102,7 +2887,6 @@ void registerHostModules() {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(kbase));
     }
-
     // Allocate guest call addresses for each host export so the IAT can
     // point to them.
     for (HostModule& mod : hostModules()) {
@@ -3119,57 +2903,45 @@ void registerHostModules() {
         }
     }
 }
-
-}  // namespace rottr
-
 // =====================================================================
 // ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
-
 namespace rottr {
-
 extern "C" uint64_t host_RtlCaptureContext(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_RtlUnwindEx(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t) {
     return 1;
 }
-
 extern "C" uint64_t host_RtlDeleteFunctionTable(uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t) {
     return 1;
 }
-
 extern "C" uint64_t host_RtlCaptureStackBackTrace(uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_RtlGetVersion(uint64_t versionInfoPtr,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
@@ -3188,7 +2960,6 @@ extern "C" uint64_t host_RtlGetVersion(uint64_t versionInfoPtr,
     std::memcpy(p + 16, &platform, sizeof(platform));
     return 0;
 }
-
 extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
                                               uint64_t srcPtr,
                                               uint64_t, uint64_t,
@@ -3207,15 +2978,10 @@ extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
     std::memcpy(dst + 4, &max16, sizeof(max16));
     return 0;
 }
-
-}  // namespace rottr
-
 // =====================================================================
 // More ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
-
 namespace rottr {
-
 extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
                                          uint64_t size, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
@@ -3229,7 +2995,6 @@ extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
     (void)flags;
     return reinterpret_cast<uint64_t>(p);
 }
-
 extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t flags,
                                      uint64_t ptr, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
@@ -3239,7 +3004,6 @@ extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t flags,
     (void)flags;
     return 1;
 }
-
 extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t flags,
                                            uint64_t ptr, uint64_t size,
                                            uint64_t, uint64_t, uint64_t,
@@ -3254,7 +3018,6 @@ extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t flags,
     (void)flags;
     return reinterpret_cast<uint64_t>(p);
 }
-
 extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
                                      uint64_t ptr, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
@@ -3263,7 +3026,6 @@ extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
     return static_cast<uint64_t>(std::malloc_usable_size
         ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
 }
-
 extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
                                                  uint64_t, uint64_t,
                                                  uint64_t, uint64_t,
@@ -3274,7 +3036,6 @@ extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
     if (pthread_mutex_lock(m) != 0) return 0;
     return 1;
 }
-
 extern "C" uint64_t host_RtlLeaveCriticalSection(uint64_t address,
                                                  uint64_t, uint64_t,
                                                  uint64_t, uint64_t,
@@ -3285,7 +3046,6 @@ extern "C" uint64_t host_RtlLeaveCriticalSection(uint64_t address,
     if (pthread_mutex_unlock(m) != 0) return 0;
     return 1;
 }
-
 extern "C" uint64_t host_RtlTryEnterCriticalSection(uint64_t address,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t,
@@ -3296,7 +3056,6 @@ extern "C" uint64_t host_RtlTryEnterCriticalSection(uint64_t address,
     if (pthread_mutex_trylock(m) == 0) return 1;
     return 0;
 }
-
 extern "C" uint64_t host_RtlInitializeSListHead(uint64_t address,
                                                 uint64_t, uint64_t,
                                                 uint64_t, uint64_t,
@@ -3307,7 +3066,6 @@ extern "C" uint64_t host_RtlInitializeSListHead(uint64_t address,
     std::memset(head, 0, 16);
     return 1;
 }
-
 extern "C" uint64_t host_RtlInterlockedPushEntrySList(uint64_t headPtr,
                                                       uint64_t entryPtr,
                                                       uint64_t, uint64_t,
@@ -3319,7 +3077,6 @@ extern "C" uint64_t host_RtlInterlockedPushEntrySList(uint64_t headPtr,
     *head = entryPtr;
     return next;
 }
-
 extern "C" uint64_t host_RtlInterlockedPopEntrySList(uint64_t headPtr,
                                                      uint64_t, uint64_t,
                                                      uint64_t, uint64_t,
@@ -3330,7 +3087,6 @@ extern "C" uint64_t host_RtlInterlockedPopEntrySList(uint64_t headPtr,
     uint64_t entry = *head;
     return entry;
 }
-
 extern "C" uint64_t host_RtlFlushSList(uint64_t headPtr, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
@@ -3340,15 +3096,10 @@ extern "C" uint64_t host_RtlFlushSList(uint64_t headPtr, uint64_t, uint64_t,
     *head = 0;
     return first;
 }
-
-}  // namespace rottr
-
 // =====================================================================
 // Nt* system call implementations (part 1)
 // =====================================================================
-
 namespace rottr {
-
 extern "C" uint64_t host_NtQueryInformationProcess(uint64_t processHandle,
                                                   uint64_t infoClass,
                                                   uint64_t infoPtr,
@@ -3361,7 +3112,6 @@ extern "C" uint64_t host_NtQueryInformationProcess(uint64_t processHandle,
     (void)processHandle; (void)infoClass;
     return 0;
 }
-
 extern "C" uint64_t host_NtQueryInformationThread(uint64_t threadHandle,
                                                  uint64_t infoClass,
                                                  uint64_t infoPtr,
@@ -3374,7 +3124,6 @@ extern "C" uint64_t host_NtQueryInformationThread(uint64_t threadHandle,
     (void)threadHandle; (void)infoClass;
     return 0;
 }
-
 extern "C" uint64_t host_NtQuerySystemInformation(uint64_t infoClass,
                                                   uint64_t infoPtr,
                                                   uint64_t infoSize,
@@ -3391,7 +3140,6 @@ extern "C" uint64_t host_NtQuerySystemInformation(uint64_t infoClass,
     (void)infoClass;
     return 0;
 }
-
 extern "C" uint64_t host_NtDelayExecution(uint64_t alertable,
                                           uint64_t delayPtr,
                                           uint64_t, uint64_t,
@@ -3408,29 +3156,22 @@ extern "C" uint64_t host_NtDelayExecution(uint64_t alertable,
     (void)alertable;
     return 0;
 }
-
 extern "C" uint64_t host_NtYieldExecution(uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     sched_yield();
     return 0;
 }
-
-}  // namespace rottr
-
 // =====================================================================
 // Nt* system call implementations (part 2)
 // =====================================================================
-
 namespace rottr {
-
 extern "C" uint64_t host_NtContinue(uint64_t contextPtr, uint64_t alertable,
                                     uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t) {
     (void)contextPtr; (void)alertable;
     return 0;
 }
-
 extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
                                           uint64_t contextPtr,
                                           uint64_t firstChance,
@@ -3439,7 +3180,6 @@ extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
     (void)exceptionRecordPtr; (void)contextPtr; (void)firstChance;
     return 0;
 }
-
 extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,
                                             uint64_t exitCode,
                                             uint64_t, uint64_t,
@@ -3450,7 +3190,6 @@ extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,
     (void)processHandle;
     return 0;
 }
-
 extern "C" uint64_t host_NtClose(uint64_t handle, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t) {
@@ -3462,7 +3201,6 @@ extern "C" uint64_t host_NtClose(uint64_t handle, uint64_t, uint64_t,
     g_handles.erase(it);
     return 0;
 }
-
 extern "C" uint64_t host_NtWaitForSingleObject(uint64_t handle,
                                                uint64_t alertable,
                                                uint64_t timeoutPtr,
@@ -3488,7 +3226,6 @@ extern "C" uint64_t host_NtWaitForSingleObject(uint64_t handle,
     if (it->second.signaled) return 0;
     return 0x102;
 }
-
 extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t) {
@@ -3498,15 +3235,10 @@ extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
     it->second.signaled = true;
     return 0;
 }
-
-}  // namespace rottr
-
 // =====================================================================
 // C3: Virtual memory completeness
 // =====================================================================
-
 namespace rottr {
-
 extern "C" uint64_t host_VirtualLock(uint64_t address, uint64_t size,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
@@ -3515,7 +3247,6 @@ extern "C" uint64_t host_VirtualLock(uint64_t address, uint64_t size,
     (void)address; (void)size;
     return 1;
 }
-
 extern "C" uint64_t host_VirtualUnlock(uint64_t address, uint64_t size,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
@@ -3523,7 +3254,6 @@ extern "C" uint64_t host_VirtualUnlock(uint64_t address, uint64_t size,
     (void)address; (void)size;
     return 1;
 }
-
 extern "C" uint64_t host_GetWriteWatch(uint64_t flags, uint64_t address,
                                        uint64_t size, uint64_t buffer,
                                        uint64_t bufferSize, uint64_t countPtr,
@@ -3537,7 +3267,6 @@ extern "C" uint64_t host_GetWriteWatch(uint64_t flags, uint64_t address,
     uint64_t dirtyPages = 0;
     std::vector<uint8_t> bitmap;
     std::vector<uint64_t> addresses;
-
     if (memory == nullptr || countPtr == 0 || size == 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
         return 1;
@@ -3600,7 +3329,6 @@ extern "C" uint64_t host_GetWriteWatch(uint64_t flags, uint64_t address,
     }
     return 0;
 }
-
 extern "C" uint64_t host_ResetWriteWatch(uint64_t address, uint64_t size,
                                          uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t) {
@@ -3616,7 +3344,6 @@ extern "C" uint64_t host_ResetWriteWatch(uint64_t address, uint64_t size,
     }
     return 0;
 }
-
 extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t address,
                                              uint64_t informationClass,
                                              uint64_t buffer, uint64_t length,
@@ -3625,7 +3352,6 @@ extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t address,
     rottr_mem_region_info info;
     uint8_t* output = nullptr;
     uint8_t* written = nullptr;
-
     if (informationClass != 0 || buffer == 0 ||
         static_cast<size_t>(length) < sizeof(info)) { // MemoryBasicInformation
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // STATUS_INVALID_PARAMETER
@@ -3643,7 +3369,6 @@ extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t address,
     }
     return 0; // STATUS_SUCCESS
 }
-
 extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t process,
                                                   uint64_t minSize,
                                                   uint64_t maxSize,
@@ -3654,7 +3379,6 @@ extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t process,
     (void)process; (void)minSize; (void)maxSize;
     return 1;
 }
-
 extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t) {
@@ -3663,18 +3387,15 @@ extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
     return 0;
 }
-
 extern "C" uint64_t host_FreeEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t, uint64_t) {
     return 0;
 }
-
 extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
@@ -3686,35 +3407,30 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uin
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t,
@@ -3722,44 +3438,37 @@ extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_FlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_FlsFree(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_GetACP(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1252;
 }
-
 extern "C" uint64_t host_GetOEMCP(uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 437;
 }
-
 extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
                                     uint64_t, uint64_t,
                                     uint64_t, uint64_t,
@@ -3771,7 +3480,6 @@ extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
                                          uint64_t charCount, uint64_t flags,
                                          uint64_t lpCharTypes, uint64_t,
@@ -3779,7 +3487,6 @@ extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
                                         uint64_t lpSrcString, uint64_t cchSrc,
                                         uint64_t lpDestBuf, uint64_t cchDest,
@@ -3787,7 +3494,6 @@ extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
                                          uint64_t lpString1, uint64_t cchString1,
                                          uint64_t lpString2, uint64_t cchString2,
@@ -3796,7 +3502,6 @@ extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 2;
 }
-
 extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
                                           uint64_t lpLocaleString, uint64_t cchLocaleFont,
                                           uint64_t, uint64_t,
@@ -3804,21 +3509,18 @@ extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetUserDefaultLCID(uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x0809;
 }
-
 extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x0009;
 }
-
 extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t flags,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
@@ -3828,21 +3530,18 @@ extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_IsValidLocale(uint64_t locale, uint64_t flags,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_IsValidCodePage(uint64_t codePage, uint64_t flags,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return (codePage == 1252 || codePage == 437 || codePage == 65001) ? 1 : 0;
 }
-
 extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
@@ -3850,7 +3549,6 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
@@ -3858,7 +3556,6 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t featureFlag,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t,
@@ -3866,7 +3563,6 @@ extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t featureFlag,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t,
@@ -3874,7 +3570,6 @@ extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMinorVersion,
                                          uint64_t spMajorVersion, uint64_t spMinorVersion,
                                          uint64_t, uint64_t,
@@ -3882,7 +3577,6 @@ extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMino
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x00000002;
 }
-
 extern "C" uint64_t host_GetVersionExW(uint64_t lpVersionInformation,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t,
@@ -3894,7 +3588,6 @@ extern "C" uint64_t host_GetVersionExW(uint64_t lpVersionInformation,
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-
 extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t dwType,
                                              uint64_t conditions,
@@ -3902,5 +3595,49 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
+                                                    uint64_t lpFileInformation,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t) {
+    if (lpFileInformation != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
+                                                   uint64_t lpFileName,
+                                                   uint64_t nFileNameLength,
+                                                   uint64_t, uint64_t) {
+    if (lpFileName != 0 && nFileNameLength != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return INVALID_FILE_ATTRIBUTES
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+    return 0xFFFFFFFF;
+}
+extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
 
+extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return INVALID_FILE_ATTRIBUTES
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+    return 0xFFFFFFFF;
+}
+
+extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
 }  // namespace rottr
