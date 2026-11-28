@@ -3049,6 +3049,8 @@ void registerSystemHostModule();
 // core (non-Android) build links without it.
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) void registerD3dHostModules();
+__attribute__((weak)) void registerXInputHostModule();
+__attribute__((weak)) void registerXAudioHostModule();
 #endif
 void registerHostModules() {
     HostModule k32;
@@ -3182,6 +3184,8 @@ void registerHostModules() {
     registerUserHostModules();
 #if defined(__GNUC__) || defined(__clang__)
     if (registerD3dHostModules != nullptr) registerD3dHostModules();
+    if (registerXInputHostModule != nullptr) registerXInputHostModule();
+    if (registerXAudioHostModule != nullptr) registerXAudioHostModule();
 #endif
     registerComHostModule();
     registerNetHostModule();
