@@ -2,6 +2,7 @@
 #include "rottr/x64_decoder.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/boot_report.h"
+#include "rottr/win32_host.h"
 
 #include <array>
 #include <atomic>
@@ -1405,8 +1406,19 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
             break;
         }
 
-        if (instruction.opcode == 0xf4) { cpu.rip = decoder.next(); result.reason = X64StopReason::Halted; executed++; break; }
-        if (instruction.opcode == 0x90) { cpu.rip = decoder.next(); executed++; continue; }
+        if (instruction.opcode == 0xf4) {
+            cpu.rip = decoder.next();
+            result.reason = X64StopReason::Halted;
+            executed++;
+            updateBootReportInstructionCount(executed);
+            break;
+        }
+        if (instruction.opcode == 0x90) {
+            cpu.rip = decoder.next();
+            executed++;
+            updateBootReportInstructionCount(executed);
+            continue;
+        }
         if (instruction.opcode == 0xcc) { result.reason = X64StopReason::InvalidCpuState; result.faultAddress = instStart; break; }
 
         bool ripUpdated = false;
@@ -1424,9 +1436,15 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
             if (stopReason == X64StopReason::UnsupportedInstruction) {
                 result.detail = formatUnsupportedInstruction(
                         memory, decoder, instStart);
+                const std::string unimplemented =
+                        describeUnimplementedImportTrap(instStart, cpu, memory);
+                if (!unimplemented.empty())
+                    result.detail += "\n" + unimplemented;
 #if defined(__ANDROID__)
                 __android_log_print(ANDROID_LOG_ERROR, "ROTTR-X64", "%s",
                                     result.detail.c_str());
+#else
+                std::fprintf(stderr, "%s\n", result.detail.c_str());
 #endif
             }
             break;

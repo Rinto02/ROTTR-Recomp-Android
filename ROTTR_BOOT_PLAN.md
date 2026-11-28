@@ -68,7 +68,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: new `runtime/src/boot_report.{h,cpp}`. On any stop, write `/storage/emulated/0/ROTTR-logs/boot_report_<time>.json` and a short `next_actions.txt`. Include: stop reason, guest RIP as `module!RVA`, 15 opcode bytes, all register values, last 64 API calls (A2), the unresolved imports hit, per-thread state, instructions executed, and the Vulkan state. Install `SIGSEGV/SIGBUS/SIGILL/SIGABRT` handlers that write the report before dying.
   - Done when: every exit path of the guest run (exit code, unsupported instruction, fault, unresolved import, native crash) calls the report writer.
 
-- [ ] **A2. API call tracer**
+- [x] **A2. API call tracer**
   - Code: in `x64_bridge.cpp` add a lock-free ring buffer recording `module!function(args…) → return` plus thread ID. Add per-import call counters. Every `UNIMPL` trap logs name, args and caller `module!RVA`.
   - Done when: the report from A1 contains the last 64 calls and the top 50 most-called imports.
 
@@ -358,8 +358,8 @@ Rule for this phase: implement by group, in the order given. For each function u
 
 | Step | State (`TODO` / `DONE-CODE` / `BLOCKED(reason)`) | Commit | Note |
 |---|---|---|---|
-| A1 | DONE-CODE | same commit | Host and Android compile; Play writes timestamped JSON and next_actions.txt, including guest state, stop/fault details, module/RVA, opcodes, registers, unresolved import traps, thread and Vulkan snapshots. Fatal native signals use a pre-opened report file. |
-| A2 | TODO | | |
+| A1 | DONE-CODE | 0988c48 | Host and Android compile; Play writes timestamped JSON and next_actions.txt, including guest state, stop/fault details, module/RVA, opcodes, registers, unresolved import traps, thread and Vulkan snapshots. Fatal native signals use a pre-opened report file. |
+| A2 | DONE-CODE | same commit | Lock-free API ring records named arguments/results and thread IDs; per-import counts feed the top 50; reports include 64 calls. Missing-import UD2 traps log UNIMPL name, args and caller module/RVA. |
 | A3 | TODO | | |
 | A4 | TODO | | |
 | A5 | TODO | | |

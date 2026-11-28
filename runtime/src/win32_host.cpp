@@ -20,6 +20,7 @@
 #include <limits>
 #include <pthread.h>
 #include <semaphore.h>
+#include <sstream>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -342,6 +343,48 @@ bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
 void setGuestModuleRegistry(PeModuleRegistry* registry) {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     g_guestModuleRegistry = registry;
+}
+
+std::string describeUnimplementedImportTrap(
+        uint64_t address, const rottr_cpu& cpu,
+        const X64GuestMemory& memory) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) return {};
+    for (PeImage* image : registry->initializationOrder()) {
+        if (image == nullptr) continue;
+        const std::string import = image->missingImportAt(address);
+        if (import.empty()) continue;
+
+        std::array<uint64_t, 8> arguments = {
+            cpu.gpr[1], cpu.gpr[2], cpu.gpr[9], cpu.gpr[10], 0, 0, 0, 0,
+        };
+        if (memory.data != nullptr && cpu.gpr[4] >= memory.base) {
+            const uint64_t offset = cpu.gpr[4] - memory.base;
+            if (offset <= memory.size) {
+                for (size_t i = 4; i < arguments.size(); ++i) {
+                    const uint64_t relativeOffset =
+                            0x28U + (i - 4U) * sizeof(uint64_t);
+                    if (relativeOffset > memory.size - offset ||
+                        sizeof(uint64_t) > memory.size - offset - relativeOffset)
+                        break;
+                    std::memcpy(&arguments[i],
+                                memory.data + static_cast<size_t>(
+                                                      offset + relativeOffset),
+                                sizeof(arguments[i]));
+                }
+            }
+        }
+        std::ostringstream message;
+        message << "UNIMPL " << import << " args=[";
+        for (size_t i = 0; i < arguments.size(); ++i) {
+            if (i != 0) message << ',';
+            message << "0x" << std::hex << arguments[i];
+        }
+        message << "] caller=" << registry->moduleName(image) << "!0x"
+                << std::hex << (address - image->base());
+        return message.str();
+    }
+    return {};
 }
 
 // ---- Critical sections ----
@@ -2611,12 +2654,13 @@ void registerHostModules() {
     for (HostModule& mod : hostModules()) {
         for (auto& kv : mod.exportsByName) {
             uint64_t guestAddr = addHostCallProc(
-                reinterpret_cast<HostProc>(kv.second));
+                reinterpret_cast<HostProc>(kv.second), mod.name, kv.first);
             kv.second = guestAddr; // overwrite with guest call address
         }
         for (auto& kv : mod.exportsByOrdinal) {
             uint64_t guestAddr = addHostCallProc(
-                reinterpret_cast<HostProc>(kv.second));
+                reinterpret_cast<HostProc>(kv.second), mod.name,
+                "#" + std::to_string(kv.first));
             kv.second = guestAddr;
         }
     }

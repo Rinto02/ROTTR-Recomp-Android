@@ -1,20 +1,60 @@
 #include "rottr/x64_bridge.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <thread>
+
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 namespace rottr {
 
 namespace {
 
 struct HostCallEntry {
-    uint64_t guestAddr;
-    HostProc proc;
+    uint64_t guestAddr = 0;
+    HostProc proc = nullptr;
+    std::string module;
+    std::string function;
+    uint32_t symbolId = 0;
+    std::atomic<uint64_t> calls{0};
 };
-std::vector<HostCallEntry> g_hostCallProcs;
+
+constexpr size_t kApiCallRingSize = 256;
+constexpr size_t kMaxTraceSymbols = 4096;
+constexpr size_t kTraceModuleNameSize = 64;
+constexpr size_t kTraceFunctionNameSize = 96;
+struct ApiCallSlot {
+    std::atomic<uint64_t> sequence{0};
+    std::atomic<uint32_t> symbolId{0};
+    std::array<std::atomic<uint64_t>, 8> arguments{};
+    std::atomic<uint64_t> result{0};
+    std::atomic<uint64_t> threadId{0};
+};
+
+struct TraceSymbol {
+    char module[kTraceModuleNameSize]{};
+    char function[kTraceFunctionNameSize]{};
+};
+
+std::vector<std::unique_ptr<HostCallEntry>> g_hostCallProcs;
+std::array<ApiCallSlot, kApiCallRingSize> g_apiCallRing{};
+std::array<TraceSymbol, kMaxTraceSymbols> g_traceSymbols{};
+std::array<std::atomic<uint64_t>, kMaxTraceSymbols> g_traceCallCounts{};
+static_assert(std::atomic<uint64_t>::is_always_lock_free,
+              "API trace atomics must be lock-free in a signal handler");
+std::atomic<uint32_t> g_traceSymbolCount{0};
+std::atomic<uint64_t> g_apiCallWriteIndex{0};
+std::atomic<uint64_t> g_apiCallDropped{0};
 uint64_t nextHostCallAddr = 0x7fff00000000ull;
 
 // Guest callback registry: host call handle -> guest function address.
@@ -51,6 +91,106 @@ bool sameModuleName(const std::string& left, const std::string& right) {
     return true;
 }
 
+HostCallEntry* findHostCallEntry(uint64_t guestAddr) {
+    std::lock_guard<std::mutex> lock(hostModulesMutex());
+    for (const auto& entry : g_hostCallProcs) {
+        if (entry->guestAddr == guestAddr) return entry.get();
+    }
+    return nullptr;
+}
+
+uint64_t currentThreadId() {
+#if defined(__linux__) && defined(SYS_gettid)
+    return static_cast<uint64_t>(syscall(SYS_gettid));
+#else
+    return static_cast<uint64_t>(
+            std::hash<std::thread::id>{}(std::this_thread::get_id()));
+#endif
+}
+
+void recordApiCall(const HostCallEntry& entry,
+                   const std::array<uint64_t, 8>& arguments,
+                   uint64_t result) {
+    const uint64_t ticket =
+            g_apiCallWriteIndex.fetch_add(1, std::memory_order_relaxed);
+    ApiCallSlot& slot = g_apiCallRing[ticket % kApiCallRingSize];
+    uint64_t current = slot.sequence.load(std::memory_order_acquire);
+    if ((current & 1U) != 0 ||
+        (current != 0 && current / 2U > ticket)) {
+        g_apiCallDropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const uint64_t writing = ticket * 2U + 1U;
+    if (!slot.sequence.compare_exchange_strong(
+                current, writing, std::memory_order_acq_rel,
+                std::memory_order_relaxed)) {
+        g_apiCallDropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    slot.symbolId.store(entry.symbolId, std::memory_order_relaxed);
+    for (size_t i = 0; i < arguments.size(); ++i)
+        slot.arguments[i].store(arguments[i], std::memory_order_relaxed);
+    slot.result.store(result, std::memory_order_relaxed);
+    slot.threadId.store(currentThreadId(), std::memory_order_relaxed);
+    slot.sequence.store(ticket * 2U + 2U, std::memory_order_release);
+}
+
+bool writeSignalBytes(int fd, const char* data, size_t size) {
+    size_t written = 0;
+    while (written < size) {
+        const ssize_t count = write(fd, data + written, size - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        written += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+void writeSignalText(int fd, const char* text) {
+    size_t length = 0;
+    while (text[length] != '\0') ++length;
+    writeSignalBytes(fd, text, length);
+}
+
+void writeSignalJsonString(int fd, const char* text, size_t maximum) {
+    writeSignalText(fd, "\"");
+    for (size_t i = 0; i < maximum && text[i] != '\0'; ++i) {
+        if (text[i] == '"' || text[i] == '\\') {
+            writeSignalText(fd, "\\");
+            writeSignalBytes(fd, text + i, 1);
+        } else if (text[i] == '\n') {
+            writeSignalText(fd, "\\n");
+        } else if (text[i] == '\r') {
+            writeSignalText(fd, "\\r");
+        } else if (static_cast<unsigned char>(text[i]) >= 0x20U) {
+            writeSignalBytes(fd, text + i, 1);
+        }
+    }
+    writeSignalText(fd, "\"");
+}
+
+void writeSignalHex(int fd, uint64_t value) {
+    static constexpr char digits[] = "0123456789abcdef";
+    char buffer[18] = {'"', '0', 'x'};
+    for (int i = 0; i < 16; ++i) {
+        const unsigned shift = static_cast<unsigned>((15 - i) * 4);
+        buffer[3 + i] = digits[(value >> shift) & 0xfU];
+    }
+    buffer[17] = '"';
+    writeSignalBytes(fd, buffer, sizeof(buffer));
+}
+
+void writeSignalNumber(int fd, uint64_t value) {
+    char digits[24];
+    size_t count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0 && count < sizeof(digits));
+    while (count != 0)
+        writeSignalBytes(fd, &digits[--count], 1);
+}
+
 }  // namespace
 
 std::mutex& hostModulesMutex() {
@@ -84,26 +224,189 @@ uint64_t resolveHostExport(const std::string& module, const std::string& name,
     return 0;
 }
 
-uint64_t addHostCallProc(HostProc proc) {
+uint64_t addHostCallProc(HostProc proc, const std::string& module,
+                         const std::string& function) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     uint64_t guestAddr = nextHostCallAddr;
     nextHostCallAddr += 0x1000;
-    g_hostCallProcs.push_back({guestAddr, proc});
+    auto entry = std::make_unique<HostCallEntry>();
+    entry->guestAddr = guestAddr;
+    entry->proc = proc;
+    entry->module = module;
+    entry->function = function;
+    entry->symbolId = static_cast<uint32_t>(g_hostCallProcs.size());
+    if (entry->symbolId < kMaxTraceSymbols) {
+        TraceSymbol& symbol = g_traceSymbols[entry->symbolId];
+        const size_t moduleLength =
+                std::min(module.size(), kTraceModuleNameSize - 1U);
+        const size_t functionLength =
+                std::min(function.size(), kTraceFunctionNameSize - 1U);
+        std::memcpy(symbol.module, module.data(), moduleLength);
+        std::memcpy(symbol.function, function.data(), functionLength);
+        g_traceSymbolCount.store(entry->symbolId + 1U,
+                                 std::memory_order_release);
+    }
+    g_hostCallProcs.push_back(std::move(entry));
     return guestAddr;
 }
 
 HostProc resolveHostCallProc(uint64_t guestAddr) {
-    std::lock_guard<std::mutex> lock(hostModulesMutex());
-    for (const HostCallEntry& entry : g_hostCallProcs) {
-        if (entry.guestAddr == guestAddr) return entry.proc;
+    HostCallEntry* entry = findHostCallEntry(guestAddr);
+    return entry == nullptr ? nullptr : entry->proc;
+}
+
+std::vector<ApiCallRecord> recentApiCalls(size_t maximum) {
+    maximum = std::min(maximum, kApiCallRingSize);
+    const uint64_t end = g_apiCallWriteIndex.load(std::memory_order_acquire);
+    const uint64_t start = end > maximum ? end - maximum : 0;
+    std::vector<ApiCallRecord> records;
+    records.reserve(static_cast<size_t>(end - start));
+    for (uint64_t ticket = start; ticket < end; ++ticket) {
+        const uint64_t expected = ticket * 2U + 2U;
+        const ApiCallSlot& slot = g_apiCallRing[ticket % kApiCallRingSize];
+        if (slot.sequence.load(std::memory_order_acquire) != expected) continue;
+        const uint32_t symbolId = slot.symbolId.load(std::memory_order_relaxed);
+        ApiCallRecord record;
+        record.sequence = ticket + 1U;
+        record.threadId = slot.threadId.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < record.arguments.size(); ++i)
+            record.arguments[i] =
+                    slot.arguments[i].load(std::memory_order_relaxed);
+        record.result = slot.result.load(std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(hostModulesMutex());
+            if (symbolId >= g_hostCallProcs.size()) continue;
+            record.module = g_hostCallProcs[symbolId]->module;
+            record.function = g_hostCallProcs[symbolId]->function;
+        }
+        if (slot.sequence.load(std::memory_order_acquire) == expected)
+            records.push_back(std::move(record));
     }
-    return nullptr;
+    return records;
+}
+
+std::vector<ApiImportCount> topApiImports(size_t maximum) {
+    std::vector<ApiImportCount> counts;
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        counts.reserve(g_hostCallProcs.size());
+        for (const auto& entry : g_hostCallProcs) {
+            const uint64_t calls = entry->calls.load(std::memory_order_relaxed);
+            if (calls != 0)
+                counts.push_back({entry->module, entry->function, calls});
+        }
+    }
+    std::sort(counts.begin(), counts.end(),
+              [](const ApiImportCount& left, const ApiImportCount& right) {
+                  if (left.calls != right.calls) return left.calls > right.calls;
+                  if (left.module != right.module) return left.module < right.module;
+                  return left.function < right.function;
+              });
+    if (counts.size() > maximum) counts.resize(maximum);
+    return counts;
+}
+
+uint64_t droppedApiCallCount() {
+    return g_apiCallDropped.load(std::memory_order_relaxed);
+}
+
+void writeApiTraceSignalSafe(int fd) {
+    struct SignalCall {
+        uint64_t sequence = 0;
+        uint64_t threadId = 0;
+        uint32_t symbolId = 0;
+        std::array<uint64_t, 8> arguments{};
+        uint64_t result = 0;
+    };
+    std::array<SignalCall, 64> calls{};
+    size_t callCount = 0;
+    const uint64_t end = g_apiCallWriteIndex.load(std::memory_order_acquire);
+    const uint64_t start = end > calls.size() ? end - calls.size() : 0;
+    const uint32_t symbolCount =
+            g_traceSymbolCount.load(std::memory_order_acquire);
+    for (uint64_t ticket = start; ticket < end; ++ticket) {
+        const uint64_t expected = ticket * 2U + 2U;
+        const ApiCallSlot& slot = g_apiCallRing[ticket % kApiCallRingSize];
+        if (slot.sequence.load(std::memory_order_acquire) != expected) continue;
+        SignalCall call;
+        call.symbolId = slot.symbolId.load(std::memory_order_relaxed);
+        if (call.symbolId >= symbolCount || call.symbolId >= kMaxTraceSymbols)
+            continue;
+        call.sequence = ticket + 1U;
+        call.threadId = slot.threadId.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < call.arguments.size(); ++i)
+            call.arguments[i] =
+                    slot.arguments[i].load(std::memory_order_relaxed);
+        call.result = slot.result.load(std::memory_order_relaxed);
+        if (slot.sequence.load(std::memory_order_acquire) == expected)
+            calls[callCount++] = call;
+    }
+
+    writeSignalText(fd, "\"recent_api_calls\":[");
+    for (size_t i = 0; i < callCount; ++i) {
+        if (i != 0) writeSignalText(fd, ",");
+        const SignalCall& call = calls[i];
+        const TraceSymbol& symbol = g_traceSymbols[call.symbolId];
+        writeSignalText(fd, "{\"sequence\":");
+        writeSignalNumber(fd, call.sequence);
+        writeSignalText(fd, ",\"thread_id\":");
+        writeSignalNumber(fd, call.threadId);
+        writeSignalText(fd, ",\"module\":");
+        writeSignalJsonString(fd, symbol.module, sizeof(symbol.module));
+        writeSignalText(fd, ",\"function\":");
+        writeSignalJsonString(fd, symbol.function, sizeof(symbol.function));
+        writeSignalText(fd, ",\"arguments\":[");
+        for (size_t argument = 0; argument < call.arguments.size(); ++argument) {
+            if (argument != 0) writeSignalText(fd, ",");
+            writeSignalHex(fd, call.arguments[argument]);
+        }
+        writeSignalText(fd, "],\"return\":");
+        writeSignalHex(fd, call.result);
+        writeSignalText(fd, "}");
+    }
+    writeSignalText(fd, "],\"top_imports\":[");
+
+    struct TopImport {
+        uint32_t symbolId = 0;
+        uint64_t calls = 0;
+    };
+    std::array<TopImport, 50> top{};
+    size_t topCount = 0;
+    for (uint32_t symbolId = 0; symbolId < symbolCount; ++symbolId) {
+        const uint64_t callCount =
+                g_traceCallCounts[symbolId].load(std::memory_order_relaxed);
+        if (callCount == 0) continue;
+        size_t position = 0;
+        while (position < topCount &&
+               (top[position].calls > callCount ||
+                (top[position].calls == callCount &&
+                 top[position].symbolId < symbolId)))
+            ++position;
+        if (position >= top.size()) continue;
+        if (topCount < top.size()) ++topCount;
+        for (size_t move = topCount - 1; move > position; --move)
+            top[move] = top[move - 1];
+        top[position] = {symbolId, callCount};
+    }
+    for (size_t i = 0; i < topCount; ++i) {
+        if (i != 0) writeSignalText(fd, ",");
+        const TraceSymbol& symbol = g_traceSymbols[top[i].symbolId];
+        writeSignalText(fd, "{\"module\":");
+        writeSignalJsonString(fd, symbol.module, sizeof(symbol.module));
+        writeSignalText(fd, ",\"function\":");
+        writeSignalJsonString(fd, symbol.function, sizeof(symbol.function));
+        writeSignalText(fd, ",\"calls\":");
+        writeSignalNumber(fd, top[i].calls);
+        writeSignalText(fd, "}");
+    }
+    writeSignalText(fd, "],\"api_calls_dropped\":");
+    writeSignalNumber(fd, g_apiCallDropped.load(std::memory_order_relaxed));
 }
 
 bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
                   const X64GuestMemory& memory, uint64_t& result) {
-    HostProc proc = resolveHostCallProc(guestProcAddr);
-    if (!proc) return false;
+    HostCallEntry* entry = findHostCallEntry(guestProcAddr);
+    if (entry == nullptr || entry->proc == nullptr) return false;
 
     // Windows x64 args: RCX, RDX, R8, R9, then stack.
     uint64_t arg1 = cpu.gpr[1];  // RCX
@@ -130,9 +433,17 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
     }
 
     GuestMemoryScope memoryScope(memory, cpu);
-    result = proc(arg1, arg2, arg3, arg4,
-                  stackArgs[0], stackArgs[1],
-                  stackArgs[2], stackArgs[3]);
+    entry->calls.fetch_add(1, std::memory_order_relaxed);
+    if (entry->symbolId < kMaxTraceSymbols)
+        g_traceCallCounts[entry->symbolId].fetch_add(
+                1, std::memory_order_relaxed);
+    result = entry->proc(arg1, arg2, arg3, arg4,
+                         stackArgs[0], stackArgs[1],
+                         stackArgs[2], stackArgs[3]);
+    recordApiCall(*entry,
+                  {arg1, arg2, arg3, arg4, stackArgs[0], stackArgs[1],
+                   stackArgs[2], stackArgs[3]},
+                  result);
     return true;
 }
 

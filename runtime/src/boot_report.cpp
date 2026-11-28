@@ -1,4 +1,5 @@
 #include "rottr/boot_report.h"
+#include "rottr/x64_bridge.h"
 
 #include <algorithm>
 #include <atomic>
@@ -125,7 +126,10 @@ std::string cpuRegistersJson(const rottr_cpu& cpu) {
     return stream.str();
 }
 
-std::string serializeReport(const BootReportData& report) {
+std::string serializeReport(const BootReportData& report,
+                            const std::vector<ApiCallRecord>& apiCalls,
+                            const std::vector<ApiImportCount>& topImports,
+                            uint64_t droppedApiCalls) {
     std::ostringstream stream;
     stream << "{\n"
            << "  \"format_version\": 1,\n"
@@ -184,8 +188,29 @@ std::string serializeReport(const BootReportData& report) {
                << ",\"base\":" << jsonString(hexValue(module.base))
                << ",\"size\":" << module.size << '}';
     }
-    stream << "],\n  \"recent_api_calls\": [],\n"
-           << "  \"top_imports\": [],\n"
+    stream << "],\n  \"recent_api_calls\": [";
+    for (size_t i = 0; i < apiCalls.size(); ++i) {
+        const ApiCallRecord& call = apiCalls[i];
+        if (i != 0) stream << ',';
+        stream << "{\"sequence\":" << call.sequence
+               << ",\"thread_id\":" << call.threadId
+               << ",\"module\":" << jsonString(call.module)
+               << ",\"function\":" << jsonString(call.function)
+               << ",\"arguments\":[";
+        for (size_t argument = 0; argument < call.arguments.size(); ++argument) {
+            if (argument != 0) stream << ',';
+            stream << jsonString(hexValue(call.arguments[argument]));
+        }
+        stream << "],\"return\":" << jsonString(hexValue(call.result)) << '}';
+    }
+    stream << "],\n  \"top_imports\": [";
+    for (size_t i = 0; i < topImports.size(); ++i) {
+        if (i != 0) stream << ',';
+        stream << "{\"module\":" << jsonString(topImports[i].module)
+               << ",\"function\":" << jsonString(topImports[i].function)
+               << ",\"calls\":" << topImports[i].calls << '}';
+    }
+    stream << "],\n  \"api_calls_dropped\": " << droppedApiCalls << ",\n"
            << "  \"unresolved_imports_hit\": [";
     for (size_t i = 0; i < report.unresolvedImportsHit.size(); ++i) {
         if (i != 0) stream << ',';
@@ -401,12 +426,12 @@ void crashHandler(int signalNumber, siginfo_t*, void* context) {
             signalWriteCpu(*gActiveCpu);
             signalWriteLiteral("}", 1);
         }
-        signalWriteLiteral("],\"exit_code\":null,\"recent_api_calls\":[],"
-                           "\"top_imports\":[],\"unresolved_imports_hit\":[],"
+        signalWriteLiteral("],\"exit_code\":null,",
+                           sizeof("],\"exit_code\":null,") - 1);
+        writeApiTraceSignalSafe(reportFd);
+        signalWriteLiteral(",\"unresolved_imports_hit\":[],"
                            "\"vulkan_state\":{\"initialized\":",
-                           sizeof("],\"exit_code\":null,\"recent_api_calls\":[],"
-                                  "\"top_imports\":[],"
-                                  "\"unresolved_imports_hit\":[],"
+                           sizeof(",\"unresolved_imports_hit\":[],"
                                   "\"vulkan_state\":{\"initialized\":") - 1);
         const bool vulkanInitialized =
                 gVulkanInitialized.load(std::memory_order_relaxed);
@@ -606,7 +631,10 @@ bool BootReportSession::finish(const BootReportData& report) {
         written_ = true;
         return false;
     }
-    const std::string serialized = serializeReport(report);
+    const std::vector<ApiCallRecord> apiCalls = recentApiCalls(64);
+    const std::vector<ApiImportCount> imports = topApiImports(50);
+    const std::string serialized = serializeReport(
+            report, apiCalls, imports, droppedApiCallCount());
     const bool reportWritten =
             ftruncate(reportFd_, 0) == 0 && lseek(reportFd_, 0, SEEK_SET) >= 0 &&
             writeAll(reportFd_, serialized);
