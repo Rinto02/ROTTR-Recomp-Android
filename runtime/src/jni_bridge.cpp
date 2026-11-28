@@ -452,13 +452,22 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                     "0\nCould not retain the loaded ROTTR.exe image.\n");
         }
 
+        std::string report =
+                "Mapped ROTTR.exe and available DLL dependencies into guest memory.\n";
+        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
+        {
+            GuestModuleRegistryScope registryScope(state->modules.get());
+            report += attempt_guest_startup(*state, mainImage);
+        }
+        if (!storageFailure.empty()) report += storageFailure + "\n";
+        state->modules->setFileOpener({});
+        env->DeleteLocalRef(folderClass);
         const std::vector<rottr::PeImage*> images =
                 state->modules->initializationOrder();
         size_t importCount = 0;
         size_t unresolvedCount = 0;
-        std::string report =
-                "Mapped ROTTR.exe and available DLL dependencies into guest memory.\n";
-        report += "Guest images mapped: " + std::to_string(images.size()) + "\n";
+        report += "Guest images mapped after startup probe: " +
+                  std::to_string(images.size()) + "\n";
         report += "ROTTR.exe imports: " +
                   std::to_string(mainImage->imports().size()) +
                   "; unresolved: " +
@@ -470,7 +479,6 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         report += "Imports across mapped images: " +
                   std::to_string(importCount) + "; unresolved: " +
                   std::to_string(unresolvedCount) + "\n";
-
         size_t shown = 0;
         for (const rottr::PeImage* image : images) {
             for (const rottr::PeMissingImport& missing :
@@ -481,14 +489,6 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
             }
             if (shown == 8) break;
         }
-        LOGI("Starting bounded x86-64 entry-point probe for ROTTR.exe");
-        {
-            GuestModuleRegistryScope registryScope(state->modules.get());
-            report += attempt_guest_startup(*state, mainImage);
-        }
-        if (!storageFailure.empty()) report += storageFailure + "\n";
-        state->modules->setFileOpener({});
-        env->DeleteLocalRef(folderClass);
         report += "This is a bounded startup probe, not gameplay: unresolved imports, "
                   "complete Windows process services, CPU coverage, and the D3D11/DXGI "
                   "to Vulkan COM bridge are still incomplete.\n";
