@@ -48,6 +48,7 @@ void render_loop(rottr::VulkanRenderer* renderer) {
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
     auto lastReport = start;
+    LOGI("Vulkan render thread started");
     while (g_running.load()) {
         const auto now = clock::now();
         if (!renderer->drawFrame(std::chrono::duration<float>(now - start).count())) {
@@ -59,9 +60,13 @@ void render_loop(rottr::VulkanRenderer* renderer) {
             lastReport = now;
         }
     }
+    LOGI("Vulkan render thread stopped; frames presented=%llu",
+         static_cast<unsigned long long>(renderer->presentedFrames()));
 }
 
 void stop_rendering() {
+    const bool wasRunning = g_running.load();
+    if (wasRunning) LOGI("Stopping Vulkan renderer");
     g_running.store(false);
     if (g_thread.joinable()) g_thread.join();
     g_renderer.reset();  // destroys Vulkan objects before the window is released
@@ -69,10 +74,14 @@ void stop_rendering() {
         ANativeWindow_release(g_window);
         g_window = nullptr;
     }
+    if (wasRunning) LOGI("Vulkan renderer stopped");
 }
 
 bool start_rendering(ANativeWindow* window) {
     g_window = window;  // takes over the caller's reference
+    LOGI("Starting Vulkan renderer: initial window=%dx%d format=%d",
+         ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
+         ANativeWindow_getFormat(window));
 
     // Set the native buffer size before creating the Vulkan Android surface. This keeps
     // swapchain images at 720p instead of allocating full device-resolution buffers.
@@ -85,7 +94,8 @@ bool start_rendering(ANativeWindow* window) {
     }
     const int32_t bufferWidth = ANativeWindow_getWidth(window);
     const int32_t bufferHeight = ANativeWindow_getHeight(window);
-    LOGI("Native render buffer: %dx%d (target 1280x720)", bufferWidth, bufferHeight);
+    LOGI("Native render buffer after geometry: %dx%d format=%d (target 1280x720)",
+         bufferWidth, bufferHeight, ANativeWindow_getFormat(window));
     // Not fatal: some devices still report the old size at this point.
     if (bufferWidth <= 0 || bufferHeight <= 0) {
         LOGE("invalid native buffer size");
@@ -100,9 +110,11 @@ bool start_rendering(ANativeWindow* window) {
         info.window = window;
         return vkCreateAndroidSurfaceKHR(instance, &info, nullptr, surface);
     };
+    LOGI("Initializing Vulkan instance, Android surface, device and swapchain");
     if (!renderer->init(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, createSurface,
                         static_cast<uint32_t>(bufferWidth),
                         static_cast<uint32_t>(bufferHeight))) {
+        LOGE("Vulkan renderer initialization failed");
         stop_rendering();
         return false;
     }
@@ -110,6 +122,7 @@ bool start_rendering(ANativeWindow* window) {
     g_renderer = std::move(renderer);
     g_running.store(true);
     g_thread = std::thread(render_loop, g_renderer.get());
+    LOGI("Vulkan renderer initialized successfully");
     return true;
 }
 
@@ -117,8 +130,12 @@ bool start_rendering(ANativeWindow* window) {
 std::string inspect_fd(int fd, bool& passed) {
     constexpr off_t kMaxBytes = 512 * 1024 * 1024;
     struct stat info{};
-    if (fstat(fd, &info) != 0 || info.st_size <= 0 || info.st_size > kMaxBytes)
+    if (fstat(fd, &info) != 0 || info.st_size <= 0 || info.st_size > kMaxBytes) {
+        LOGE("PE inspection rejected input: cannot size it, empty, or larger than 512 MiB");
         return "Header check failed: cannot size the file, or it is empty or over 512 MiB\n";
+    }
+    LOGI("Read-only PE inspection started: %lld bytes",
+         static_cast<long long>(info.st_size));
     std::vector<uint8_t> bytes;
     try {
         bytes.resize(static_cast<size_t>(info.st_size));
@@ -128,11 +145,15 @@ std::string inspect_fd(int fd, bool& passed) {
     size_t done = 0;
     while (done < bytes.size()) {
         const ssize_t n = pread(fd, bytes.data() + done, bytes.size() - done, static_cast<off_t>(done));
-        if (n <= 0) return "Header check failed: could not read the file\n";
+        if (n <= 0) {
+            LOGE("PE inspection read failed at offset %zu", done);
+            return "Header check failed: could not read the file\n";
+        }
         done += static_cast<size_t>(n);
     }
     const rottr::PeReport report = rottr::inspectPe(bytes.data(), bytes.size());
     passed = report.passed();
+    LOGI("Read-only PE inspection completed: %s", passed ? "passed" : "failed");
     return rottr::describePe(report);
 }
 
@@ -158,6 +179,7 @@ Java_com_rottr_recomp_NativeBridge_nativeInspectExe(JNIEnv* env, jclass, jint fd
 JNIEXPORT jboolean JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject surface) {
     if (surface == nullptr) {
+        LOGI("nativeSetSurface received null; stopping renderer");
         stop_rendering();
         return JNI_FALSE;
     }
@@ -166,6 +188,9 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
         LOGE("ANativeWindow_fromSurface returned null");
         return JNI_FALSE;
     }
+    LOGI("nativeSetSurface received window %dx%d format=%d",
+         ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
+         ANativeWindow_getFormat(window));
     if (window == g_window && g_renderer != nullptr) {
         ANativeWindow_release(window);  // already rendering to it; size changes are handled there
         return JNI_TRUE;
@@ -176,11 +201,13 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
 
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeReleaseSurface(JNIEnv*, jclass) {
+    LOGI("nativeReleaseSurface called");
     stop_rendering();
 }
 
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint count) {
+    LOGI("Boot stages completed: %d", count);
     g_stagesDone = count;
     if (g_renderer != nullptr) g_renderer->setStagesDone(count);
 }

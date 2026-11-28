@@ -29,3 +29,19 @@ If a manual workflow is run, inspect its actual run result and artifact before r
 Android allows an in-place update only when the signing certificate matches and the version code is compatible. A local Android debug keystore and a CI-generated debug keystore are different signing identities unless deliberately configured to match. Do not promise update compatibility without verifying the certificate used for both APKs.
 
 Debug APKs are for development and testing, not production distribution.
+
+## Device diagnostics
+
+The app writes Java and native process logs to
+`Internal storage/ROTTR-logs/ROTTR_<timestamp>.log`. Grant the requested
+"All files access" permission if logs should be stored in that shared folder;
+otherwise startup diagnostics remain in app-private storage until access is
+granted.
+
+The log includes device/Android version, launcher and surface lifecycle,
+read-only executable-inspection outcome, Vulkan GPU vendor/device/driver
+versions, queue selection, surface formats and extents, available and selected
+present mode, swapchain setup, first-frame presentation, periodic frame counts,
+and Vulkan errors. Review the file before sharing because it can also include
+paths or other app-process diagnostic details. Game files and their contents
+are not copied into the log.

@@ -12,6 +12,26 @@ namespace {
 constexpr uint64_t kAcquireTimeoutNs = 100'000'000;   // lets the render thread stop promptly
 constexpr uint64_t kFenceTimeoutNs = 2'000'000'000;
 
+const char* presentModeName(VkPresentModeKHR mode) {
+    switch (mode) {
+        case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
+        case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
+        case VK_PRESENT_MODE_FIFO_KHR: return "FIFO";
+        case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
+        default: return "UNKNOWN";
+    }
+}
+
+const char* deviceTypeName(VkPhysicalDeviceType type) {
+    switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: return "cpu";
+        default: return "other";
+    }
+}
+
 }  // namespace
 
 void VulkanRenderer::logf(bool isError, const char* format, ...) const {
@@ -45,6 +65,8 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
     info.pApplicationInfo = &app;
     info.enabledExtensionCount = 2;
     info.ppEnabledExtensionNames = extensions;
+    logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
+         extensions[0], extensions[1], width, height);
 
     const bool ok = check(vkCreateInstance(&info, nullptr, &instance_), "vkCreateInstance") &&
                     check(createSurface(instance_, &surface_), "create surface") &&
@@ -56,28 +78,52 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
 bool VulkanRenderer::pickDevice() {
     uint32_t count = 0;
     if (!check(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerate devices")) return false;
+    logf(false, "Vulkan physical device count: %u", count);
     std::vector<VkPhysicalDevice> devices(count);
-    if (count == 0 || vkEnumeratePhysicalDevices(instance_, &count, devices.data()) < 0) {
+    if (count == 0) {
         logf(true, "no Vulkan device found");
         return false;
     }
-    for (VkPhysicalDevice candidate : devices) {
+    const VkResult enumerateResult =
+            vkEnumeratePhysicalDevices(instance_, &count, devices.data());
+    if (enumerateResult != VK_SUCCESS) {
+        check(enumerateResult, "enumerate physical devices");
+        return false;
+    }
+    devices.resize(count);
+    for (uint32_t deviceIndex = 0; deviceIndex < count; ++deviceIndex) {
+        const VkPhysicalDevice candidate = devices[deviceIndex];
+        VkPhysicalDeviceProperties device{};
+        vkGetPhysicalDeviceProperties(candidate, &device);
+        logf(false,
+             "Vulkan device[%u]: %s, type=%s vendor=0x%04x device=0x%04x "
+             "API=%u.%u.%u driver=0x%x",
+             deviceIndex, device.deviceName, deviceTypeName(device.deviceType),
+             device.vendorID, device.deviceID,
+             VK_API_VERSION_MAJOR(device.apiVersion),
+             VK_API_VERSION_MINOR(device.apiVersion),
+             VK_API_VERSION_PATCH(device.apiVersion), device.driverVersion);
         uint32_t families = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
         std::vector<VkQueueFamilyProperties> properties(families);
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, properties.data());
         for (uint32_t i = 0; i < families; ++i) {
             VkBool32 present = VK_FALSE;
-            if (vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface_, &present) != VK_SUCCESS)
+            const VkResult supportResult =
+                    vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface_, &present);
+            if (supportResult != VK_SUCCESS) {
+                logf(true, "device[%u] queue[%u] surface support query failed: VkResult %d",
+                     deviceIndex, i, static_cast<int>(supportResult));
                 continue;
+            }
+            logf(false, "device[%u] queue[%u]: flags=0x%x present=%s",
+                 deviceIndex, i, properties[i].queueFlags,
+                 present ? "yes" : "no");
             if (present && (properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
                 physical_ = candidate;
                 queueFamily_ = i;
-                VkPhysicalDeviceProperties device{};
-                vkGetPhysicalDeviceProperties(candidate, &device);
-                logf(false, "GPU: %s, Vulkan %u.%u.%u, driver 0x%x", device.deviceName,
-                     VK_API_VERSION_MAJOR(device.apiVersion), VK_API_VERSION_MINOR(device.apiVersion),
-                     VK_API_VERSION_PATCH(device.apiVersion), device.driverVersion);
+                logf(false, "Selected Vulkan device[%u] queue[%u] for graphics and present",
+                     deviceIndex, i);
                 return true;
             }
         }
@@ -129,16 +175,33 @@ bool VulkanRenderer::createSwapchain() {
     VkSurfaceCapabilitiesKHR caps{};
     if (!check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps), "surface capabilities"))
         return false;
+    logf(false,
+         "Surface capabilities: current=%ux%u min=%ux%u max=%ux%u images=%u..%u "
+         "usage=0x%x transforms=0x%x compositeAlpha=0x%x",
+         caps.currentExtent.width, caps.currentExtent.height,
+         caps.minImageExtent.width, caps.minImageExtent.height,
+         caps.maxImageExtent.width, caps.maxImageExtent.height,
+         caps.minImageCount, caps.maxImageCount, caps.supportedUsageFlags,
+         caps.supportedTransforms, caps.supportedCompositeAlpha);
 
     uint32_t count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count, nullptr);
+    if (!check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count, nullptr),
+               "query surface format count"))
+        return false;
     std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count, formats.data());
+    if (!check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count,
+                                                    formats.data()),
+               "query surface formats"))
+        return false;
+    formats.resize(count);
     if (count == 0) {
         logf(true, "surface reports no formats");
         return false;
     }
     VkSurfaceFormatKHR chosen = formats[0];
+    for (const VkSurfaceFormatKHR& f : formats)
+        logf(false, "Surface format available: format=%d colorSpace=%d",
+             static_cast<int>(f.format), static_cast<int>(f.colorSpace));
     for (const VkSurfaceFormatKHR& f : formats) {
         if (f.format == VK_FORMAT_R8G8B8A8_UNORM || f.format == VK_FORMAT_B8G8R8A8_UNORM) {
             chosen = f;
@@ -147,11 +210,35 @@ bool VulkanRenderer::createSwapchain() {
     }
     format_ = chosen.format;
 
+    uint32_t presentModeCount = 0;
+    if (!check(vkGetPhysicalDeviceSurfacePresentModesKHR(
+                       physical_, surface_, &presentModeCount, nullptr),
+               "query present mode count"))
+        return false;
+    std::vector<VkPresentModeKHR> presentModes(presentModeCount);
+    if (!check(vkGetPhysicalDeviceSurfacePresentModesKHR(
+                       physical_, surface_, &presentModeCount, presentModes.data()),
+               "query present modes"))
+        return false;
+    presentModes.resize(presentModeCount);
+    bool fifoSupported = false;
+    for (VkPresentModeKHR mode : presentModes) {
+        logf(false, "Present mode available: %s (%d)", presentModeName(mode),
+             static_cast<int>(mode));
+        if (mode == VK_PRESENT_MODE_FIFO_KHR) fifoSupported = true;
+    }
+    if (!fifoSupported) {
+        logf(true, "FIFO present mode is required by Vulkan but was not reported");
+        return false;
+    }
+
     extent_ = caps.currentExtent;
     if (extent_.width == UINT32_MAX) {
         extent_.width = std::clamp(requested_.width, caps.minImageExtent.width, caps.maxImageExtent.width);
         extent_.height = std::clamp(requested_.height, caps.minImageExtent.height, caps.maxImageExtent.height);
     }
+    logf(false, "Swapchain extent selected: requested=%ux%u selected=%ux%u",
+         requested_.width, requested_.height, extent_.width, extent_.height);
     if (extent_.width == 0 || extent_.height == 0) {
         logf(true, "surface has zero size");
         return false;
@@ -248,8 +335,12 @@ bool VulkanRenderer::createSwapchain() {
         if (!check(vkCreateSemaphore(device_, &semaphore, nullptr, &renderDone_[i]), "vkCreateSemaphore"))
             return false;
     }
-    logf(false, "swapchain ready: %ux%u, %u images, format %d", extent_.width, extent_.height, count,
-         static_cast<int>(format_));
+    logf(false,
+         "Swapchain ready: extent=%ux%u images=%u format=%d colorSpace=%d "
+         "presentMode=%s transform=0x%x compositeAlpha=0x%x",
+         extent_.width, extent_.height, count, static_cast<int>(format_),
+         static_cast<int>(chosen.colorSpace), presentModeName(info.presentMode),
+         info.preTransform, info.compositeAlpha);
     return true;
 }
 
@@ -267,6 +358,7 @@ void VulkanRenderer::destroySwapchain() {
 }
 
 bool VulkanRenderer::recreateSwapchain() {
+    logf(false, "Recreating Vulkan swapchain");
     if (!check(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle")) return false;
     destroySwapchain();
     return createSwapchain();
