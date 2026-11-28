@@ -71,6 +71,15 @@ static std::vector<uint8_t> buildRejectingDll() {
     return builder.build();
 }
 
+static std::vector<uint8_t> buildDynamicallyLoadedDll() {
+    Builder builder(0x140000000ULL, 0x5000, 0x4000);
+    builder.dll(true);
+    builder.entry(0x1000);
+    builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    builder.raw(0x200, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});
+    return builder.build();
+}
+
 // Build "dep.dll" importing "BaseFunc" from base.dll.
 static std::vector<uint8_t> buildDepDll() {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
@@ -168,6 +177,7 @@ int main() {
 
     std::vector<uint8_t> baseDll = buildBaseDll();
     std::vector<uint8_t> rejectingDll = buildRejectingDll();
+    std::vector<uint8_t> dynamicallyLoadedDll = buildDynamicallyLoadedDll();
     std::vector<uint8_t> depDll = buildDepDll();
     std::vector<uint8_t> cycADll = buildCycADll();
     std::vector<uint8_t> cycBDll = buildCycBDll();
@@ -180,6 +190,7 @@ int main() {
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "base.dll") { bytes = baseDll; return true; }
         if (name == "reject.dll") { bytes = rejectingDll; return true; }
+        if (name == "dynamic.dll") { bytes = dynamicallyLoadedDll; return true; }
         if (name == "dep.dll") { bytes = depDll; return true; }
         if (name == "cyc_a.dll") { bytes = cycADll; return true; }
         if (name == "cyc_b.dll") { bytes = cycBDll; return true; }
@@ -318,7 +329,8 @@ int main() {
     const uint64_t wideName = guestBase + 0xff180U;
     const char moduleName[] = "dep.dll";
     const char functionName[] = "BaseFunc";
-    const uint16_t wideModuleName[] = {'b', 'a', 's', 'e', '.', 'd', 'l', 'l', 0};
+    const uint16_t wideModuleName[] = {
+            'd', 'y', 'n', 'a', 'm', 'i', 'c', '.', 'd', 'l', 'l', 0};
     if (!expect(rottr_guest_write(memory, narrowName, moduleName,
                                   sizeof(moduleName)) == 0,
                 "write dynamic DLL name") ||
@@ -374,9 +386,13 @@ int main() {
     apiCpu.gpr[1] = wideName;
     uint64_t wideLoadedBase = 0;
     if (!expect(rottr::callHostProc(loadLibraryW, apiCpu, guest,
-                                    wideLoadedBase) &&
-                        wideLoadedBase == base->base(),
-                "LoadLibraryW must resolve a loaded guest DLL"))
+                                    wideLoadedBase),
+                "call LoadLibraryW host bridge"))
+        return 1;
+    rottr::PeImage* dynamicImage = registry.findModule("dynamic.dll");
+    if (!expect(dynamicImage != nullptr &&
+                        wideLoadedBase == dynamicImage->base(),
+                "LoadLibraryW must map a new guest DLL and run its DllMain"))
         return 1;
     apiCpu.gpr[1] = 0;
     uint64_t mainModuleBase = 0;
