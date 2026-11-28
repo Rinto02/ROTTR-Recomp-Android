@@ -473,6 +473,40 @@ extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64
     return static_cast<uint64_t>(pthread_self());
 }
 
+extern "C" uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    return 0;
+}
+
+extern "C" uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
+                                uint64_t divisor, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t) {
+    const auto signedArgument = [](uint64_t value) {
+        const uint32_t bits = static_cast<uint32_t>(value);
+        int32_t signedValue = 0;
+        std::memcpy(&signedValue, &bits, sizeof(signedValue));
+        return static_cast<int64_t>(signedValue);
+    };
+    const int64_t n = signedArgument(numerator);
+    const int64_t m = signedArgument(multiplier);
+    const int64_t d = signedArgument(divisor);
+    if (d == 0) return UINT32_MAX;
+
+    const int64_t product = n * m;
+    int64_t result = product / d;
+    const int64_t remainder = product % d;
+    const int64_t absoluteRemainder =
+            remainder < 0 ? -remainder : remainder;
+    const int64_t absoluteDivisor = d < 0 ? -d : d;
+    if (absoluteRemainder * 2 >= absoluteDivisor) {
+        const bool negative = (product < 0) != (d < 0);
+        result += negative ? -1 : 1;
+    }
+    if (result < INT32_MIN || result > INT32_MAX) return UINT32_MAX;
+    return static_cast<uint32_t>(static_cast<int32_t>(result));
+}
+
 extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
                                       uint64_t startAddr, uint64_t param,
                                       uint64_t flags, uint64_t threadIdPtr,
@@ -1188,6 +1222,31 @@ extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
     return 1;
 }
 
+extern "C" uint64_t host_InitializeCriticalSectionAndSpinCount(
+        uint64_t csPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    return host_InitializeCriticalSection(csPtr, 0, 0, 0, 0, 0, 0, 0);
+}
+
+extern "C" uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<CriticalSectionEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        auto it = g_criticalSections.find(csPtr);
+        if (it == g_criticalSections.end()) return 0;
+        entry = it->second;
+    }
+    if (pthread_mutex_trylock(&entry->native) != 0) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0) entry->owner = pthread_self();
+        ++entry->recursion;
+    }
+    return 1;
+}
+
 extern "C" uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
@@ -1773,6 +1832,8 @@ void registerHostModules() {
         {"Sleep", reinterpret_cast<uint64_t>(&host_Sleep)},
         {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
         {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
+        {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
+        {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
         {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
         {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
@@ -1811,7 +1872,9 @@ void registerHostModules() {
         {"ReleaseSRWLockExclusive", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockExclusive)},
         {"ReleaseSRWLockShared", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockShared)},
         {"InitializeCriticalSection", reinterpret_cast<uint64_t>(&host_InitializeCriticalSection)},
+        {"InitializeCriticalSectionAndSpinCount", reinterpret_cast<uint64_t>(&host_InitializeCriticalSectionAndSpinCount)},
         {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
+        {"TryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_TryEnterCriticalSection)},
         {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
         {"DeleteCriticalSection", reinterpret_cast<uint64_t>(&host_DeleteCriticalSection)},
         {"InitializeConditionVariable", reinterpret_cast<uint64_t>(&host_InitializeConditionVariable)},

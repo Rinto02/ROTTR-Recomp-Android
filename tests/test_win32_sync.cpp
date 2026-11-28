@@ -14,6 +14,12 @@ namespace rottr {
 uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_InitializeCriticalSectionAndSpinCount(
+        uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t);
+uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t);
 uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
                                    uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
@@ -44,6 +50,11 @@ uint64_t host_WaitForSingleObjectEx(uint64_t handle, uint64_t timeout,
                                     uint64_t, uint64_t, uint64_t);
 uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
+                     uint64_t divisor, uint64_t, uint64_t, uint64_t,
+                     uint64_t, uint64_t);
 uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
                            uint64_t name, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t);
@@ -284,6 +295,19 @@ static void* releaseMutexFromOtherThread(void* arg) {
 }
 
 int main() {
+    if (!expect(rottr::host_IsDebuggerPresent(0, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "IsDebuggerPresent must report no Windows debugger") ||
+        !expect(rottr::host_MulDiv(3, 1, 2, 0, 0, 0, 0, 0) == 2 &&
+                        rottr::host_MulDiv(
+                                static_cast<uint32_t>(-3), 1, 2, 0, 0, 0, 0,
+                                0) == static_cast<uint32_t>(-2),
+                "MulDiv must round positive and negative results to nearest") ||
+        !expect(rottr::host_MulDiv(1, 1, 0, 0, 0, 0, 0, 0) == UINT32_MAX &&
+                        rottr::host_MulDiv(
+                                INT32_MAX, 2, 1, 0, 0, 0, 0, 0) == UINT32_MAX,
+                "MulDiv must return -1 for zero divisors and overflow"))
+        return 1;
+
     // ---- Slim reader/writer lock: shared/exclusive semantics and stress ----
     if (!expect(rottr::host_InitializeSRWLock(
                         g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
@@ -337,6 +361,22 @@ int main() {
                                                   0, 0, 0, 0) != 0,
                 "DeleteCriticalSection must succeed"))
         return 1;
+
+    constexpr uint64_t spinSection = 0x2008;
+    if (!expect(rottr::host_InitializeCriticalSectionAndSpinCount(
+                        spinSection, 4000, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_TryEnterCriticalSection(
+                                spinSection, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_TryEnterCriticalSection(
+                                spinSection, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "spin-count initialization and recursive try-enter must work") ||
+        !expect(rottr::host_LeaveCriticalSection(
+                        spinSection, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_LeaveCriticalSection(
+                                spinSection, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "try-enter recursion must be released"))
+        return 1;
+    rottr::host_DeleteCriticalSection(spinSection, 0, 0, 0, 0, 0, 0, 0);
 
     // ---- Stress test: initialize a fresh critical section ----
     if (!expect(rottr::host_InitializeCriticalSection(g_cs, 0, 0, 0,
