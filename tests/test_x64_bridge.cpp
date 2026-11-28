@@ -28,6 +28,25 @@ extern "C" uint64_t host_stack_arg(uint64_t, uint64_t, uint64_t, uint64_t,
     return a5;
 }
 
+namespace {
+rottr_cpu* g_nestedCallbackCpu = nullptr;
+const rottr::X64GuestMemory* g_nestedCallbackMemory = nullptr;
+uint64_t g_nestedCallbackHandle = 0;
+bool g_nestedCallbackSucceeded = false;
+}  // namespace
+
+extern "C" uint64_t host_invoke_nested_callback(
+        uint64_t a1, uint64_t a2, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    uint64_t result = 0;
+    g_nestedCallbackSucceeded =
+            g_nestedCallbackCpu != nullptr &&
+            g_nestedCallbackMemory != nullptr &&
+            rottr::callGuestProc(g_nestedCallbackHandle, *g_nestedCallbackCpu,
+                                 *g_nestedCallbackMemory, a1, a2, 0, 0, result);
+    return g_nestedCallbackSucceeded ? result : 0;
+}
+
 // A guest function (x86-64 machine code) that host code can call via callback:
 //   mov rax, rcx
 //   add rax, rdx
@@ -217,6 +236,61 @@ int main() {
         !expect(cpu.gpr[4] == base + 0x3000 && cpu.rip == base + 0x100 &&
                 cpu.gpr[3] == 0x12345678,
                 "host-to-guest callback must restore the caller CPU state")) {
+        return 1;
+    }
+
+    // A guest callback can call a host API which synchronously invokes a
+    // second guest callback. The outer callback must resume with its CPU state
+    // intact, and the original host caller state must be fully restored.
+    rottr_guest_write(mem, base + 0x2200, kGuestAddCode.data(),
+                      kGuestAddCode.size());
+    const uint64_t nestedHandle =
+            rottr::registerGuestCallback(base + 0x2200);
+    const uint64_t nestedHostAddr = rottr::addHostCallProc(
+            reinterpret_cast<rottr::HostProc>(&host_invoke_nested_callback));
+    std::vector<uint8_t> outerCallback = {
+        0x48, 0xb9, 7, 0, 0, 0, 0, 0, 0, 0,  // mov rcx, 7
+        0x48, 0xba, 8, 0, 0, 0, 0, 0, 0, 0,  // mov rdx, 8
+        0x48, 0xb8,                           // mov rax, nestedHostAddr
+    };
+    for (unsigned i = 0; i < 8; ++i)
+        outerCallback.push_back(
+                static_cast<uint8_t>(nestedHostAddr >> (i * 8)));
+    const uint8_t outerCallbackTail[] = {
+        0x48, 0x83, 0xec, 0x28,  // sub rsp, 0x28 (home area and alignment)
+        0xff, 0xd0,              // call rax
+        0x48, 0x83, 0xc4, 0x28,  // add rsp, 0x28
+        0xc3,                    // ret
+    };
+    outerCallback.insert(outerCallback.end(), std::begin(outerCallbackTail),
+                         std::end(outerCallbackTail));
+    rottr_guest_write(mem, base + 0x2300, outerCallback.data(),
+                      outerCallback.size());
+    g_nestedCallbackCpu = &cpu;
+    g_nestedCallbackMemory = &guest;
+    g_nestedCallbackHandle = nestedHandle;
+
+    rottr_cpu_reset(&cpu, base + 0x100, base + 0x3000);
+    cpu.gpr[3] = 0x3333333333333333;
+    cpu.gpr[5] = 0x5555555555555555;
+    cpu.gpr[6] = 0x6666666666666666;
+    cpu.gpr[7] = 0x7777777777777777;
+    cpu.gpr[12] = 0xcccccccccccccccc;
+    cpu.gpr[13] = 0xdddddddddddddddd;
+    cpu.gpr[14] = 0xeeeeeeeeeeeeeeee;
+    cpu.gpr[15] = 0xffffffffffffffff;
+    cpu.rflags = 0x246;
+    cpu.fsBase = base + 0x1110;
+    cpu.gsBase = base + 0x2220;
+    cpu.xmm[0][0] = 0xa5;
+    const rottr_cpu originalCpu = cpu;
+    const uint64_t outerHandle = rottr::registerGuestCallback(base + 0x2300);
+    const bool nestedOk = rottr::callGuestProc(
+            outerHandle, cpu, guest, 0, 0, 0, 0, cbResult);
+    if (!expect(nestedOk && g_nestedCallbackSucceeded && cbResult == 15,
+                "nested guest callback must return through the outer callback") ||
+        !expect(std::memcmp(&cpu, &originalCpu, sizeof(cpu)) == 0,
+                "nested callbacks must preserve the complete caller CPU state")) {
         return 1;
     }
 
