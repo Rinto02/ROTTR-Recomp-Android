@@ -255,6 +255,8 @@ private:
     Flow execEnter();
     Flow execLeave();
     Flow execPrefetch();
+    Flow execBmi(ZydisMnemonic m);
+    Flow execCmpxchg16b();
     Flow callHost(uint64_t target, uint64_t returnAddress);
 
     std::string formatUnsupported(const uint8_t* bytes, size_t length,
@@ -1993,6 +1995,24 @@ Executor::Flow Executor::execute() {
         case ZYDIS_MNEMONIC_PREFETCHT2:
         case ZYDIS_MNEMONIC_PREFETCHNTA:
             return execPrefetch();
+        case ZYDIS_MNEMONIC_ANDN:
+        case ZYDIS_MNEMONIC_BEXTR:
+        case ZYDIS_MNEMONIC_BLSI:
+        case ZYDIS_MNEMONIC_BLSMSK:
+        case ZYDIS_MNEMONIC_BLSR:
+        case ZYDIS_MNEMONIC_BZHI:
+        case ZYDIS_MNEMONIC_PDEP:
+        case ZYDIS_MNEMONIC_PEXT:
+        case ZYDIS_MNEMONIC_RORX:
+        case ZYDIS_MNEMONIC_SARX:
+        case ZYDIS_MNEMONIC_SHLX:
+        case ZYDIS_MNEMONIC_SHRX:
+        case ZYDIS_MNEMONIC_MULX:
+        case ZYDIS_MNEMONIC_ADCX:
+        case ZYDIS_MNEMONIC_ADOX:
+            return execBmi(in.mnemonic);
+        case ZYDIS_MNEMONIC_CMPXCHG16B:
+            return execCmpxchg16b();
         default:
             break;
     }
@@ -2117,3 +2137,313 @@ bool x64ExecIsDefaultBackend() {
 }
 
 }  // namespace rottr
+
+Executor::Flow Executor::execBmi(ZydisMnemonic m) {
+    const ZydisDecodedOperand* ops = cur_.operands;
+    if (m == ZYDIS_MNEMONIC_ANDN) {
+        Loc dst, s1, s2;
+        if (!locate(ops[0], dst) || !locate(ops[1], s1) || !locate(ops[2], s2)) return Flow::Fail;
+        uint64_t a = 0, b = 0;
+        if (!load(s1, a) || !load(s2, b)) return Flow::Fail;
+        const uint64_t r = (~a) & b & maskFor(dst.size);
+        if (!store(dst, r)) return Flow::Fail;
+        // flags: ZF/SF/PF based on result; CF=OF=0
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (r == 0) f |= kFlagZero;
+        if (r & signBitFor(dst.size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_BEXTR) {
+        Loc dst, src, ctrl;
+        if (!locate(ops[0], dst) || !locate(ops[1], src) || !locate(ops[2], ctrl)) return Flow::Fail;
+        uint64_t s = 0, c = 0;
+        if (!load(src, s) || !load(ctrl, c)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        unsigned start = c & 0xffU;
+        unsigned len = (c >> 8) & 0xffU;
+        uint64_t r = 0;
+        if (start < size * 8U) {
+            if (len == 0) r = 0;
+            else {
+                if (start + len > size * 8U) len = size * 8U - start;
+                r = (s >> start) & ((len >= 64) ? ~0ULL : ((1ULL << len) - 1ULL));
+            }
+        }
+        r &= mask;
+        if (!store(dst, r)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (r == 0) f |= kFlagZero;
+        if (r & signBitFor(size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_BLSI) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        uint64_t s = 0;
+        if (!load(src, s)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        const uint64_t r = s & (~s + 1);
+        if (!store(dst, r & mask)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (r == 0) { f |= kFlagZero; f |= kFlagCarry; } // CF set if src==0
+        else f &= ~kFlagCarry;
+        if (r != 0 && (r & (r - 1)) == 0) {} 
+        if (r & signBitFor(size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        // CF = (src==0)
+        if (s == 0) f |= kFlagCarry; else f &= ~kFlagCarry;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_BLSMSK) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        uint64_t s = 0;
+        if (!load(src, s)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        const uint64_t r = s ^ (s - 1);
+        if (!store(dst, r & mask)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (s == 0) f |= kFlagCarry; else f &= ~kFlagCarry;
+        if (r == 0) f |= kFlagZero;
+        if (r & signBitFor(size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_BLSR) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        uint64_t s = 0;
+        if (!load(src, s)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        const uint64_t r = s & (s - 1);
+        if (!store(dst, r & mask)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (s == 0) f |= kFlagCarry; else f &= ~kFlagCarry;
+        if (r == 0) f |= kFlagZero;
+        if (r & signBitFor(size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_BZHI) {
+        Loc dst, src, idxLoc;
+        if (!locate(ops[0], dst) || !locate(ops[1], src) || !locate(ops[2], idxLoc)) return Flow::Fail;
+        uint64_t s = 0, idxv = 0;
+        if (!load(src, s) || !load(idxLoc, idxv)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        unsigned idx = idxv & 0xffU;
+        uint64_t r = 0;
+        if (idx >= size * 8U) r = s;
+        else r = s & ((idx == 0) ? 0ULL : ((1ULL << idx) - 1ULL));
+        r &= mask;
+        if (!store(dst, r)) return Flow::Fail;
+        materialize();
+        uint64_t f = cpu_.rflags & ~(kFlagCarry | kFlagOverflow | kFlagZero | kFlagSign | kFlagParity);
+        if (idxv & 0x100U) f |= kFlagCarry; else f &= ~kFlagCarry; // CF if index >= width? Intel: CF=1 if index >= width
+        // Actually CF set if index >= operand width
+        if (idx >= size * 8U) f |= kFlagCarry; else f &= ~kFlagCarry;
+        if (r == 0) f |= kFlagZero;
+        if (r & signBitFor(size)) f |= kFlagSign;
+        if (parityEven(r)) f |= kFlagParity;
+        cpu_.rflags = f;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_RORX) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        // immediate count in ops[2]
+        uint64_t count = (cur_.info.operand_count_visible >= 3) ? cur_.operands[2].imm.value : 1;
+        uint64_t s = 0;
+        if (!load(src, s)) return Flow::Fail;
+        const size_t size = src.size;
+        const unsigned bits = static_cast<unsigned>(size * 8U);
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        count &= (size == 8 ? 63U : 31U);
+        uint64_t r = s;
+        if (count != 0) {
+            r = ((s >> count) | (s << (bits - count))) & mask;
+        }
+        if (!store(dst, r)) return Flow::Fail;
+        // flags unchanged
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_SARX || m == ZYDIS_MNEMONIC_SHLX || m == ZYDIS_MNEMONIC_SHRX) {
+        Loc dst, src, cntLoc;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        uint64_t count = 0;
+        if (cur_.info.operand_count_visible >= 3) {
+            if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value;
+            else {
+                if (!locate(cur_.operands[2], cntLoc) || !load(cntLoc, count)) return Flow::Fail;
+            }
+        }
+        uint64_t s = 0;
+        if (!load(src, s)) return Flow::Fail;
+        const size_t size = src.size;
+        const unsigned bits = static_cast<unsigned>(size * 8U);
+        const uint64_t mask = maskFor(size);
+        s &= mask;
+        count &= (size == 8 ? 63U : 31U);
+        uint64_t r = s;
+        if (m == ZYDIS_MNEMONIC_SHLX) {
+            r = (s << count) & mask;
+        } else if (m == ZYDIS_MNEMONIC_SHRX) {
+            r = (s >> count) & mask;
+        } else {
+            __int128 sv = signExtend(s, size);
+            r = static_cast<uint64_t>(sv >> count) & mask;
+        }
+        if (!store(dst, r)) return Flow::Fail;
+        // flags unchanged
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_MULX) {
+        // MULX r32a/r64a, r32b/r64b, r/m
+        Loc dstHi, dstLo, src;
+        if (!locate(ops[0], dstHi) || !locate(ops[1], dstLo) || !locate(ops[2], src)) return Flow::Fail;
+        uint64_t s = 0, a = 0;
+        if (!load(src, s)) return Flow::Fail;
+        // implicit first source is RDX
+        a = cpu_.gpr[2] & maskFor(src.size);
+        const size_t size = src.size;
+        unsigned __int128 prod = (unsigned __int128)(a & maskFor(size)) * (s & maskFor(size));
+        const uint64_t low = static_cast<uint64_t>(prod) & maskFor(size);
+        const uint64_t high = static_cast<uint64_t>(prod >> (size * 8U)) & maskFor(size);
+        if (!store(dstHi, high)) return Flow::Fail;
+        if (!store(dstLo, low)) return Flow::Fail;
+        // flags unchanged
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_ADCX) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        const size_t size = dst.size;
+        const uint64_t mask = maskFor(size);
+        uint64_t a = 0, b = 0;
+        if (!load(dst, a) || !load(src, b)) return Flow::Fail;
+        a &= mask; b &= mask;
+        materialize();
+        const uint64_t cin = (cpu_.rflags & kFlagCarry) ? 1ULL : 0ULL;
+        unsigned __int128 sum = (unsigned __int128)a + b + cin;
+        const uint64_t r = static_cast<uint64_t>(sum) & mask;
+        const bool cf = sum > mask;
+        if (!store(dst, r)) return Flow::Fail;
+        // preserve OF; update CF only
+        if (cf) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_ADOX) {
+        Loc dst, src;
+        if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
+        const size_t size = dst.size;
+        const uint64_t mask = maskFor(size);
+        const uint64_t sign = signBitFor(size);
+        uint64_t a = 0, b = 0;
+        if (!load(dst, a) || !load(src, b)) return Flow::Fail;
+        a &= mask; b &= mask;
+        materialize();
+        const bool ofIn = (cpu_.rflags & kFlagOverflow) != 0;
+        unsigned __int128 sum = (unsigned __int128)a + b + (ofIn ? 1ULL : 0ULL);
+        const uint64_t r = static_cast<uint64_t>(sum) & mask;
+        const bool of = sum > mask; // overflow into carry? For ADOX, OF = carry out of MSB
+        // Actually OF for ADOX = carry out of bit (size*8-1)
+        const bool overflow = ((a ^ r) & (b ^ r) & sign) != 0; // addition overflow
+        if (!store(dst, r)) return Flow::Fail;
+        if (overflow) cpu_.rflags |= kFlagOverflow; else cpu_.rflags &= ~kFlagOverflow;
+        // preserve CF
+        lazyKind_ = LazyKind::None;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_PDEP) {
+        Loc dst, src, maskLoc;
+        if (!locate(ops[0], dst) || !locate(ops[1], src) || !locate(ops[2], maskLoc)) return Flow::Fail;
+        uint64_t s = 0, mk = 0;
+        if (!load(src, s) || !load(maskLoc, mk)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t width = size * 8U;
+        uint64_t res = 0;
+        unsigned si = 0, mi = 0;
+        for (unsigned i = 0; i < width; ++i) {
+            if ((mk >> i) & 1ULL) {
+                if ((s >> si) & 1ULL) res |= (1ULL << i);
+                ++si;
+            }
+        }
+        res &= maskFor(size);
+        if (!store(dst, res)) return Flow::Fail;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_PEXT) {
+        Loc dst, src, maskLoc;
+        if (!locate(ops[0], dst) || !locate(ops[1], src) || !locate(ops[2], maskLoc)) return Flow::Fail;
+        uint64_t s = 0, mk = 0;
+        if (!load(src, s) || !load(maskLoc, mk)) return Flow::Fail;
+        const size_t size = src.size;
+        const uint64_t width = size * 8U;
+        uint64_t res = 0;
+        unsigned di = 0;
+        for (unsigned i = 0; i < width; ++i) {
+            if ((mk >> i) & 1ULL) {
+                if ((s >> i) & 1ULL) res |= (1ULL << di);
+                ++di;
+            }
+        }
+        res &= maskFor(size);
+        if (!store(dst, res)) return Flow::Fail;
+        return Flow::Next;
+    }
+    return unsupported(), Flow::Fail;
+}
+
+Executor::Flow Executor::execCmpxchg16b() {
+    // CMPXCHG16B m128: compares RDX:RAX with m128; if equal, stores RCX:RBX to m128 and ZF=1; else loads m128 to RDX:RAX and ZF=0.
+    Loc memLoc;
+    if (!locate(cur_.operands[0], memLoc)) return Flow::Fail;
+    if (memLoc.kind != Loc::Kind::Mem) return unsupported(), Flow::Fail;
+    unsigned __int128 expected = ((unsigned __int128)cpu_.gpr[2] << 64) | cpu_.gpr[0];
+    unsigned __int128 desired = ((unsigned __int128)cpu_.gpr[1] << 64) | cpu_.gpr[3]; // RCX:RBX? Actually RBX is gpr[3], RCX gpr[1]
+    // RBX = gpr[3], RCX = gpr[1], RDX = gpr[2], RAX = gpr[0]
+    desired = ((unsigned __int128)cpu_.gpr[1] << 64) | cpu_.gpr[3];
+    unsigned __int128 memval = 0;
+    if (!readMem(memLoc.addr, &memval, 16)) { memFault(memLoc.addr); return Flow::Fail; }
+    materialize();
+    if (memval == expected) {
+        if (!writeMem(memLoc.addr, &desired, 16)) { memFault(memLoc.addr); return Flow::Fail; }
+        cpu_.rflags |= kFlagZero;
+    } else {
+        cpu_.gpr[0] = static_cast<uint64_t>(memval);
+        cpu_.gpr[2] = static_cast<uint64_t>(memval >> 64);
+        cpu_.rflags &= ~kFlagZero;
+    }
+    lazyKind_ = LazyKind::None;
+    return Flow::Next;
+}

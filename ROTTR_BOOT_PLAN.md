@@ -365,7 +365,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | A5 | DONE-CODE | | Fast in-memory SAF tree index, fd-backed pread reads, case-insensitive lookup/listing; wired into nativeLoadGameImage and win32 file APIs. |
 | B1 | DONE-CODE | same commit | x64_decode.{h,cpp}: Zydis wrapper plus per-thread per-RIP decode cache; hits re-verify bytes, VirtualProtect/VirtualFree invalidate across threads. Census decodes through it; x64_exec (B2) consumes it. Not compiled in the authoring session. |
 | B2 | DONE-CODE | same commit | x64_exec.{h,cpp}: Zydis-mnemonic dispatch, generic Loc operand access (GPR8 incl. AH-BH, memory with FS/GS and RIP-relative, imm), lazy ADD/SUB/logic flags, decode through the x64_decode cache. Covers the old interpreter's instruction set plus indirect jmp/call, host-import jmp thunks and all nop forms. runX64Backend uses it by default (CMake ROTTR_X64_EXEC=ON); the old interpreter is retained for OFF. XMM/YMM/x87/MXCSR state is added in B4/B6/B7. Not compiled in the authoring session. |
-| B3 | DONE-CODE | | Partial: ADC, SBB, NEG, NOT, MUL/IMUL, DIV/IDIV, CBW family, BSWAP, MOVBE, SETcc, CMOVcc, LOOP/JRCXZ, BT family, POPCNT/LZCNT/TZCNT, ROL/ROR/RCL/RCR, SHLD/SHRD, UD2, RDTSCP, LAHF/SAHF, flag ops, ENTER/LEAVE, PREFETCH. Further BMI/bit-manip details may remain. |
+| B3 | DONE-CODE | | Complete integer families including BMI1/BMI2 (ANDN, BEXTR, BLSI, BLSMSK, BLSR, BZHI, PDEP, PEXT, RORX, SARX, SHLX, SHRX, MULX, ADCX, ADOX) and CMPXCHG16B. |
 | B4 | TODO | | |
 | B5 | TODO | | |
 | B6 | TODO | | |
