@@ -48,6 +48,27 @@ uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
 uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
                           uint64_t, uint64_t, uint64_t,
                           uint64_t, uint64_t);
+uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t);
+uint64_t host_AcquireSRWLockExclusive(uint64_t lockPtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
+uint64_t host_AcquireSRWLockShared(uint64_t lockPtr, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t);
+uint64_t host_TryAcquireSRWLockExclusive(uint64_t lockPtr, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t);
+uint64_t host_TryAcquireSRWLockShared(uint64_t lockPtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
+uint64_t host_ReleaseSRWLockExclusive(uint64_t lockPtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
+uint64_t host_ReleaseSRWLockShared(uint64_t lockPtr, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t);
 }  // namespace rottr
 }
 
@@ -61,6 +82,8 @@ namespace {
 // Shared counter protected by a critical section.
 static uint64_t g_counter = 0;
 static uint64_t g_cs = 0x1000;
+static uint64_t g_srwCounter = 0;
+static uint64_t g_srwLock = 0x3000;
 
 static void* worker(void* arg) {
     intptr_t iterations = (intptr_t)arg;
@@ -70,6 +93,39 @@ static void* worker(void* arg) {
         g_counter = v + 1;
         rottr::host_LeaveCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);
     }
+    return nullptr;
+}
+
+static void* srwWorker(void* arg) {
+    intptr_t iterations = (intptr_t)arg;
+    for (int i = 0; i < iterations; ++i) {
+        rottr::host_AcquireSRWLockExclusive(g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+        ++g_srwCounter;
+        rottr::host_ReleaseSRWLockExclusive(g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+    }
+    return nullptr;
+}
+
+struct SrwTryResults {
+    uint64_t exclusive = 0;
+    uint64_t shared = 0;
+    uint64_t invalidRelease = 0;
+};
+
+static void* trySrwWhileExclusive(void* arg) {
+    auto* results = static_cast<SrwTryResults*>(arg);
+    results->exclusive = rottr::host_TryAcquireSRWLockExclusive(
+            g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+    if (results->exclusive)
+        rottr::host_ReleaseSRWLockExclusive(
+                g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+    results->shared = rottr::host_TryAcquireSRWLockShared(
+            g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+    if (results->shared)
+        rottr::host_ReleaseSRWLockShared(
+                g_srwLock, 0, 0, 0, 0, 0, 0, 0);
+    results->invalidRelease = rottr::host_ReleaseSRWLockExclusive(
+            g_srwLock, 0, 0, 0, 0, 0, 0, 0);
     return nullptr;
 }
 
@@ -108,6 +164,43 @@ static void* releaseMutexFromOtherThread(void* arg) {
 }
 
 int main() {
+    // ---- Slim reader/writer lock: shared/exclusive semantics and stress ----
+    if (!expect(rottr::host_InitializeSRWLock(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "InitializeSRWLock must succeed") ||
+        !expect(rottr::host_AcquireSRWLockShared(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_TryAcquireSRWLockShared(
+                                g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "SRW locks must allow shared acquisition") ||
+        !expect(rottr::host_TryAcquireSRWLockExclusive(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "SRW exclusive try must fail while a shared lock is held") ||
+        !expect(rottr::host_ReleaseSRWLockShared(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0 &&
+                        rottr::host_ReleaseSRWLockShared(
+                                g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "SRW shared acquisitions must each be released"))
+        return 1;
+
+    if (!expect(rottr::host_AcquireSRWLockExclusive(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "SRW exclusive acquisition must succeed"))
+        return 1;
+    SrwTryResults tryResults;
+    pthread_t srwTryThread;
+    if (pthread_create(&srwTryThread, nullptr, trySrwWhileExclusive,
+                       &tryResults) != 0)
+        return 1;
+    pthread_join(srwTryThread, nullptr);
+    if (!expect(tryResults.exclusive == 0 && tryResults.shared == 0 &&
+                        tryResults.invalidRelease == 0,
+                "SRW try acquisitions and non-owner release must fail while another thread owns exclusive access") ||
+        !expect(rottr::host_ReleaseSRWLockExclusive(
+                        g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "SRW exclusive owner must release its lock"))
+        return 1;
+
     // ---- Critical section: basic init/enter/leave/delete ----
     uint64_t cs_basic = 0x2000;
     if (!expect(rottr::host_InitializeCriticalSection(cs_basic, 0, 0, 0,
@@ -286,6 +379,17 @@ int main() {
                      (unsigned long long)expected);
         return 1;
     }
+
+    std::vector<pthread_t> srwThreads(kThreads);
+    for (int i = 0; i < kThreads; ++i) {
+        if (pthread_create(&srwThreads[i], nullptr, srwWorker,
+                           reinterpret_cast<void*>(kIters)) != 0)
+            return 1;
+    }
+    for (int i = 0; i < kThreads; ++i) pthread_join(srwThreads[i], nullptr);
+    if (!expect(g_srwCounter == expected,
+                "SRW exclusive stress counter must match expected value"))
+        return 1;
 
     // ---- Cleanup ----
     rottr::host_DeleteCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);

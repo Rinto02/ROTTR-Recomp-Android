@@ -51,6 +51,8 @@ An unsupported x86-64 instruction reports its guest RIP and up to 15 instruction
 
 PE static TLS templates can be copied into per-thread guest blocks with `PeModuleRegistry::initializeThreadTLS`; the caller supplies and connects each TEB TLS vector and releases returned blocks at thread exit. `callEntryPoints` invokes DLL TLS callbacks before `DllMain`. The host TLS test exercises relocated TLS VAs, zero-fill, separate thread blocks and the `GS:[0x58]` lookup pattern. CI also builds an MSVC static-TLS fixture; neither check establishes device execution.
 
+The host API registry provides SRW shared/exclusive acquisition, try-acquire and release calls. `tests/test_win32_sync` covers recursive shared holds, exclusive exclusion, non-owner release rejection and concurrent exclusive updates. Condition variables and Android execution remain unverified.
+
 ## Graphics compiler dependency
 
 DXBC inspection is available without vkd3d-shader. DXBC-to-SPIR-V compilation is conditional on a compatible vkd3d-shader header and library being found by CMake. The repository does not currently vendor or build that dependency for Android ARM64. Without it, the compiler adapter reports `CompilerUnavailable`.

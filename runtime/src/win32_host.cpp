@@ -33,12 +33,15 @@ namespace rottr {
 struct EventEntry;
 struct MutexEntry;
 struct SemEntry;
+struct SrwLockEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
 extern std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
 extern std::mutex g_mutexesMutex;
 extern std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
 extern std::mutex g_semaphoresMutex;
+extern std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
+extern std::mutex g_srwLocksMutex;
 
 namespace {
 
@@ -90,6 +93,67 @@ uint64_t allocFileHandle(const char* path, const char* mode) {
 // ---- Critical sections ----
 std::map<uint64_t, pthread_mutex_t*> g_criticalSections;
 std::mutex g_criticalSectionsMutex;
+
+// ---- Slim reader/writer locks ----
+struct SrwLockEntry {
+    pthread_rwlock_t native{};
+    std::mutex stateMutex;
+    pthread_t exclusiveOwner{};
+    bool exclusiveHeld = false;
+    std::vector<std::pair<pthread_t, unsigned>> sharedOwners;
+    bool initialized = false;
+
+    ~SrwLockEntry() {
+        if (initialized) pthread_rwlock_destroy(&native);
+    }
+};
+
+std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
+std::mutex g_srwLocksMutex;
+
+namespace {
+
+std::shared_ptr<SrwLockEntry> getSrwLock(uint64_t address) {
+    if (address == 0) return {};
+    std::lock_guard<std::mutex> lock(g_srwLocksMutex);
+    auto& entry = g_srwLocks[address];
+    if (!entry) {
+        entry = std::make_shared<SrwLockEntry>();
+        if (pthread_rwlock_init(&entry->native, nullptr) != 0) {
+            entry.reset();
+            g_srwLocks.erase(address);
+            return {};
+        }
+        entry->initialized = true;
+    }
+    return entry;
+}
+
+bool addSharedOwner(SrwLockEntry& entry, pthread_t owner) {
+    std::lock_guard<std::mutex> lock(entry.stateMutex);
+    for (auto& current : entry.sharedOwners) {
+        if (pthread_equal(current.first, owner)) {
+            ++current.second;
+            return true;
+        }
+    }
+    entry.sharedOwners.emplace_back(owner, 1);
+    return true;
+}
+
+bool removeSharedOwner(SrwLockEntry& entry, pthread_t owner) {
+    std::lock_guard<std::mutex> lock(entry.stateMutex);
+    for (auto it = entry.sharedOwners.begin();
+         it != entry.sharedOwners.end(); ++it) {
+        if (pthread_equal(it->first, owner)) {
+            if (--it->second == 0) entry.sharedOwners.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
 
 // ---- Events ----
 struct EventEntry {
@@ -822,6 +886,75 @@ extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
 }
 
 // ---- Synchronization ----
+extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    return getSrwLock(lockPtr) ? 1 : 0;
+}
+
+extern "C" uint64_t host_AcquireSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_wrlock(&entry->native) != 0) return 0;
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    entry->exclusiveOwner = pthread_self();
+    entry->exclusiveHeld = true;
+    return 1;
+}
+
+extern "C" uint64_t host_AcquireSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_rdlock(&entry->native) != 0) return 0;
+    addSharedOwner(*entry, pthread_self());
+    return 1;
+}
+
+extern "C" uint64_t host_TryAcquireSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_trywrlock(&entry->native) != 0) return 0;
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    entry->exclusiveOwner = pthread_self();
+    entry->exclusiveHeld = true;
+    return 1;
+}
+
+extern "C" uint64_t host_TryAcquireSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_tryrdlock(&entry->native) != 0) return 0;
+    addSharedOwner(*entry, pthread_self());
+    return 1;
+}
+
+extern "C" uint64_t host_ReleaseSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (!entry->exclusiveHeld ||
+            !pthread_equal(entry->exclusiveOwner, pthread_self()))
+            return 0;
+        entry->exclusiveHeld = false;
+    }
+    return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
+}
+
+extern "C" uint64_t host_ReleaseSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || !removeSharedOwner(*entry, pthread_self())) return 0;
+    return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
+}
+
 extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                                    uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
@@ -1287,6 +1420,13 @@ void registerHostModules() {
         {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
         {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
         {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
+        {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
+        {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},
+        {"AcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_AcquireSRWLockShared)},
+        {"TryAcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockExclusive)},
+        {"TryAcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockShared)},
+        {"ReleaseSRWLockExclusive", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockExclusive)},
+        {"ReleaseSRWLockShared", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockShared)},
         {"InitializeCriticalSection", reinterpret_cast<uint64_t>(&host_InitializeCriticalSection)},
         {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
         {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
