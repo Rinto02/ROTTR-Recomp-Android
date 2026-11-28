@@ -34,6 +34,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decoder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decode.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_exec.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_interpreter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_bridge.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/boot_report.cpp
@@ -56,6 +57,12 @@ add_library(rottr_core STATIC
 target_include_directories(rottr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(rottr_core PUBLIC Zydis)
+# B2: run guest code through the Zydis-driven executor by default. Configure
+# with -DROTTR_X64_EXEC=OFF to fall back to the old interpreter/translator.
+option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
+if(ROTTR_X64_EXEC)
+    target_compile_definitions(rottr_core PUBLIC ROTTR_X64_EXEC=1)
+endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(ANDROID)

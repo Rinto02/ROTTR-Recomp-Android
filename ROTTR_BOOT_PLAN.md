@@ -90,7 +90,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: add Zydis through `FetchContent` for host and Android builds. Create `runtime/src/x64_decode.{h,cpp}` wrapping it with a per-RIP decode cache. Invalidate the cache on writes to executable pages and on `VirtualProtect`/`VirtualFree`.
   - Done when: the new executor and census tool both decode through this wrapper.
 
-- [ ] **B2. Executor skeleton `x64_exec.cpp`**
+- [x] **B2. Executor skeleton `x64_exec.cpp`**
   - Code: CPU state (16 GPRs, RIP, lazy RFLAGS, 16 XMM as 128-bit, later 16 YMM upper halves, x87 stack, MXCSR, FS/GS bases). Generic operand access: registers including AH/CH/DH/BH, memory with segment override, immediates. Instruction dispatch loop with a direct-threaded switch. Unsupported mnemonic raises guest `#UD` with full diagnostics.
   - Done when: the Play path runs through `x64_exec` and falls back to the old interpreter only if `x64_exec` is disabled by a build flag.
 
@@ -364,7 +364,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | A4 | DONE-CODE | same commit | Replaced the 20,000-instruction probe with unbounded execution on a dedicated 16 MiB pthread stack. Interpreter/translator poll Stop; Sleep and synchronization waits are interruptible. Heartbeats report count, IPS, module!RVA and guest-thread count. Boot screen includes Stop. Host and Android debug builds compile. |
 | A5 | DONE-CODE | | Fast in-memory SAF tree index, fd-backed pread reads, case-insensitive lookup/listing; wired into nativeLoadGameImage and win32 file APIs. |
 | B1 | DONE-CODE | same commit | x64_decode.{h,cpp}: Zydis wrapper plus per-thread per-RIP decode cache; hits re-verify bytes, VirtualProtect/VirtualFree invalidate across threads. Census decodes through it; x64_exec (B2) consumes it. Not compiled in the authoring session. |
-| B2 | TODO | | |
+| B2 | DONE-CODE | same commit | x64_exec.{h,cpp}: Zydis-mnemonic dispatch, generic Loc operand access (GPR8 incl. AH-BH, memory with FS/GS and RIP-relative, imm), lazy ADD/SUB/logic flags, decode through the x64_decode cache. Covers the old interpreter's instruction set plus indirect jmp/call, host-import jmp thunks and all nop forms. runX64Backend uses it by default (CMake ROTTR_X64_EXEC=ON); the old interpreter is retained for OFF. XMM/YMM/x87/MXCSR state is added in B4/B6/B7. Not compiled in the authoring session. |
 | B3 | TODO | | |
 | B4 | TODO | | |
 | B5 | TODO | | |

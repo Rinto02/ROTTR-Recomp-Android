@@ -1,5 +1,6 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/arm64_translator_runtime.h"
+#include "rottr/x64_exec.h"
 
 #include <atomic>
 #include <chrono>
@@ -56,7 +57,11 @@ bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted
 
 X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
                            uint64_t instructionBudget) {
-#if defined(__aarch64__)
+#if defined(ROTTR_X64_EXEC)
+    // Default Play path: Zydis-driven executor (step B2). Build with
+    // -DROTTR_X64_EXEC=OFF to use the old interpreter/translator dispatch.
+    return runX64Exec(cpu, memory, instructionBudget);
+#elif defined(__aarch64__)
     return arm64::runX64Translated(cpu, memory, instructionBudget);
 #else
     return runX64Interpreter(cpu, memory, instructionBudget);
