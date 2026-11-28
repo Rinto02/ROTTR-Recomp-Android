@@ -7,6 +7,8 @@
 #include "rottr/pe_loader.h"
 #include "rottr/win32_host.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -111,6 +113,229 @@ bool initializeLoadedGuestModule(PeModuleRegistry* registry, PeImage* image) {
     const X64GuestMemory* memory = activeGuestMemory();
     return registry != nullptr && cpu != nullptr && memory != nullptr &&
            registry->initializeModule(image, *cpu, *memory, false);
+}
+
+bool copyWidePath(uint64_t pathAddress, std::string& path) {
+    if (pathAddress == 0 || !copyGuestWideString(pathAddress, path)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return false;
+    }
+    return true;
+}
+
+uint32_t win32FileError(int error) {
+    switch (error) {
+        case ENOENT: return 2;  // ERROR_FILE_NOT_FOUND
+        case ENOTDIR: return 3; // ERROR_PATH_NOT_FOUND
+        case EACCES:
+        case EPERM:
+        case EISDIR: return 5;  // ERROR_ACCESS_DENIED
+        case ENOMEM: return 8;  // ERROR_NOT_ENOUGH_MEMORY
+        case EEXIST: return 183; // ERROR_ALREADY_EXISTS
+        case ENOTEMPTY: return 145; // ERROR_DIR_NOT_EMPTY
+        default: return 1;      // ERROR_INVALID_FUNCTION
+    }
+}
+
+bool guestRange(uint64_t address, size_t length, bool write, uint8_t*& result) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory == nullptr || memory->data == nullptr ||
+        (write && !memory->writable) || address < memory->base)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset > memory->size ||
+        length > memory->size - static_cast<size_t>(offset))
+        return false;
+    result = memory->data + static_cast<size_t>(offset);
+    return true;
+}
+
+bool callbackMemoryRange(uint64_t address, size_t length, bool write,
+                         uint8_t*& result) {
+    if (activeGuestMemory() != nullptr)
+        return guestRange(address, length, write, result);
+    if (address == 0 && length != 0) return false;
+    result = reinterpret_cast<uint8_t*>(address);
+    return true;
+}
+
+bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory == nullptr || memory->data == nullptr || address < memory->base)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset >= memory->size) return false;
+    const size_t available = memory->size - static_cast<size_t>(offset);
+    const size_t bounded = std::min<size_t>(available, 16U * 1024U * 1024U);
+    for (size_t position = 0; position + unitSize <= bounded;
+         position += unitSize) {
+        bool isTerminator = true;
+        for (uint32_t byte = 0; byte < unitSize; ++byte) {
+            if (memory->data[static_cast<size_t>(offset) + position + byte] != 0) {
+                isTerminator = false;
+                break;
+            }
+        }
+        if (isTerminator) {
+            length = position + unitSize;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool readGuestInput(uint64_t address, uint64_t rawCount, uint32_t unitSize,
+                    std::vector<uint8_t>& bytes) {
+    size_t length = 0;
+    if (rawCount == 0xffffffffULL || rawCount == UINT64_MAX) {
+        if (!guestInputLength(address, unitSize, length)) return false;
+    } else {
+        if (rawCount == 0 || rawCount > static_cast<uint64_t>(
+                std::numeric_limits<int32_t>::max()) ||
+            rawCount > std::numeric_limits<size_t>::max() / unitSize)
+            return false;
+        length = static_cast<size_t>(rawCount) * unitSize;
+    }
+    if (length > 16U * 1024U * 1024U) return false;
+    uint8_t* source = nullptr;
+    if (!guestRange(address, length, false, source)) return false;
+    bytes.assign(source, source + length);
+    return true;
+}
+
+constexpr std::array<uint16_t, 32> kWindows1252Extended = {
+    0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
+    0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
+};
+
+bool decodeUtf8(const std::vector<uint8_t>& bytes, std::vector<uint32_t>& codePoints,
+                bool strict) {
+    for (size_t i = 0; i < bytes.size();) {
+        const uint8_t first = bytes[i];
+        uint32_t point = 0;
+        size_t count = 0;
+        if (first < 0x80) {
+            point = first;
+            count = 1;
+        } else if (first >= 0xc2 && first <= 0xdf) {
+            point = first & 0x1fU;
+            count = 2;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            point = first & 0x0fU;
+            count = 3;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            point = first & 0x07U;
+            count = 4;
+        }
+        bool valid = count != 0 && i + count <= bytes.size();
+        if (valid) {
+            for (size_t j = 1; j < count; ++j) {
+                const uint8_t next = bytes[i + j];
+                if ((next & 0xc0U) != 0x80U) {
+                    valid = false;
+                    break;
+                }
+                point = (point << 6U) | (next & 0x3fU);
+            }
+            valid = valid &&
+                    !((count == 2 && point < 0x80U) ||
+                      (count == 3 && point < 0x800U) ||
+                      (count == 4 && point < 0x10000U) ||
+                      point > 0x10ffffU ||
+                      (point >= 0xd800U && point <= 0xdfffU));
+        }
+        if (!valid) {
+            if (strict) return false;
+            codePoints.push_back(0xfffdU);
+            ++i;
+        } else {
+            codePoints.push_back(point);
+            i += count;
+        }
+    }
+    return true;
+}
+
+void decode1252(const std::vector<uint8_t>& bytes,
+                std::vector<uint32_t>& codePoints) {
+    for (uint8_t byte : bytes) {
+        const uint32_t point = byte >= 0x80 && byte <= 0x9f
+            ? kWindows1252Extended[byte - 0x80U] : byte;
+        codePoints.push_back(point);
+    }
+}
+
+void appendUtf16(uint32_t point, std::vector<uint16_t>& output) {
+    if (point <= 0xffffU) {
+        output.push_back(static_cast<uint16_t>(point));
+        return;
+    }
+    point -= 0x10000U;
+    output.push_back(static_cast<uint16_t>(0xd800U | (point >> 10U)));
+    output.push_back(static_cast<uint16_t>(0xdc00U | (point & 0x3ffU)));
+}
+
+bool decodeUtf16(const std::vector<uint8_t>& bytes,
+                 std::vector<uint32_t>& codePoints, bool strict) {
+    if (bytes.size() % sizeof(uint16_t) != 0) return false;
+    for (size_t i = 0; i < bytes.size(); i += sizeof(uint16_t)) {
+        uint16_t first = 0;
+        std::memcpy(&first, bytes.data() + i, sizeof(first));
+        if (first >= 0xd800U && first <= 0xdbffU &&
+            i + 2U * sizeof(uint16_t) <= bytes.size()) {
+            uint16_t second = 0;
+            std::memcpy(&second, bytes.data() + i + sizeof(first), sizeof(second));
+            if (second >= 0xdc00U && second <= 0xdfffU) {
+                codePoints.push_back(
+                    0x10000U + ((first - 0xd800U) << 10U) +
+                    (second - 0xdc00U));
+                i += sizeof(uint16_t);
+                continue;
+            }
+        }
+        if (first >= 0xd800U && first <= 0xdfffU) {
+            if (strict) return false;
+            codePoints.push_back(0xfffdU);
+        } else {
+            codePoints.push_back(first);
+        }
+    }
+    return true;
+}
+
+void appendUtf8(uint32_t point, std::vector<uint8_t>& output) {
+    if (point <= 0x7fU) {
+        output.push_back(static_cast<uint8_t>(point));
+    } else if (point <= 0x7ffU) {
+        output.push_back(static_cast<uint8_t>(0xc0U | (point >> 6U)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    } else if (point <= 0xffffU) {
+        output.push_back(static_cast<uint8_t>(0xe0U | (point >> 12U)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 6U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    } else {
+        output.push_back(static_cast<uint8_t>(0xf0U | (point >> 18U)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 12U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 6U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    }
+}
+
+bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
+    if (point <= 0x7fU || (point >= 0xa0U && point <= 0xffU)) {
+        result = static_cast<uint8_t>(point);
+        return true;
+    }
+    for (size_t i = 0; i < kWindows1252Extended.size(); ++i) {
+        if (kWindows1252Extended[i] == point) {
+            result = static_cast<uint8_t>(i + 0x80U);
+            return true;
+        }
+    }
+    result = fallback;
+    return false;
 }
 }  // namespace
 
@@ -789,25 +1014,272 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     return allocFileHandle(matchedPath.c_str(), mode, readable, writable);
 }
 
+extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
+                                     uint64_t share, uint64_t sa,
+                                     uint64_t disp, uint64_t flags,
+                                     uint64_t templateFile, uint64_t) {
+    std::string path;
+    if (!copyWidePath(namePtr, path)) return static_cast<uint64_t>(-1);
+    return host_CreateFileA(reinterpret_cast<uint64_t>(path.c_str()), access,
+                            share, sa, disp, flags, templateFile, 0);
+}
+
+extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    const char* path = reinterpret_cast<const char*>(namePtr);
+    if (!path || unlink(path) != 0) {
+        host_SetLastError(path ? win32FileError(errno) : 87,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_DeleteFileW(uint64_t namePtr, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(namePtr, path)) return 0;
+    if (unlink(path.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0;
+    if (mkdir(path.c_str(), 0777) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_RemoveDirectoryW(uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0;
+    if (rmdir(path.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0xffffffffULL;
+    struct stat status{};
+    if (stat(path.c_str(), &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL; // INVALID_FILE_ATTRIBUTES
+    }
+    uint32_t attributes = S_ISDIR(status.st_mode) ? 0x10U : 0x20U;
+    if ((status.st_mode & 0222) == 0) attributes |= 0x1U;
+    return attributes;
+}
+
+extern "C" uint64_t host_MultiByteToWideChar(
+        uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
+        uint64_t sourceCountArg, uint64_t destinationPtr,
+        uint64_t destinationCountArg, uint64_t, uint64_t) {
+    const uint32_t codePage = static_cast<uint32_t>(codePageArg);
+    const uint32_t flags = static_cast<uint32_t>(flagsArg);
+    const bool utf8 = codePage == 65001;
+    const bool ansi = codePage == 0 || codePage == 1252;
+    if ((!utf8 && !ansi) || (utf8 ? (flags & ~0x8U) != 0 : flags != 0) ||
+        destinationCountArg > static_cast<uint64_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+
+    std::vector<uint8_t> source;
+    if (!readGuestInput(sourcePtr, sourceCountArg, 1, source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+        return 0;
+    }
+    std::vector<uint32_t> codePoints;
+    const bool valid = utf8
+        ? decodeUtf8(source, codePoints, (flags & 0x8U) != 0)
+        : (decode1252(source, codePoints), true);
+    if (!valid) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> output;
+    output.reserve(codePoints.size());
+    for (uint32_t point : codePoints) appendUtf16(point, output);
+    if (output.size() > static_cast<size_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg == 0) return output.size();
+    if (destinationPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg < output.size()) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    const size_t outputBytes = output.size() * sizeof(uint16_t);
+    if (!guestRange(destinationPtr, outputBytes, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (outputBytes != 0)
+        std::memcpy(destination, output.data(), outputBytes);
+    return output.size();
+}
+
+extern "C" uint64_t host_WideCharToMultiByte(
+        uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
+        uint64_t sourceCountArg, uint64_t destinationPtr,
+        uint64_t destinationCountArg, uint64_t defaultCharPtr,
+        uint64_t usedDefaultPtr) {
+    const uint32_t codePage = static_cast<uint32_t>(codePageArg);
+    const uint32_t flags = static_cast<uint32_t>(flagsArg);
+    const bool utf8 = codePage == 65001;
+    const bool ansi = codePage == 0 || codePage == 1252;
+    if ((!utf8 && !ansi) ||
+        (utf8 ? ((flags & ~0x80U) != 0 || defaultCharPtr != 0 ||
+                 usedDefaultPtr != 0)
+              : ((flags & ~0x400U) != 0)) ||
+        destinationCountArg > static_cast<uint64_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    std::vector<uint8_t> source;
+    if (!readGuestInput(sourcePtr, sourceCountArg, sizeof(uint16_t), source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint32_t> codePoints;
+    if (!decodeUtf16(source, codePoints, (flags & 0x80U) != 0)) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    uint8_t fallback = static_cast<uint8_t>('?');
+    if (ansi && defaultCharPtr != 0) {
+        uint8_t* defaultChar = nullptr;
+        if (!guestRange(defaultCharPtr, sizeof(fallback), false, defaultChar)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        fallback = *defaultChar;
+    }
+    bool usedDefault = false;
+    std::vector<uint8_t> output;
+    output.reserve(codePoints.size() * (utf8 ? 4U : 1U));
+    for (uint32_t point : codePoints) {
+        if (utf8) {
+            appendUtf8(point, output);
+        } else {
+            uint8_t byte = 0;
+            if (!encode1252(point, fallback, byte)) usedDefault = true;
+            output.push_back(byte);
+        }
+    }
+    if (output.size() > static_cast<size_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (ansi && usedDefaultPtr != 0) {
+        uint8_t* used = nullptr;
+        if (!guestRange(usedDefaultPtr, sizeof(uint32_t), true, used)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const uint32_t value = usedDefault ? 1U : 0U;
+        std::memcpy(used, &value, sizeof(value));
+    }
+    if (destinationCountArg == 0) return output.size();
+    if (destinationPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg < output.size()) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!guestRange(destinationPtr, output.size(), true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!output.empty())
+        std::memcpy(destination, output.data(), output.size());
+    return output.size();
+}
+
 extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
                                   uint64_t bytesToRead, uint64_t bytesRead,
                                   uint64_t overlapped, uint64_t, uint64_t,
                                   uint64_t) {
-    (void)bytesRead; (void)overlapped;
+    if (overlapped != 0 ||
+        bytesToRead > std::numeric_limits<uint32_t>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file || !it->second.readable)
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
         return 0; // FALSE
-    HandleEntry& e = it->second;
-    std::fseek(e.file, static_cast<long>(e.offset), SEEK_SET);
-    uint8_t* dst = reinterpret_cast<uint8_t*>(buffer);
-    size_t got = std::fread(dst, 1, static_cast<size_t>(bytesToRead), e.file);
-    e.offset += got;
-    if (bytesRead) {
-        // write bytesRead count back to guest memory via buffer pointer
-        // (simplified: caller reads from return value)
     }
-    return static_cast<uint64_t>(got > 0 ? 1 : 0); // TRUE/FALSE
+    if (!it->second.readable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    uint8_t* bytesReadOutput = nullptr;
+    if ((bytesToRead != 0 &&
+         !callbackMemoryRange(buffer, static_cast<size_t>(bytesToRead), true,
+                              destination)) ||
+        (bytesRead != 0 &&
+         !callbackMemoryRange(bytesRead, sizeof(uint32_t), true,
+                              bytesReadOutput))) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    HandleEntry& e = it->second;
+    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::clearerr(e.file);
+    const size_t got = std::fread(destination, 1,
+                                  static_cast<size_t>(bytesToRead), e.file);
+    e.offset += got;
+    if (bytesReadOutput != nullptr) {
+        const uint32_t count = static_cast<uint32_t>(got);
+        std::memcpy(bytesReadOutput, &count, sizeof(count));
+    }
+    if (std::ferror(e.file)) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (bytesToRead != 0 && got == 0) {
+        host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+        return 0;
+    }
+    return 1;
 }
 
 extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
@@ -820,6 +1292,85 @@ extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
         return 0; // FILE_TYPE_UNKNOWN
     }
     return 1; // FILE_TYPE_DISK
+}
+
+extern "C" uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0xffffffffULL;
+    }
+    struct stat status{};
+    if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0xffffffffULL;
+    }
+    const uint64_t size = static_cast<uint64_t>(status.st_size);
+    if (highSizePtr) {
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(highSizePtr, sizeof(uint32_t), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0xffffffffULL;
+        }
+        const uint32_t high = static_cast<uint32_t>(size >> 32);
+        std::memcpy(output, &high, sizeof(high));
+    } else if (size > 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0xffffffffULL;
+    }
+    return static_cast<uint32_t>(size);
+}
+
+extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (!sizePtr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    uint8_t* output = nullptr;
+    if (!callbackMemoryRange(sizePtr, sizeof(int64_t), true, output)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct stat status{};
+    if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0;
+    }
+    const int64_t size = static_cast<int64_t>(status.st_size);
+    std::memcpy(output, &size, sizeof(size));
+    return 1;
+}
+
+extern "C" uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (!it->second.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (std::fflush(it->second.file) != 0 ||
+        fsync(fileno(it->second.file)) != 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0;
+    }
+    return 1;
 }
 
 extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
@@ -850,17 +1401,50 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
                                    uint64_t bytesToWrite, uint64_t bytesWritten,
                                    uint64_t overlapped, uint64_t, uint64_t,
                                    uint64_t) {
-    (void)bytesWritten; (void)overlapped;
+    if (overlapped != 0 ||
+        bytesToWrite > std::numeric_limits<uint32_t>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.file || !it->second.writable)
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
         return 0; // FALSE
+    }
+    if (!it->second.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* source = nullptr;
+    uint8_t* bytesWrittenOutput = nullptr;
+    if ((bytesToWrite != 0 &&
+         !callbackMemoryRange(buffer, static_cast<size_t>(bytesToWrite), false,
+                              source)) ||
+        (bytesWritten != 0 &&
+         !callbackMemoryRange(bytesWritten, sizeof(uint32_t), true,
+                              bytesWrittenOutput))) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     HandleEntry& e = it->second;
-    std::fseek(e.file, static_cast<long>(e.offset), SEEK_SET);
-    const uint8_t* src = reinterpret_cast<const uint8_t*>(buffer);
-    size_t wrote = std::fwrite(src, 1, static_cast<size_t>(bytesToWrite), e.file);
+    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t wrote = std::fwrite(source, 1,
+                                      static_cast<size_t>(bytesToWrite), e.file);
     e.offset += wrote;
-    return static_cast<uint64_t>(wrote > 0 ? 1 : 0); // TRUE/FALSE
+    if (bytesWrittenOutput != nullptr) {
+        const uint32_t count = static_cast<uint32_t>(wrote);
+        std::memcpy(bytesWrittenOutput, &count, sizeof(count));
+    }
+    if (wrote != bytesToWrite) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
 }
 
 // ---- Memory-mapped file bookkeeping (declared early: CloseHandle uses it) ----
@@ -968,6 +1552,51 @@ extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
     long pos = std::ftell(e.file);
     e.offset = static_cast<uint64_t>(pos);
     return e.offset;
+}
+
+extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
+                                          uint64_t newPositionPtr,
+                                          uint64_t method, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    uint8_t* output = nullptr;
+    if (newPositionPtr != 0 &&
+        !callbackMemoryRange(newPositionPtr, sizeof(int64_t), true, output)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    off_t signedDistance = 0;
+    static_assert(sizeof(signedDistance) <= sizeof(distance));
+    std::memcpy(&signedDistance, &distance, sizeof(signedDistance));
+    int origin = SEEK_SET;
+    switch (method) {
+        case 0: origin = SEEK_SET; break; // FILE_BEGIN
+        case 1: origin = SEEK_CUR; break; // FILE_CURRENT
+        case 2: origin = SEEK_END; break; // FILE_END
+        default:
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+    }
+    if (fseeko(it->second.file, signedDistance, origin) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const off_t position = ftello(it->second.file);
+    if (position < 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    it->second.offset = static_cast<uint64_t>(position);
+    if (output != nullptr) {
+        const int64_t value = static_cast<int64_t>(position);
+        std::memcpy(output, &value, sizeof(value));
+    }
+    return 1;
 }
 
 // ---- Directory listing (FindFirstFileA / FindNextFileA / FindClose) ----
@@ -1902,12 +2531,24 @@ void registerHostModules() {
         {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},
         {"VirtualQuery", reinterpret_cast<uint64_t>(&host_VirtualQuery)},
         {"CreateFileA", reinterpret_cast<uint64_t>(&host_CreateFileA)},
+        {"CreateFileW", reinterpret_cast<uint64_t>(&host_CreateFileW)},
+        {"DeleteFileA", reinterpret_cast<uint64_t>(&host_DeleteFileA)},
+        {"DeleteFileW", reinterpret_cast<uint64_t>(&host_DeleteFileW)},
+        {"CreateDirectoryW", reinterpret_cast<uint64_t>(&host_CreateDirectoryW)},
+        {"RemoveDirectoryW", reinterpret_cast<uint64_t>(&host_RemoveDirectoryW)},
+        {"GetFileAttributesW", reinterpret_cast<uint64_t>(&host_GetFileAttributesW)},
+        {"MultiByteToWideChar", reinterpret_cast<uint64_t>(&host_MultiByteToWideChar)},
+        {"WideCharToMultiByte", reinterpret_cast<uint64_t>(&host_WideCharToMultiByte)},
         {"GetFileType", reinterpret_cast<uint64_t>(&host_GetFileType)},
+        {"GetFileSize", reinterpret_cast<uint64_t>(&host_GetFileSize)},
+        {"GetFileSizeEx", reinterpret_cast<uint64_t>(&host_GetFileSizeEx)},
         {"ReadFile", reinterpret_cast<uint64_t>(&host_ReadFile)},
         {"WriteFile", reinterpret_cast<uint64_t>(&host_WriteFile)},
+        {"FlushFileBuffers", reinterpret_cast<uint64_t>(&host_FlushFileBuffers)},
         {"SetEndOfFile", reinterpret_cast<uint64_t>(&host_SetEndOfFile)},
         {"CloseHandle", reinterpret_cast<uint64_t>(&host_CloseHandle)},
         {"SetFilePointer", reinterpret_cast<uint64_t>(&host_SetFilePointer)},
+        {"SetFilePointerEx", reinterpret_cast<uint64_t>(&host_SetFilePointerEx)},
         {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},
         {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
         {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
