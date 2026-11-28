@@ -21,8 +21,8 @@ Shorter route to playing: Winlator Ludashi, which you report already runs the ga
 ## Phase A: Foundation
 
 1. Fix the Vulkan surface size. **Pending verification:** the required Android log showing `first frame presented` was not available in this audit; no device run was possible.
-2. Build tests and APK in GitHub Actions. **Pending verification:** the workflow is `workflow_dispatch`-only and `gh run list` returned no runs for this branch, so there is no successful run or APK artifact to cite.
-3. Add `mingw-w64` to the workflow for building your own Windows test programs. **Pending verification:** the workflow contains build/upload steps for `tests/windows/rottr-win64-test.exe`, but no successful run or uploaded artifact is currently evidenced.
+2. ✅ Build tests and APK in GitHub Actions. **Pass:** pushes and pull requests to `main` run the workflow; successful runs build and upload the debug APK.
+3. ✅ Add `mingw-w64` to the workflow for building your own Windows test programs. **Pass:** CI builds and uploads `tests/windows/rottr-win64-test.exe`, then verifies its x86-64 PE format and expected `Virtual*` imports.
 
 ## Phase B: Guest memory
 
@@ -41,7 +41,7 @@ Shorter route to playing: Winlator Ludashi, which you report already runs the ga
 13. ✅ Parse exports, including forwarders. **Pass:** name, ordinal and forwarded lookups resolve (`tests/test_pe_loader`, host).
 14. ✅ Load guest DLLs with dependencies and reference counts. **Pass:** `tests/test_pe_modules` loads an EXE importing `DepFunc`, calls it through the DLL's IAT, verifies the nested `BaseFunc` dependency returns 42, checks dependency reference counts, and resolves both exports in a cyclic DLL dependency without missing-import traps (host).
 15. ✅ Create PEB, TEB, stack and the GS base. **Pass:** gs:[0x30] returns TEB address, gs:[0x60] returns PEB address (`tests/test_win32_gs`, host). GS segment override (0x65) handled in x64 interpreter with gsBase field on rottr_cpu.
-16. Set up static TLS and TLS callbacks (build this test with the MSVC target). **Partial:** TLS directory parsing and a synthetic callback are tested by `tests/test_win32_tls`; static TLS allocation/initialization and an MSVC-built test are not implemented or verified.
+16. Set up static TLS and TLS callbacks (build this test with the MSVC target). **Partial:** `PeModuleRegistry::initializeThreadTLS` allocates per-thread static TLS blocks with template and zero-fill data, and `callEntryPoints` runs callbacks before `DllMain`; `tests/test_win32_tls` verifies relocated VAs, per-thread isolation and callback order, and CI builds an MSVC TLS fixture. Production thread startup does not yet initialize/connect the TEB TLS vector.
 17. ✅ Call DLL entry points in dependency order. **Pass:** `PeModuleRegistry::callEntryPoints` calls `DLL_PROCESS_ATTACH` in dependency order; `tests/test_win32_dllmain` verifies the dependent DLL observes its dependency's marker and resolves its import. Comparison against Windows remains pending.
 18. ✅ Load your own import-free EXE whose entry returns 42. **Pass:** interpreter ends with RAX equal to 42 (`tests/test_pe_execute`, host).
 
@@ -56,12 +56,12 @@ Shorter route to playing: Winlator Ludashi, which you report already runs the ga
 25. Add SSE through SSE4.2. **Pass:** results match, including NaN and rounding cases.
 26. Add x87 and MXCSR behavior. **Pass:** precision and rounding tests match.
 27. ✅ Add `CPUID`, `RDTSC`, `XGETBV`. **Pass:** only implemented features are advertised. `tests/test_x64_cpuid` verifies leaf 0 (vendor/max leaf), leaf 1 advertises zero ECX/EDX feature bits because no SSE/x87/AVX exists yet, unknown and extended leaves, monotonic RDTSC, and XGETBV returning XCR0=0. Phone run pending.
-28. Inventory instructions the game reaches, adding AVX or others if needed. **Not done:** no game-instruction trace/inventory logger was found; unsupported execution returns a stop result but does not log opcode bytes for systematic implementation.
+28. Inventory instructions the game reaches, adding AVX or others if needed. **Not done:** unsupported x86-64 execution now reports guest RIP and up to 15 instruction bytes in the run result and Android logcat, but no game execution trace exists yet, so the reached-instruction inventory is still unavailable.
 
 ## Phase E: Windows calls and runtime
 
 29. ✅ Build the guest-to-host call bridge using the Windows x64 convention. **Pass:** bridge, `HostProc` calling convention and guest-to-host address mapping are implemented in `runtime/src/x64_bridge.{h,cpp}` and `runtime/src/win32_host.cpp`; `tests/test_x64_bridge` verifies register arguments and a stack argument.
-30. Support host-to-guest callbacks. **Partial:** `tests/test_x64_bridge` verifies a basic callback returns 15; nested callbacks and nonvolatile-register preservation are not tested.
+30. ✅ Support host-to-guest callbacks. **Pass:** `tests/test_x64_bridge` verifies basic and nested callbacks, stack/home-space behavior, and full caller CPU-state restoration.
 31. ✅ Implement process exit, last-error, module and command-line APIs. **Pass:** your EXE calls `ExitProcess(42)` and the app reports 42 (`tests/test_win32_exit`, host); `GetLastError`/`SetLastError` stubs implemented in `runtime/src/win32_host.cpp`.
 32. ✅ Implement handles. **Pass:** invalid and closed handles return correct errors (`tests/test_win32_handles`, host).
 33. ✅ Implement heaps. **Pass:** a million random allocate and free operations show no corruption (`tests/test_win32_heap`, host).
