@@ -3135,6 +3135,18 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
     requestX64ExecutionStop();
     return 0;
 }
+// K3.5: CreateProcess is not supported on Android; fail explicitly with a
+// report entry instead of silently succeeding.
+extern "C" uint64_t host_CreateProcessA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(740, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ELEVATION_REQUIRED
+    return 0;
+}
+extern "C" uint64_t host_CreateProcessW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(740, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ELEVATION_REQUIRED
+    return 0;
+}
 // =====================================================================
 // Register host modules with their exports
 // =====================================================================
@@ -3177,6 +3189,8 @@ void registerHostModules() {
         {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
         {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
         {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
+        {"CreateProcessA", reinterpret_cast<uint64_t>(&host_CreateProcessA)},
+        {"CreateProcessW", reinterpret_cast<uint64_t>(&host_CreateProcessW)},
         {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
@@ -4471,6 +4485,9 @@ extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
     (void)hFile;
 
     if (lpFileInformation != 0) {
+        // Zero-fill the BY_HANDLE_FILE_INFORMATION buffer so the guest gets
+        // defined values instead of uninitialized memory.
+        std::memset(reinterpret_cast<void*>(lpFileInformation), 0, 96);
         host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
         return 1;
     }
