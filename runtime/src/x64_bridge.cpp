@@ -207,6 +207,44 @@ std::vector<HostModule>& hostModules() {
 
 void registerHostModule(HostModule module) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
+    auto& mods = hostModules();
+    // Reject duplicate (DLL, name) entries: first registration wins.
+    auto it = module.exportsByName.begin();
+    while (it != module.exportsByName.end()) {
+        bool duplicate = false;
+        for (const HostModule& existing : mods) {
+            if (!sameModuleName(existing.name, module.name)) continue;
+            if (existing.exportsByName.find(it->first) != existing.exportsByName.end()) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            fprintf(stderr, "ROTTR: duplicate export %s!%s skipped (first registration wins)\n",
+                    module.name.c_str(), it->first.c_str());
+            it = module.exportsByName.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    auto oit = module.exportsByOrdinal.begin();
+    while (oit != module.exportsByOrdinal.end()) {
+        bool duplicate = false;
+        for (const HostModule& existing : mods) {
+            if (!sameModuleName(existing.name, module.name)) continue;
+            if (existing.exportsByOrdinal.find(oit->first) != existing.exportsByOrdinal.end()) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            fprintf(stderr, "ROTTR: duplicate export %s!#%u skipped (first registration wins)\n",
+                    module.name.c_str(), oit->first);
+            oit = module.exportsByOrdinal.erase(oit);
+        } else {
+            ++oit;
+        }
+    }
     hostModules().push_back(std::move(module));
 }
 

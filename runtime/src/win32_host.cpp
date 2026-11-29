@@ -3358,6 +3358,31 @@ void registerHostModules() {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(kbase));
     }
+    // Reject duplicate (DLL, name) entries: first registration wins.
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        auto& mods = hostModules();
+        for (size_t i = 0; i < mods.size(); ++i) {
+            auto& mod = mods[i];
+            auto it = mod.exportsByName.begin();
+            while (it != mod.exportsByName.end()) {
+                bool duplicate = false;
+                for (size_t j = 0; j < i && !duplicate; ++j) {
+                    if (mods[j].name != mod.name) continue;
+                    if (mods[j].exportsByName.find(it->first) != mods[j].exportsByName.end()) {
+                        duplicate = true;
+                    }
+                }
+                if (duplicate) {
+                    fprintf(stderr, "ROTTR: duplicate export %s!%s skipped (first registration wins)\n",
+                            mod.name.c_str(), it->first.c_str());
+                    it = mod.exportsByName.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
     // Allocate guest call addresses for each host export so the IAT can
     // point to them.
     for (HostModule& mod : hostModules()) {
