@@ -169,6 +169,7 @@ extern "C" uint64_t host_GetTimeFormatA(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_GetCurrencyFormatW(uint64_t, uint64_t, uint64_t value,
                                             uint64_t, uint64_t, uint64_t dest,
                                             uint64_t cap, uint64_t) {
+    (void)value;
     return writeWide(dest, L"$1.00", cap) ? 5 : 0;
 }
 extern "C" uint64_t host_GetCalendarInfoW(uint64_t, uint64_t, uint64_t calType,
