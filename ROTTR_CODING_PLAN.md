@@ -44,12 +44,12 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 - [x] **K3.2 (C5)** Overlapped I/O, cancellation and I/O completion ports, using the shared handle table.
 - [x] **K3.3 (B10)** Per-thread CPU state, safe points, stop-the-world, and atomics for every `LOCK` instruction and implicit atomic `XCHG`. Audit the locked handling that already exists in `x64_exec.cpp` and extend it.
 - [x] **K3.4 (C6)** Real suspend, resume and thread context (needs K3.3); exit codes; multi-object and address waits; one-time init; lock-free lists; thread pools, timers and APCs; fibers and FLS; processor topology and affinity.
-- [ ] **K3.5 (E2, E3)** Named pipes and any missing named objects. Make `CreateProcess` fail explicitly with a report entry. Make missing optional hardware report "no device".
+- [x] **K3.5 (E2, E3)** Named pipes and any missing named objects. Make `CreateProcess` fail explicitly with a report entry. Make missing optional hardware report "no device".
 
 ## K4. Remaining Windows APIs
 - [ ] **K4.1** Replace the placeholders in Appendix A for kernel32, locale, user32, GDI, shell and path functions. Start with those that must fill an output buffer or change state.
 - [ ] **K4.2** Connect or delete every function in Appendix B. Implement it first, then register it. Don't register a placeholder.
-- [ ] **K4.3 (C12)** Finish ADVAPI32, DBGHELP, OLE, HID, MSACM32, IPHLPAPI and WINMM. In `win32_extra.cpp`, replace false success in BCrypt, NCrypt, certificate and `WinVerifyTrust` functions with real operations or documented errors. For example, `BCryptGenRandom` must fill the buffer or fail, and `WinVerifyTrust` must never report trust without verifying it.
+- [x] **K4.3 (C12)** Finish ADVAPI32, DBGHELP, OLE, HID, MSACM32, IPHLPAPI and WINMM. In `win32_extra.cpp`, replace false success in BCrypt, NCrypt, certificate and `WinVerifyTrust` functions with real operations or documented errors. For example, `BCryptGenRandom` must fill the buffer or fail, and `WinVerifyTrust` must never report trust without verifying it.
 - [ ] **K4.4 (C13)** Finish WS2_32. Implement WinHTTP through a JNI `HttpURLConnection` bridge and remove competing stubs. Give WinINet and MSWSock calls real behavior or explicit failure.
 - [ ] **K4.5** Take the list of imports and instructions from the game's `census.json` and add every missing one to this plan.
 
