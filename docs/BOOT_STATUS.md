@@ -27,7 +27,7 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | B4 | DONE-CODE | SSE/SSE2 core subset (moves, logical, MXCSR, MOVD/MOVQ). |
 | B5 | BLOCKED | Needs full SSE3-4.2 (deferred to J1). |
 | B6 | BLOCKED | Needs SoftFloat x87 (deferred to J1). |
-| B7 | PARTIAL | YMM/VEX and AVX2 integer/vector families exist; F16C VCVTPH2PS/VCVTPS2PH is implemented; VCVTPH2PD/VCVTPD2PH, AES-NI, PCLMULQDQ and XSAVE/XRSTOR remain missing. |
+| B7 | PARTIAL | YMM/VEX and AVX2 integer/vector families, packed FMA3 PS/PD, and all four F16C conversions are implemented; AES-NI, PCLMULQDQ and XSAVE/XRSTOR remain missing. |
 | B8 | BLOCKED | Capability table pending B4-B7. |
 | B9 | BLOCKED | Needs raiseGuestException integration (C8). |
 | B10 | BLOCKED | Needs per-thread CPU state (H5). |

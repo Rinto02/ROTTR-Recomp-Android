@@ -344,7 +344,7 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
     if (extension == "FMA")
         return supportedFma.find(mnemonic) != supportedFma.end();
     static const std::unordered_set<std::string> supportedF16c = {
-        "vcvtph2ps", "vcvtps2ph"
+        "vcvtph2ps", "vcvtps2ph", "vcvtph2pd", "vcvtpd2ph"
     };
     if (extension == "F16C")
         return supportedF16c.find(mnemonic) != supportedF16c.end();
