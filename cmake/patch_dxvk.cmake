@@ -111,6 +111,29 @@ if(PRESENTER_MARK EQUAL -1)
   endif()
   file(WRITE "${PRESENTER_CPP}" "${PRESENTER}")
 endif()
+
+# ---- guest swapchain activation hook --------------------------------------
+# Once DXVK has created its real swapchain, stop the separate diagnostic
+# Vulkan renderer. Keep the Java ANativeWindow reference alive so DXVK can
+# recreate its surface after Android rotation or Surface replacement.
+set(PRESENTER_CPP "${DXVK_SRC}/src/dxvk/dxvk_presenter.cpp")
+file(READ "${PRESENTER_CPP}" PRESENTER)
+string(FIND "${PRESENTER}" "rottr_wsi_android_guest_swapchain_created" GUEST_SWAPCHAIN_HOOK_MARK)
+if(GUEST_SWAPCHAIN_HOOK_MARK EQUAL -1)
+  string(REPLACE
+    "namespace dxvk {"
+    "#if defined(DXVK_WSI_ANDROID)\nextern \"C\" void rottr_wsi_android_guest_swapchain_created();\n#endif\n\nnamespace dxvk {"
+    PRESENTER "${PRESENTER}")
+  string(REPLACE
+    "    // Import actual swap chain images"
+    "#if defined(DXVK_WSI_ANDROID)\n    rottr_wsi_android_guest_swapchain_created();\n#endif\n\n    // Import actual swap chain images"
+    PRESENTER "${PRESENTER}")
+  string(FIND "${PRESENTER}" "rottr_wsi_android_guest_swapchain_created();" GUEST_SWAPCHAIN_HOOK_MARK)
+  if(GUEST_SWAPCHAIN_HOOK_MARK EQUAL -1)
+    message(FATAL_ERROR "DXVK Android WSI: could not add guest swapchain activation hook")
+  endif()
+  file(WRITE "${PRESENTER_CPP}" "${PRESENTER}")
+endif()
 # ---- src/wsi/wsi_platform.h + wsi_platform.cpp -----------------------------
 # Compiling the Android files is not enough: register Android in the WSI
 # bootstrap list so DXVK_WSI_DRIVER=Android can select it.
