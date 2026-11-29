@@ -72,6 +72,26 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(softfloat)
+if(NOT TARGET softfloat)
+    # Berkeley SoftFloat 3e ships Makefiles rather than CMake metadata.
+    # Build its generic sources with the x86-64 NaN specialization used by
+    # the emulated Windows guest, independent of the host CPU architecture.
+    file(GLOB SOFTFLOAT_SOURCES CONFIGURE_DEPENDS
+        "${softfloat_SOURCE_DIR}/source/*.c"
+        "${softfloat_SOURCE_DIR}/source/8086-SSE/*.c")
+    add_library(softfloat STATIC ${SOFTFLOAT_SOURCES})
+    target_include_directories(softfloat PUBLIC
+        "${softfloat_SOURCE_DIR}/source/include"
+        "${softfloat_SOURCE_DIR}/source/8086-SSE"
+        "${softfloat_SOURCE_DIR}/build/Linux-x86_64-GCC")
+    target_compile_definitions(softfloat PRIVATE
+        SOFTFLOAT_FAST_INT64
+        SOFTFLOAT_ROUND_ODD
+        SOFTFLOAT_FAST_DIV32TO16
+        SOFTFLOAT_FAST_DIV64TO32
+        INLINE_LEVEL=5)
+    set_target_properties(softfloat PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
 # Portable part: guest state, Remill helpers, Win32 stubs and runtime probes.
 add_library(rottr_core STATIC
