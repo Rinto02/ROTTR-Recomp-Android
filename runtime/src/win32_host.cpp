@@ -3182,6 +3182,7 @@ void registerHostModules() {
     registerRegistryHostModule();
     registerWindowHostModule();
     registerUserHostModules();
+    registerExtraHostModules();
 #if defined(__GNUC__) || defined(__clang__)
     if (registerD3dHostModules != nullptr) registerD3dHostModules();
     if (registerXInputHostModule != nullptr) registerXInputHostModule();
