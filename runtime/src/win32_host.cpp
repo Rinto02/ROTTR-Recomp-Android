@@ -168,10 +168,6 @@ uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
     auto it = g_handles.find(h);
     return it == g_handles.end() ? nullptr : &it->second;
 }
-PeModuleRegistry* activeGuestModuleRegistry() {
-    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
-    return g_guestModuleRegistry;
-}
 bool initializeLoadedGuestModule(PeModuleRegistry* registry, PeImage* image) {
     rottr_cpu* cpu = activeGuestCpu();
     const X64GuestMemory* memory = activeGuestMemory();
@@ -392,6 +388,10 @@ bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
 void setGuestModuleRegistry(PeModuleRegistry* registry) {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     g_guestModuleRegistry = registry;
+}
+PeModuleRegistry* activeGuestModuleRegistry() {
+    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
+    return g_guestModuleRegistry;
 }
 // ---- C7: process environment (PEB / main TEB) shared with new threads ----
 std::atomic<uint64_t> g_guestPebAddress{0};
@@ -3035,7 +3035,8 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
     g_exitCode = static_cast<uint32_t>(exitCode);
-    g_exitRequested = true;
+    g_exitRequested.store(true);
+    requestX64ExecutionStop();
     return 0;
 }
 // =====================================================================
@@ -3461,6 +3462,8 @@ extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
                                      uint64_t ptr, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
+    (void)flags;
+
     if (ptr == 0) return 0;
     return static_cast<uint64_t>(malloc_usable_size
         ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
@@ -3617,6 +3620,8 @@ extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
                                           uint64_t firstChance,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    (void)contextPtr;
+
     rottr_cpu* cpu = activeGuestCpu();
     const X64GuestMemory* memory = activeGuestMemory();
     if (cpu == nullptr || memory == nullptr) return 0;
@@ -3867,31 +3872,38 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uin
 extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    (void)hModule;
+    (void)lpFilename;
+    (void)nSize;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    (void)hModule;
+    (void)lpFilename;
+    (void)nSize;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    (void)lpStartupInfo;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
-}
-extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t) {
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
 }
 extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    (void)hProcess;
+    (void)exitCode;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -3902,17 +3914,24 @@ extern "C" uint64_t host_FlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
 }
 extern "C" uint64_t host_FlsFree(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)flsIndex;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
 extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)flsIndex;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
+    (void)flsIndex;
+    (void)value;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -3930,6 +3949,8 @@ extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
                                     uint64_t, uint64_t,
                                     uint64_t, uint64_t,
                                     uint64_t, uint64_t) {
+    (void)lpCpInfo;
+
     if (codePage == 1252 || codePage == 437) {
         host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
         return 1;
@@ -3941,6 +3962,12 @@ extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
                                          uint64_t charCount, uint64_t flags,
                                          uint64_t lpCharTypes, uint64_t,
                                          uint64_t, uint64_t) {
+    (void)charSet;
+    (void)lpCharType;
+    (void)charCount;
+    (void)flags;
+    (void)lpCharTypes;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -3948,6 +3975,13 @@ extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
                                         uint64_t lpSrcString, uint64_t cchSrc,
                                         uint64_t lpDestBuf, uint64_t cchDest,
                                         uint64_t, uint64_t) {
+    (void)locale;
+    (void)lcMapFlags;
+    (void)lpSrcString;
+    (void)cchSrc;
+    (void)lpDestBuf;
+    (void)cchDest;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -3956,6 +3990,14 @@ extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
                                          uint64_t lpString2, uint64_t cchString2,
                                          uint64_t retFlags, uint64_t,
                                          uint64_t) {
+    (void)locale;
+    (void)compareFlags;
+    (void)lpString1;
+    (void)cchString1;
+    (void)lpString2;
+    (void)cchString2;
+    (void)retFlags;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 2;
 }
@@ -4026,6 +4068,8 @@ extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t flags,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    (void)flags;
+
     if (lpLocaleEnumFunc != 0) {
         // Call callback with empty string to signal end
     }
@@ -4035,12 +4079,17 @@ extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t 
 extern "C" uint64_t host_IsValidLocale(uint64_t locale, uint64_t flags,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t) {
+    (void)locale;
+    (void)flags;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
 extern "C" uint64_t host_IsValidCodePage(uint64_t codePage, uint64_t flags,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    (void)flags;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return (codePage == 1252 || codePage == 437 || codePage == 65001) ? 1 : 0;
 }
@@ -4048,6 +4097,14 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
                                           uint64_t vaList, uint64_t) {
+    (void)dwFlags;
+    (void)lpSource;
+    (void)dwMessageId;
+    (void)dwLanguageId;
+    (void)lpBuffer;
+    (void)nSize;
+    (void)vaList;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -4055,6 +4112,14 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
                                           uint64_t vaList, uint64_t) {
+    (void)dwFlags;
+    (void)lpSource;
+    (void)dwMessageId;
+    (void)dwLanguageId;
+    (void)lpBuffer;
+    (void)nSize;
+    (void)vaList;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -4062,6 +4127,8 @@ extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t featureFlag,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t,
                                                      uint64_t, uint64_t) {
+    (void)featureFlag;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -4069,6 +4136,8 @@ extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    (void)lpSystemInfo;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -4076,6 +4145,11 @@ extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMino
                                          uint64_t spMajorVersion, uint64_t spMinorVersion,
                                          uint64_t, uint64_t,
                                          uint64_t, uint64_t) {
+    (void)osMajorVersion;
+    (void)osMinorVersion;
+    (void)spMajorVersion;
+    (void)spMinorVersion;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x00000002;
 }
@@ -4094,6 +4168,10 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t dwType,
                                              uint64_t conditions,
                                              uint64_t) {
+    (void)lpVersionInformation;
+    (void)dwType;
+    (void)conditions;
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -4102,6 +4180,8 @@ extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t) {
+    (void)hFile;
+
     if (lpFileInformation != 0) {
         host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
         return 1;
@@ -4113,6 +4193,8 @@ extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
                                                    uint64_t lpFileName,
                                                    uint64_t nFileNameLength,
                                                    uint64_t, uint64_t) {
+    (void)hFile;
+
     if (lpFileName != 0 && nFileNameLength != 0) {
         host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
         return 0;
@@ -4121,11 +4203,16 @@ extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
     return 0;
 }
 extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)lpFileName;
+
     // Simplified: return INVALID_FILE_ATTRIBUTES
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
     return 0xFFFFFFFF;
 }
 extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)lpFileName;
+    (void)dwFileAttributes;
+
     // Simplified: return success
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
@@ -4165,6 +4252,9 @@ extern "C" uint64_t host_CRT_LoadDLLs(uint64_t gameFolder, uint64_t commonRedist
                                          uint64_t, uint64_t,
                                          uint64_t, uint64_t,
                                          uint64_t, uint64_t) {
+    (void)gameFolder;
+    (void)commonRedist;
+
     // Simplified: return success
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
