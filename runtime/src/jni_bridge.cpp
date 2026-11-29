@@ -367,10 +367,14 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* commandLineWide = allocate_guest_region(state, kPageSize);
     void* commandLineAnsi = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
+    const size_t loaderDataSize = state.modules->pebLoaderDataSize();
+    void* loaderData = loaderDataSize == 0 ? nullptr :
+            allocate_guest_region(state, loaderDataSize);
     if (stack == nullptr || teb == nullptr || peb == nullptr ||
         tlsVector == nullptr || processParameters == nullptr ||
         imagePathWide == nullptr || commandLineWide == nullptr ||
-        commandLineAnsi == nullptr || environment == nullptr) {
+        commandLineAnsi == nullptr || environment == nullptr ||
+        loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail =
                 "Could not allocate the guest stack, PEB/TEB, or TLS vector.";
@@ -388,6 +392,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t commandLineAnsiAddress =
             reinterpret_cast<uintptr_t>(commandLineAnsi);
     const uint64_t environmentAddress = reinterpret_cast<uintptr_t>(environment);
+    const uint64_t loaderDataAddress = reinterpret_cast<uintptr_t>(loaderData);
     if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
                           &tebAddress, sizeof(tebAddress)) != 0 ||
         rottr_guest_write(state.memory.get(), tebAddress + 0x58U,
@@ -459,6 +464,8 @@ std::string attempt_guest_startup(GuestImageState& state,
                           &environmentAddress, sizeof(environmentAddress)) != 0 ||
         rottr_guest_write(state.memory.get(), pebAddress + 0x10U,
                           &imageBase, sizeof(imageBase)) != 0 ||
+        !state.modules->initializePebLoaderData(
+                pebAddress, loaderDataAddress, loaderDataSize) ||
         rottr_guest_write(state.memory.get(), pebAddress + 0x20U,
                           &processParametersAddress,
                           sizeof(processParametersAddress)) != 0) {
