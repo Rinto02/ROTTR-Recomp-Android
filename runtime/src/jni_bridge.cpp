@@ -632,6 +632,8 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
 extern "C" ANativeWindow* rottr_wsi_android_window(void* hwnd) {
     if (hwnd == nullptr) return nullptr;
     std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+    if (g_window == nullptr) return nullptr;
+    ANativeWindow_acquire(g_window);
     return g_window;
 }
 
