@@ -10,6 +10,22 @@ include(FetchContent)
 # F1: DXVK (native) is built from an untracked checkout (default bin_input).
 option(ROTTR_BUILD_DXVK "Build DXVK native for Android arm64 and link it in" OFF)
 set(DXVK_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input/dxvk source" CACHE PATH "DXVK source checkout")
+
+# F2: generate COM thunks from the mingw-w64 d3d11/dxgi headers at configure
+# time. The headers live in bin_input (untracked); when absent the generator is
+# skipped and an empty table is used.
+set(COM_HEADER_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input" CACHE PATH "mingw d3d11/dxgi headers")
+set(COM_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
+set(COM_GEN_SRC "")
+find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+if(PYTHON3_EXECUTABLE AND EXISTS "${COM_HEADER_DIR}/d3d11.h")
+    execute_process(COMMAND ${PYTHON3_EXECUTABLE}
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_com_thunks.py"
+        --headers-dir "${COM_HEADER_DIR}" --out-dir "${COM_GEN_DIR}")
+    if(EXISTS "${COM_GEN_DIR}/com_thunks_gen.cpp")
+        set(COM_GEN_SRC "${COM_GEN_DIR}/com_thunks_gen.cpp")
+    endif()
+endif()
 set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -91,9 +107,14 @@ if(ANDROID)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/input/touch_controls.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/video/video.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/performance.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
+        ${COM_GEN_SRC}
     )
     target_include_directories(rottr_runtime PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/runtime/include ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
+    if(COM_GEN_SRC)
+        target_include_directories(rottr_runtime PRIVATE ${COM_GEN_DIR})
+    endif()
     target_link_libraries(rottr_runtime PUBLIC rottr_core)
 
     # vkd3d-shader is the DXBC -> SPIR-V compiler. Keep the build usable for
