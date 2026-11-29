@@ -391,12 +391,18 @@ void setGuestModuleRegistry(PeModuleRegistry* registry) {
 }
 // ---- C7: process environment (PEB / main TEB) shared with new threads ----
 std::atomic<uint64_t> g_guestPebAddress{0};
+std::atomic<uint64_t> g_guestCommandLineA{0};
+std::atomic<uint64_t> g_guestCommandLineW{0};
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress) {
     g_guestPebAddress.store(pebAddress, std::memory_order_release);
     (void)mainTebAddress;
 }
 uint64_t guestProcessPebAddress() {
     return g_guestPebAddress.load(std::memory_order_acquire);
+}
+void setGuestProcessCommandLine(uint64_t ansiAddress, uint64_t wideAddress) {
+    g_guestCommandLineA.store(ansiAddress, std::memory_order_release);
+    g_guestCommandLineW.store(wideAddress, std::memory_order_release);
 }
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
@@ -891,9 +897,11 @@ extern "C" uint64_t host_GetCurrentThread(uint64_t, uint64_t, uint64_t, uint64_t
 }
 extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Return pointer to an empty command line in guest memory
-    // Not implemented: would need to allocate guest memory
-    return 0;
+    return g_guestCommandLineA.load(std::memory_order_acquire);
+}
+extern "C" uint64_t host_GetCommandLineW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return g_guestCommandLineW.load(std::memory_order_acquire);
 }
 extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
@@ -3075,6 +3083,7 @@ void registerHostModules() {
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
         {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
+        {"GetCommandLineW", reinterpret_cast<uint64_t>(&host_GetCommandLineW)},
         {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
         {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
         {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
