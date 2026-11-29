@@ -76,10 +76,41 @@ if(NOT TARGET softfloat)
     # Berkeley SoftFloat 3e ships Makefiles rather than CMake metadata.
     # Build its generic sources with the x86-64 NaN specialization used by
     # the emulated Windows guest, independent of the host CPU architecture.
-    file(GLOB SOFTFLOAT_SOURCES CONFIGURE_DEPENDS
-        "${softfloat_SOURCE_DIR}/source/*.c"
-        "${softfloat_SOURCE_DIR}/source/8086-SSE/*.c")
-    add_library(softfloat STATIC ${SOFTFLOAT_SOURCES})
+    file(READ "${softfloat_SOURCE_DIR}/build/Linux-x86_64-GCC/Makefile"
+         SOFTFLOAT_MAKEFILE)
+    function(rottr_softfloat_objects section source_subdir output_var)
+        string(FIND "${SOFTFLOAT_MAKEFILE}" "${section} =" section_start)
+        if(section_start EQUAL -1)
+            message(FATAL_ERROR "SoftFloat Makefile is missing ${section}")
+        endif()
+        string(SUBSTRING "${SOFTFLOAT_MAKEFILE}" ${section_start} -1 section_text)
+        string(FIND "${section_text}" "\n\n" section_end)
+        if(section_end EQUAL -1)
+            message(FATAL_ERROR "Could not parse SoftFloat ${section}")
+        endif()
+        string(SUBSTRING "${section_text}" 0 ${section_end} section_block)
+        string(REGEX MATCHALL "[A-Za-z0-9_]+[$][(]OBJ[)]" object_tokens
+               "${section_block}")
+        set(object_sources)
+        foreach(object IN LISTS object_tokens)
+            string(REPLACE "$(OBJ)" "" object_name "${object}")
+            if(source_subdir STREQUAL "")
+                list(APPEND object_sources
+                    "${softfloat_SOURCE_DIR}/source/${object_name}.c")
+            else()
+                list(APPEND object_sources
+                    "${softfloat_SOURCE_DIR}/source/${source_subdir}/${object_name}.c")
+            endif()
+        endforeach()
+        set(${output_var} "${object_sources}" PARENT_SCOPE)
+    endfunction()
+    rottr_softfloat_objects(OBJS_PRIMITIVES "" SOFTFLOAT_PRIMITIVE_SOURCES)
+    rottr_softfloat_objects(OBJS_SPECIALIZE "8086-SSE" SOFTFLOAT_SPECIALIZE_SOURCES)
+    rottr_softfloat_objects(OBJS_OTHERS "" SOFTFLOAT_OTHER_SOURCES)
+    add_library(softfloat STATIC
+        ${SOFTFLOAT_PRIMITIVE_SOURCES}
+        ${SOFTFLOAT_SPECIALIZE_SOURCES}
+        ${SOFTFLOAT_OTHER_SOURCES})
     target_include_directories(softfloat PUBLIC
         "${softfloat_SOURCE_DIR}/source/include"
         "${softfloat_SOURCE_DIR}/source/8086-SSE"
