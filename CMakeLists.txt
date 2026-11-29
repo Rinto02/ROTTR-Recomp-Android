@@ -17,20 +17,35 @@ option(ROTTR_BUILD_DXVK "Build pinned DXVK Native for Android arm64 and link it 
 unset(_ROTTR_BUILD_DXVK_DEFAULT)
 set(DXVK_SOURCE_DIR "" CACHE PATH "Optional local DXVK v2.7.1 checkout override; empty fetches the pinned source")
 
-# F2: generate COM thunks from the mingw-w64 d3d11/dxgi headers at configure
-# time. The headers live in bin_input (untracked); when absent the generator is
-# skipped and an empty table is used.
+# F2: generate COM thunks from the mingw-w64 D3D11/DXGI headers at configure
+# time. Missing headers are explicit: the runtime builds without COM thunks and
+# records the exact user-supplied dependency instead of silently using an empty table.
 set(COM_HEADER_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input" CACHE PATH "mingw d3d11/dxgi headers")
 set(COM_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
 set(COM_GEN_SRC "")
 find_program(PYTHON3_EXECUTABLE NAMES python3 python)
-if(PYTHON3_EXECUTABLE AND EXISTS "${COM_HEADER_DIR}/d3d11.h")
+set(COM_HAS_HEADERS FALSE)
+foreach(_com_header d3d11.h dxgi.h)
+    if(EXISTS "${COM_HEADER_DIR}/${_com_header}")
+        set(COM_HAS_HEADERS TRUE)
+    endif()
+endforeach()
+if(NOT COM_HAS_HEADERS)
+    message(WARNING "NO HEADERS: COM thunks disabled")
+elseif(NOT PYTHON3_EXECUTABLE)
+    message(WARNING "Python3 not found: COM thunks disabled")
+else()
     execute_process(COMMAND ${PYTHON3_EXECUTABLE}
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_com_thunks.py"
-        --headers-dir "${COM_HEADER_DIR}" --out-dir "${COM_GEN_DIR}")
-    if(EXISTS "${COM_GEN_DIR}/com_thunks_gen.cpp")
-        set(COM_GEN_SRC "${COM_GEN_DIR}/com_thunks_gen.cpp")
+        --headers-dir "${COM_HEADER_DIR}" --out-dir "${COM_GEN_DIR}"
+        RESULT_VARIABLE COM_GEN_RESULT)
+    if(NOT COM_GEN_RESULT EQUAL 0)
+        message(FATAL_ERROR "COM thunk generator failed (exit ${COM_GEN_RESULT})")
     endif()
+    if(NOT EXISTS "${COM_GEN_DIR}/com_thunks_gen.cpp")
+        message(FATAL_ERROR "COM thunk generator did not produce com_thunks_gen.cpp")
+    endif()
+    set(COM_GEN_SRC "${COM_GEN_DIR}/com_thunks_gen.cpp")
 endif()
 set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

@@ -19,8 +19,8 @@
 #   gen_com_thunks.py --headers-dir bin_input --out-dir build/generated \
 #       [--headers d3d11.h dxgi.h ...]
 #
-# The script is a no-op (emits empty tables) when no headers are found, so the
-# CMake configure step never fails on a checkout without the mingw headers.
+# The script can emit empty tables when invoked directly without headers; the
+# CMake configure path detects that case first and warns before skipping it.
 
 import argparse
 import os

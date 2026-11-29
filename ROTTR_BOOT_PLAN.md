@@ -371,7 +371,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B6 | PARTIAL | R0.2 | SoftFloat extF80, core x87 loads/stores/arithmetic/compare, FXSAVE64/FXRSTOR64 legacy state, extF80 FPREM/FPREM1/FSCALE/FXTRACT, extF80-series F2XM1/FYL2X, and FPTAN range reduction/series and FPATAN quadrant/series are implemented. |
 | B7 | PARTIAL | R0.2 | YMM/VEX and B7.1-B7.3 AVX/AVX2 families, packed and scalar FMA3 PS/PD/SS/SD, all four F16C conversions, AES-NI, PCLMULQDQ, XCR0/XGETBV/XSETBV, and standard-format XSAVE/XRSTOR/XSAVEOPT for x87/SSE/AVX are implemented. MISSING: a complete VEX capability audit. |
 | B8 | DONE-CODE | R0.2 | capability table and CPUID feature bits match implemented families; leaves 0/1/4/7/0xD/0x1F and 0x80000000-0x80000006 provide vendor, brand, cache, topology and xstate data. XGETBV reports XCR0=0x7. |
-| B9 | DONE-CODE | R0.2 | XGETBV/XSETBV invalid XCR operations now dispatch STATUS_PRIVILEGED_INSTRUCTION through raiseGuestException. MISSING: #PF/#UD/#DE/#GP/#AC/#BP now route through the guest exception dispatcher. |
+| B9 | DONE-CODE | R0.2 | Executor #PF/#UD/#DE/#GP/#AC/#BP faults route through raiseGuestException with fault address/access details and correct exception parameter counts; handled exceptions resume at the handler-selected RIP. |
 | B10 | TODO | R0.2 | No per-thread CPU state object, no stop-the-world, no LOCK/atomic granule ops in x64_exec. |
 | B11 | PARTIAL | R0.2 | Decode cache exists. MISSING: page-translation cache, fused cmp+branch, hot-op fast paths, IPS counter in executor. |
 | C1 | DONE-CODE | R0.2 | API-set resolver (api-ms-win-* -> real modules) + alias retry. |
@@ -396,7 +396,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | E2 | PARTIAL | R0.2 | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
 | E3 | PARTIAL | R0.2 | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |
 | F1 | PARTIAL | R0.2 | DXVK v2.7.1 (pinned commit c3dd74be6baec53786d4e064a572185b70347a17) is fetched at configure time and ROTTR_BUILD_DXVK defaults ON for Android; Meson ExternalProject builds D3D11/DXGI when Meson is available. No guest call path into DXVK yet; dxvk_caps_shim.cpp remains unused. |
-| F2 | PARTIAL | R0.2 | Generator emits per-method argument kinds, Win64 register counts and stack-argument kinds/offsets from [rsp+0x28]. MISSING: nested-pointer fixups (or documented shared-address-space proof); no-headers warning is F2.2. |
+| F2 | PARTIAL | R0.2 | Generator emits per-method argument kinds and Win64 stack metadata. Guest allocations from rottr_VirtualAlloc are identity-mapped (guest==host), so nested-pointer fixups are unnecessary for ordinary guest pointers; host windows remain separately translated. CMake warns exactly `NO HEADERS: COM thunks disabled` when D3D11/DXGI headers are absent. MISSING: Win64->AAPCS64 trampoline. |
 | F3 | PARTIAL | R0.2 | QueryInterface/AddRef/Release + raw forward work. MISSING: real host QI, returned-iface wrapping, out-param write-back, nested-pointer fixups, float/stack>8 args, r8. |
 | F4 | DONE-CODE | R0.2 | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
 | F5 | PARTIAL | R0.2 | D3D11CreateDevice builds Device(NullBackend) and never calls DXVK. ~12 methods handled; all other device/context slots return E_FAIL. |

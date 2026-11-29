@@ -29,7 +29,7 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | B6 | PARTIAL | SoftFloat extF80, core x87 loads/stores/arithmetic/compare, FXSAVE64/FXRSTOR64 legacy state, extF80 FPREM/FPREM1/FSCALE/FXTRACT, extF80-series F2XM1/FYL2X, and FPTAN range reduction/series and FPATAN quadrant/series are implemented. |
 | B7 | PARTIAL | YMM/VEX and B7.1-B7.3 AVX/AVX2 families, packed and scalar FMA3 PS/PD/SS/SD, all four F16C conversions, AES-NI, PCLMULQDQ, XCR0/XGETBV/XSETBV, and standard-format XSAVE/XRSTOR/XSAVEOPT for x87/SSE/AVX are implemented. MISSING: a complete VEX capability audit. |
 | B8 | DONE-CODE | capability table and CPUID feature bits match implemented families; leaves 0/1/4/7/0xD/0x1F and 0x80000000-0x80000006 provide vendor, brand, cache, topology and xstate data. XGETBV reports XCR0=0x7. |
-| B9 | DONE-CODE | XGETBV/XSETBV invalid XCR operations now dispatch STATUS_PRIVILEGED_INSTRUCTION through raiseGuestException. MISSING: #PF/#UD/#DE/#GP/#AC/#BP now route through the guest exception dispatcher. |
+| B9 | DONE-CODE | Executor #PF/#UD/#DE/#GP/#AC/#BP faults route through raiseGuestException with fault address/access details and correct exception parameter counts; handled exceptions resume at the handler-selected RIP. |
 | B10 | TODO | No per-thread CPU state object, no stop-the-world, no LOCK/atomic granule ops in x64_exec. |
 | B11 | PARTIAL | Decode cache exists. MISSING: page-translation cache, fused cmp+branch, hot-op fast paths, IPS counter in executor. |
 | C1 | DONE-CODE | API-set resolver (api-ms-win-* -> real modules) + alias retry. |
@@ -54,7 +54,7 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | E2 | PARTIAL | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
 | E3 | PARTIAL | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |
 | F1 | PARTIAL | DXVK v2.7.1 (pinned commit c3dd74be6baec53786d4e064a572185b70347a17) is fetched at configure time and ROTTR_BUILD_DXVK defaults ON for Android; Meson ExternalProject builds D3D11/DXGI when Meson is available. No guest call path into DXVK yet; dxvk_caps_shim.cpp remains unused. |
-| F2 | PARTIAL | Generator emits per-method argument kinds, Win64 register counts and stack-argument kinds/offsets from [rsp+0x28]. MISSING: nested-pointer fixups (or documented shared-address-space proof); no-headers warning is F2.2. |
+| F2 | PARTIAL | Generator emits per-method argument kinds and Win64 stack metadata. Guest allocations from rottr_VirtualAlloc are identity-mapped (guest==host), so nested-pointer fixups are unnecessary for ordinary guest pointers; host windows remain separately translated. CMake warns exactly `NO HEADERS: COM thunks disabled` when D3D11/DXGI headers are absent. MISSING: Win64->AAPCS64 trampoline. |
 | F3 | PARTIAL | QueryInterface/AddRef/Release + raw forward work. MISSING: real host QI, returned-iface wrapping, out-param write-back, nested-pointer fixups, float/stack>8 args, r8. |
 | F4 | DONE-CODE | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
 | F5 | PARTIAL | D3D11CreateDevice builds Device(NullBackend) and never calls DXVK. ~12 methods handled; all other device/context slots return E_FAIL. |
@@ -80,6 +80,12 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | J1 | TODO | census.cpp compiled but not wired as a failing CTest over host fixture binaries. |
 | J2 | PARTIAL | README:5,16 still describe a 'bounded 20,000-instruction probe' contradicting A4 unbounded execution; ROADMAP omits x64_exec-as-default. |
 | J3 | DONE-CODE | docs/BOOT_STATUS.md mirrors the ledger, includes state counts, and makes no unsupported build/device claims. |
+
+## F2.2 shared-address-space proof
+
+The COM nested-pointer fixup step is intentionally skipped. `rottr_VirtualAlloc` returns the address stored in `region_base`; the allocator constructs that address inside `mem->base`, which is the host `mmap` reservation. The range check rejects addresses outside that reservation. `rottr_guest_translate` maps a guest address with `mem->base + (addr - mem->base)`, which is the same address. Therefore ordinary guest allocations (including the COM proxy objects and vtables created by `rottr_VirtualAlloc`) are identity-mapped: guest pointer == host pointer, and nested pointers into those allocations need no fixups.
+
+The separate host-window mechanism (`rottr_register_host_window`) deliberately uses synthetic guest addresses beginning at `0x700000000000`; those are translated by `window_translate` and are not covered by the ordinary `VirtualAlloc` identity proof. This distinction is retained; no generic COM pointer rewriting is added.
 
 ## Result
 
