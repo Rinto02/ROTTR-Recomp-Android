@@ -352,10 +352,44 @@ const char* stop_reason_name(rottr::X64StopReason reason) {
     return "unknown";
 }
 
+std::string utf16_to_utf8(const std::u16string& value) {
+    std::string result;
+    result.reserve(value.size());
+    for (size_t i = 0; i < value.size(); ++i) {
+        uint32_t cp = value[i];
+        if (cp >= 0xD800U && cp <= 0xDBFFU && i + 1 < value.size() &&
+            value[i + 1] >= 0xDC00U && value[i + 1] <= 0xDFFFU) {
+            cp = 0x10000U + ((cp - 0xD800U) << 10U) +
+                 (static_cast<uint32_t>(value[++i]) - 0xDC00U);
+        } else if (cp >= 0xD800U && cp <= 0xDFFFU) {
+            cp = 0xFFFDU;
+        }
+        if (cp <= 0x7FU) result.push_back(static_cast<char>(cp));
+        else if (cp <= 0x7FFU) {
+            result.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+            result.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+        } else if (cp <= 0xFFFFU) {
+            result.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+            result.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+            result.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+        } else {
+            result.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+            result.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+            result.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+            result.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+        }
+    }
+    return result;
+}
+
 std::string attempt_guest_startup(GuestImageState& state,
                                   rottr::PeImage* mainImage,
+                                  const std::u16string& commandLineArguments,
                                   rottr::BootReportSession& reportSession,
                                   rottr::BootReportData& reportData) {
+    rottr::settings_load("settings.ini");
+    rottr::settings_set("launch.command_line",
+                        utf16_to_utf8(commandLineArguments));
     constexpr size_t kStackSize = 1U << 20U;
     constexpr size_t kPageSize = ROTTR_GUEST_PAGE_SIZE;
     const size_t tlsSlotCount =
@@ -421,7 +455,18 @@ std::string attempt_guest_startup(GuestImageState& state,
     };
     static_assert(sizeof(GuestUnicodeString) == 16, "x64 UNICODE_STRING layout");
     const std::u16string imagePath = u"ROTTR.exe";
-    const std::u16string commandLine = u"\"ROTTR.exe\"";
+    std::u16string commandLine = u"\"ROTTR.exe\"";
+    if (!commandLineArguments.empty()) {
+        commandLine.push_back(u' ');
+        commandLine += commandLineArguments;
+    }
+    const std::string commandLineAnsi = utf16_to_utf8(commandLine);
+    if (commandLine.size() + 1U > kPageSize / sizeof(uint16_t) ||
+        commandLineAnsi.size() + 1U > kPageSize) {
+        reportData.stopReason = "command_line_too_long";
+        reportData.detail = "Configured command line exceeds the guest process buffer limit.";
+        return "Guest process startup failed: configured command line is too long.\n";
+    }
     const auto writeWide = [&](uint64_t address, const std::u16string& value,
                                bool doubleTerminated) {
         std::vector<uint16_t> units;
@@ -448,12 +493,11 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint32_t parametersLength = kProcessParametersLength;
     const uint32_t parametersFlags = 1U;  // RTL_USER_PROC_PARAMS_NORMALIZED
     const uint64_t imageBase = mainImage->base();
-    const char commandLineAscii[] = "\"ROTTR.exe\"";
     if (!writeWide(imagePathAddress, imagePath, false) ||
         !writeWide(commandLineWideAddress, commandLine, false) ||
         !writeWide(environmentAddress, u"", true) ||
         rottr_guest_write(state.memory.get(), commandLineAnsiAddress,
-                          commandLineAscii, sizeof(commandLineAscii)) != 0 ||
+                          commandLineAnsi.c_str(), commandLineAnsi.size() + 1U) != 0 ||
         rottr_guest_write(state.memory.get(), processParametersAddress,
                           &parametersMaximumLength,
                           sizeof(parametersMaximumLength)) != 0 ||
@@ -493,8 +537,6 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
     rottr::setGuestProcessCommandLine(commandLineAnsiAddress,
                                       commandLineWideAddress);
-    // D1: load persisted settings (window/audio/graphics/quality/controls).
-    rottr::settings_load("settings.ini");
     // D3: apply graphics options (resolution, quality, frame cap, VSync).
     {
         const std::string quality = rottr::settings_get("graphics.quality", "high");
@@ -639,6 +681,7 @@ struct GuestExecutionArgs {
     GuestImageState* state;
     rottr::PeImage* mainImage;
     std::string logDirectory;
+    std::u16string commandLineArguments;
 };
 
 void* guest_execution_thread(void* opaque) {
@@ -653,7 +696,8 @@ void* guest_execution_thread(void* opaque) {
     std::string report;
     try {
         report = attempt_guest_startup(
-                *args->state, args->mainImage, reportSession, reportData);
+                *args->state, args->mainImage, args->commandLineArguments,
+                reportSession, reportData);
     } catch (const std::bad_alloc&) {
         reportSession.endGuestExecution();
         reportData.stopReason = "out_of_memory";
@@ -716,7 +760,8 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
     }
     std::unique_ptr<GuestExecutionArgs> args;
     try {
-        args.reset(new GuestExecutionArgs{state, mainImage, logDirectory});
+        args.reset(new GuestExecutionArgs{
+                state, mainImage, logDirectory, commandLineArguments});
     } catch (const std::bad_alloc&) {
         error = "Could not allocate guest execution thread state.";
         return false;
@@ -978,7 +1023,7 @@ Java_com_rottr_recomp_NativeBridge_nativeBuildSafIndex(JNIEnv* env, jclass, jobj
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
-        jstring reportDirectory) {
+        jstring reportDirectory, jstring commandLineText) {
     LOGI("Starting guest PE mapping and execution startup");
         if (!stop_guest_execution())
             return env->NewStringUTF(
@@ -1010,6 +1055,23 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         const std::string response = "0\n" + detail + "\n";
         return env->NewStringUTF(response.c_str());
     };
+    std::u16string commandLineArguments;
+    if (commandLineText != nullptr) {
+        const jsize length = env->GetStringLength(commandLineText);
+        if (length > 2000)
+            return failLoad("command_line_too_long",
+                            "Command-line arguments are limited to 2000 UTF-16 characters.");
+        const jchar* characters = env->GetStringChars(commandLineText, nullptr);
+        if (characters == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return failLoad("command_line_unavailable",
+                            "Could not read configured command-line arguments.");
+        }
+        commandLineArguments.assign(
+                reinterpret_cast<const char16_t*>(characters),
+                static_cast<size_t>(length));
+        env->ReleaseStringChars(commandLineText, characters);
+    }
     uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(g_guestImageMutex);
@@ -1160,7 +1222,8 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                 return env->NewStringUTF("0\nGuest image load cancelled.\n");
             std::string threadError;
             if (!start_guest_execution(g_guestImage.get(), mainImage,
-                                       logDirectory, threadError)) {
+                                       logDirectory, commandLineArguments,
+                                       threadError)) {
                 g_guestImage.reset();
                 rottr::BootReportSession failureSession(logDirectory);
                 rottr::BootReportData failureData;
