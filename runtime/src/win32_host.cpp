@@ -983,6 +983,74 @@ extern "C" uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
     }
     return 0;
 }
+// ---- K3.4: APC queue ----
+struct ApcEntry {
+    uint64_t callback;  // registered guest-callback handle
+    uint64_t param;     // dwData argument
+};
+std::map<uint64_t, std::deque<ApcEntry>> g_apcQueues;  // guarded by g_apcMutex
+std::mutex g_apcMutex;
+
+extern "C" uint64_t host_QueueUserAPC(uint64_t callback, uint64_t threadHandle,
+                                      uint64_t param, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (threadHandle == 0 || callback == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    const uint64_t handle = registerGuestCallback(callback);
+    std::lock_guard<std::mutex> lock(g_apcMutex);
+    g_apcQueues[threadHandle].push_back(ApcEntry{handle, param});
+    return 1; // nonzero handle
+}
+
+// Drain and run every APC queued for the current thread. Returns true if at
+// least one APC was executed. Called from alertable waits so guest APC
+// callbacks run in the waiting thread's guest context.
+static size_t drainPendingApcs() {
+    const uint64_t handle = g_currentThreadHandle;
+    std::deque<ApcEntry> queue;
+    {
+        std::lock_guard<std::mutex> lock(g_apcMutex);
+        auto it = g_apcQueues.find(handle);
+        if (it != g_apcQueues.end()) {
+            queue.swap(it->second);
+            g_apcQueues.erase(it);
+        }
+    }
+    if (queue.empty()) return 0;
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    size_t ran = 0;
+    for (auto& apc : queue) {
+        uint64_t result = 0;
+        if (cpu != nullptr && memory != nullptr &&
+            callGuestProc(apc.handle, *cpu, *memory, apc.param, 0, 0, 0,
+                          result)) {
+            ++ran;
+        }
+    }
+    return ran;
+}
+extern "C" uint64_t host_SleepEx(uint64_t ms, uint64_t alertable,
+                                 uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t) {
+    // Alertable sleeps drain APCs on each slice; if any APC ran, report
+    // WAIT_IO_COMPLETION (0xc0) so the caller can retry its alertable wait.
+    uint64_t apcsRan = 0;
+    while (ms != 0 && !x64ExecutionStopRequested()) {
+        const uint64_t slice = std::min<uint64_t>(ms, 50);
+        timespec req{};
+        req.tv_sec = static_cast<time_t>(slice / 1000ULL);
+        req.tv_nsec = static_cast<long>((slice % 1000ULL) * 1000000ULL);
+        while (nanosleep(&req, &req) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+        ms -= slice;
+        if (alertable && drainPendingApcs()) apcsRan = 1;
+    }
+    return apcsRan ? 0xc0ULL : 0; // WAIT_IO_COMPLETION
+}
 extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(getpid());
@@ -3379,6 +3447,205 @@ extern "C" uint64_t host_WakeAllConditionVariable(
     pthread_mutex_unlock(&condition->mutex);
     return result == 0 ? 1 : 0;
 }
+// ---- K3.4: WaitOnAddress / WakeByAddress* ----
+// Address-keyed condition variables. A waiter blocks until the guest memory at
+// `address` differs from the compare value; a waker on the same address
+// releases one (or all) waiters.
+struct WaitOnAddressEntry {
+    pthread_mutex_t mutex{};
+    pthread_cond_t cond{};
+    bool mutexInitialized = false;
+    bool condInitialized = false;
+    ~WaitOnAddressEntry() {
+        if (condInitialized) pthread_cond_destroy(&cond);
+        if (mutexInitialized) pthread_mutex_destroy(&mutex);
+    }
+};
+std::map<uint64_t, std::shared_ptr<WaitOnAddressEntry>> g_waitOnAddress;
+std::mutex g_waitOnAddressMutex;
+
+namespace {
+std::shared_ptr<WaitOnAddressEntry> getWaitOnAddressEntry(uint64_t address) {
+    if (address == 0) return {};
+    std::lock_guard<std::mutex> lock(g_waitOnAddressMutex);
+    auto& entry = g_waitOnAddress[address];
+    if (!entry) {
+        entry = std::make_shared<WaitOnAddressEntry>();
+        if (pthread_mutex_init(&entry->mutex, nullptr) != 0) {
+            entry.reset();
+            g_waitOnAddress.erase(address);
+            return {};
+        }
+        entry->mutexInitialized = true;
+        if (pthread_cond_init(&entry->cond, nullptr) != 0) {
+            entry.reset();
+            g_waitOnAddress.erase(address);
+            return {};
+        }
+        entry->condInitialized = true;
+    }
+    return entry;
+}
+bool waitOnAddressCondition(const std::shared_ptr<WaitOnAddressEntry>& entry,
+                            uint64_t timeout) {
+    int result = 0;
+    if (timeout == 0xffffffffULL) {
+        result = pthread_cond_wait(&entry->cond, &entry->mutex);
+    } else {
+        timespec deadline{};
+        if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return false;
+        deadline.tv_sec += static_cast<time_t>(timeout / 1000U);
+        deadline.tv_nsec += static_cast<long>((timeout % 1000U) * 1000000L);
+        if (deadline.tv_nsec >= 1000000000L) {
+            ++deadline.tv_sec;
+            deadline.tv_nsec -= 1000000000L;
+        }
+        result = pthread_cond_timedwait(&entry->cond, &entry->mutex,
+                                        &deadline);
+    }
+    if (result == ETIMEDOUT) {
+        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    if (result != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+extern "C" uint64_t host_WaitOnAddress(uint64_t address,
+                                       uint64_t compareAddress, uint64_t size,
+                                       uint64_t timeout, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    if (address == 0 || compareAddress == 0 || size == 0 || size > 8) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t sz = static_cast<size_t>(size);
+    uint8_t actual[8] = {};
+    uint8_t expected[8] = {};
+    if (rottr_guest_read(mem, address, actual, sz) != 0 ||
+        rottr_guest_read(mem, compareAddress, expected, sz) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (std::memcmp(actual, expected, sz) != 0) return 1;  // already changed
+    auto entry = getWaitOnAddressEntry(address);
+    if (!entry) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    pthread_mutex_lock(&entry->mutex);
+    // Re-check under the lock to avoid racing with a concurrent wake.
+    uint8_t recheck[8] = {};
+    if (rottr_guest_read(mem, address, recheck, sz) == 0 &&
+        std::memcmp(recheck, expected, sz) == 0) {
+        // still equal -> wait
+        const bool woke = waitOnAddressCondition(entry, timeout);
+        pthread_mutex_unlock(&entry->mutex);
+        return woke ? 1 : 0;
+    }
+    pthread_mutex_unlock(&entry->mutex);
+    return 1;  // value changed
+}
+
+extern "C" uint64_t host_WakeByAddressSingle(uint64_t wakeAddress,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t) {
+    if (wakeAddress == 0) return 0;
+    std::shared_ptr<WaitOnAddressEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_waitOnAddressMutex);
+        auto it = g_waitOnAddress.find(wakeAddress);
+        if (it != g_waitOnAddress.end()) entry = it->second;
+    }
+    if (!entry) return 0;
+    pthread_mutex_lock(&entry->mutex);
+    const int result = pthread_cond_signal(&entry->cond);
+    pthread_mutex_unlock(&entry->mutex);
+    return result == 0 ? 1 : 0;
+}
+
+extern "C" uint64_t host_WakeByAddressAll(uint64_t wakeAddress,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    if (wakeAddress == 0) return 0;
+    std::shared_ptr<WaitOnAddressEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_waitOnAddressMutex);
+        auto it = g_waitOnAddress.find(wakeAddress);
+        if (it != g_waitOnAddress.end()) entry = it->second;
+    }
+    if (!entry) return 0;
+    pthread_mutex_lock(&entry->mutex);
+    const int result = pthread_cond_broadcast(&entry->cond);
+    pthread_mutex_unlock(&entry->mutex);
+    return result == 0 ? 1 : 0;
+}
+
+// ---- K3.4: InitOnceExecuteOnce ----
+struct InitOnceEntry {
+    std::mutex mutex;
+    std::condition_variable cv;
+    uint32_t state = 0;  // 0 = not started, 1 = in progress, 2 = done
+};
+std::map<uint64_t, std::shared_ptr<InitOnceEntry>> g_initOnce;
+std::mutex g_initOnceMutex;
+
+extern "C" uint64_t host_InitOnceExecuteOnce(uint64_t initOncePtr,
+                                             uint64_t callbackPtr,
+                                             uint64_t param,
+                                             uint64_t contextPtr,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t) {
+    (void)contextPtr;
+    if (initOncePtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    std::shared_ptr<InitOnceEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_initOnceMutex);
+        auto& e = g_initOnce[initOncePtr];
+        if (!e) e = std::make_shared<InitOnceEntry>();
+        entry = e;
+    }
+    {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (entry->state == 2) return 1;  // already initialized
+        if (entry->state == 1) {
+            // Another thread is initializing; wait for it to finish.
+            entry->cv.wait(lock, [&] { return entry->state == 2; });
+            return entry->state == 2 ? 1 : 0;
+        }
+        entry->state = 1;  // this thread runs the initializer
+    }
+    bool ok = false;
+    if (callbackPtr != 0) {
+        rottr_cpu* cpu = activeGuestCpu();
+        const X64GuestMemory* memory = activeGuestMemory();
+        if (cpu != nullptr && memory != nullptr) {
+            uint64_t result = 0;
+            ok = callGuestProc(registerGuestCallback(callbackPtr), *cpu,
+                               *memory, param, 0, 0, 0, result);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        entry->state = ok ? 2u : 0u;  // done, or reset so another may retry
+        entry->cv.notify_all();
+    }
+    return ok ? 1 : 0;
+}
 extern "C" uint64_t host_SleepConditionVariableCS(
         uint64_t conditionPtr, uint64_t csPtr, uint64_t timeout,
         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -3509,12 +3776,15 @@ extern "C" uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t,
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
-extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
-                                             uint64_t, uint64_t, uint64_t,
-                                             uint64_t, uint64_t, uint64_t) {
+// K3.4: single-object wait, optionally alertable. When alertable, APCs queued
+// for this thread are drained on each pause; if any APC ran, the wait returns
+// WAIT_IO_COMPLETION (0xc0) so the caller can rerun its alertable wait.
+static uint64_t waitForSingleObjectInternal(uint64_t handle, uint64_t timeout,
+                                            uint64_t alertable) {
     constexpr uint64_t kInfinite = 0xffffffffULL;
     constexpr uint64_t kWaitTimeout = 0x102ULL;
     constexpr uint64_t kWaitFailed = 0xffffffffULL;
+    constexpr uint64_t kWaitIoCompletion = 0xc0ULL;
     const uint64_t startedNs = steadyNanoseconds();
     const auto pauseBriefly = [] {
         timespec pause{0, 10000000L};
@@ -3526,6 +3796,10 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
         return timeout != kInfinite &&
                (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
     };
+    const auto maybeDrainApcs = [&](bool& apcsRan) {
+        if (!alertable) return;
+        if (drainPendingApcs() != 0) apcsRan = true;
+    };
     timespec deadline{};
     if (timeout != 0 && timeout != kInfinite) {
         clock_gettime(CLOCK_REALTIME, &deadline);
@@ -3536,6 +3810,7 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             deadline.tv_nsec -= 1000000000L;
         }
     }
+    bool apcsRan = false;
     // Try event first.
     {
         std::shared_ptr<EventEntry> entry;
@@ -3549,7 +3824,7 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             while (!entry->signaled) {
                 if (timeout == 0 || x64ExecutionStopRequested()) {
                     pthread_mutex_unlock(&entry->mutex);
-                    return kWaitTimeout;
+                    return apcsRan ? kWaitIoCompletion : kWaitTimeout;
                 }
                 timespec wakeAt{};
                 clock_gettime(CLOCK_REALTIME, &wakeAt);
@@ -3566,13 +3841,14 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
                 const int waitResult =
                         pthread_cond_timedwait(&entry->cond, &entry->mutex, &wakeAt);
                 if (waitResult == ETIMEDOUT) {
+                    maybeDrainApcs(apcsRan);
                     if (x64ExecutionStopRequested() ||
                         (timeout != kInfinite &&
                          (deadline.tv_sec < wakeAt.tv_sec ||
                           (deadline.tv_sec == wakeAt.tv_sec &&
                            deadline.tv_nsec <= wakeAt.tv_nsec)))) {
                         pthread_mutex_unlock(&entry->mutex);
-                        return kWaitTimeout;
+                        return apcsRan ? kWaitIoCompletion : kWaitTimeout;
                     }
                     continue;
                 }
@@ -3583,7 +3859,7 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             }
             if (!entry->manualReset) entry->signaled = false;
             pthread_mutex_unlock(&entry->mutex);
-            return 0; // WAIT_OBJECT_0
+            return apcsRan ? kWaitIoCompletion : 0ULL; // WAIT_OBJECT_0
         }
     }
     // Try mutex
@@ -3600,12 +3876,17 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
                 lockResult = pthread_mutex_trylock(&entry->native);
                 if (lockResult != EBUSY) break;
                 if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
-                    return kWaitTimeout;
+                    return apcsRan ? kWaitIoCompletion : kWaitTimeout;
                 pauseBriefly();
+                maybeDrainApcs(apcsRan);
             } while (true);
             if (lockResult == EBUSY || lockResult == ETIMEDOUT)
-                return kWaitTimeout;
+                return apcsRan ? kWaitIoCompletion : kWaitTimeout;
             if (lockResult != 0) return kWaitFailed;
+            if (apcsRan) {
+                pthread_mutex_unlock(&entry->native);
+                return kWaitIoCompletion;  // don't claim a mutex we won't own
+            }
             {
                 std::lock_guard<std::mutex> lock(entry->stateMutex);
                 const pthread_t self = pthread_self();
@@ -3617,7 +3898,7 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
                     entry->recursion = 1;
                 }
             }
-            return 0; // WAIT_OBJECT_0
+            return 0ULL; // WAIT_OBJECT_0
         }
     }
     // Try semaphore
@@ -3630,11 +3911,18 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
         }
         if (entry) {
             for (;;) {
-                if (sem_trywait(&entry->sem) == 0) return 0;
+                if (sem_trywait(&entry->sem) == 0) {
+                    if (apcsRan) {
+                        sem_post(&entry->sem);
+                        return kWaitIoCompletion;  // don't consume the semaphore
+                    }
+                    return 0ULL;
+                }
                 if (errno != EAGAIN && errno != EINTR) return kWaitFailed;
                 if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
-                    return kWaitTimeout;
+                    return apcsRan ? kWaitIoCompletion : kWaitTimeout;
                 pauseBriefly();
+                maybeDrainApcs(apcsRan);
             }
         }
     }
@@ -3650,26 +3938,27 @@ extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
             pthread_join(*t, nullptr);
             std::lock_guard<std::mutex> lock(g_threadsMutex);
             g_threads.erase(handle);
-            return 0; // WAIT_OBJECT_0
+            return apcsRan ? kWaitIoCompletion : 0ULL; // WAIT_OBJECT_0
         }
     }
     // File handle — always signaled
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        if (g_handles.count(handle)) return 0;
+        if (g_handles.count(handle)) return apcsRan ? kWaitIoCompletion : 0ULL;
     }
     return kWaitFailed;
+}
+extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    return waitForSingleObjectInternal(handle, timeout, 0);
 }
 extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
                                                uint64_t timeout,
                                                uint64_t alertable,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t) {
-    if (alertable != 0) {
-        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
-        return 0xffffffffULL;
-    }
-    return host_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
+    return waitForSingleObjectInternal(handle, timeout, alertable);
 }
 // ---- K3.4: multi-object waits ----
 // Non-consuming probe: 1 = signaled, 0 = not signaled, -1 = invalid handle.
@@ -3735,15 +4024,18 @@ int peekHandleSignaled(uint64_t handle) {
     }
     return -1;
 }
-extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
-                                                uint64_t handlesPtr,
-                                                uint64_t waitAll,
-                                                uint64_t timeout,
-                                                uint64_t, uint64_t,
-                                                uint64_t, uint64_t) {
+// K3.4: multi-object wait, optionally alertable. When alertable, APCs queued
+// for this thread are drained on each pause; if any APC ran, the wait returns
+// WAIT_IO_COMPLETION (0xc0).
+static uint64_t waitForMultipleObjectsInternal(uint64_t count,
+                                               uint64_t handlesPtr,
+                                               uint64_t waitAll,
+                                               uint64_t timeout,
+                                               uint64_t alertable) {
     constexpr uint64_t kInfinite = 0xffffffffULL;
     constexpr uint64_t kWaitTimeout = 0x102ULL;
     constexpr uint64_t kWaitFailed = 0xffffffffULL;
+    constexpr uint64_t kWaitIoCompletion = 0xc0ULL;
     constexpr uint64_t kMaxObjects = 64;
     if (count == 0 || count > kMaxObjects || handlesPtr == 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
@@ -3760,6 +4052,7 @@ extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
         return timeout != kInfinite &&
                (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
     };
+    bool apcsRan = false;
     for (;;) {
         bool anyInvalid = false;
         uint64_t signaledCount = 0;
@@ -3793,7 +4086,7 @@ extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
                                 sizeof(handle));
                     host_WaitForSingleObject(handle, 0, 0, 0, 0, 0, 0, 0);
                 }
-                return 0;  // WAIT_OBJECT_0
+                return apcsRan ? kWaitIoCompletion : 0ULL;  // WAIT_OBJECT_0
             }
             // Consume only the selected handle.
             uint64_t handle = 0;
@@ -3806,12 +4099,22 @@ extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
             continue;
         }
         if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
-            return kWaitTimeout;
+            return apcsRan ? kWaitIoCompletion : kWaitTimeout;
         timespec pause{0, 5000000L};  // 5 ms
         while (nanosleep(&pause, &pause) != 0 && errno == EINTR &&
                !x64ExecutionStopRequested()) {
         }
+        if (alertable && drainPendingApcs() != 0) apcsRan = true;
     }
+}
+extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
+                                                uint64_t handlesPtr,
+                                                uint64_t waitAll,
+                                                uint64_t timeout,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return waitForMultipleObjectsInternal(count, handlesPtr, waitAll, timeout,
+                                          0);
 }
 extern "C" uint64_t host_WaitForMultipleObjectsEx(uint64_t count,
                                                   uint64_t handlesPtr,
@@ -3820,12 +4123,8 @@ extern "C" uint64_t host_WaitForMultipleObjectsEx(uint64_t count,
                                                   uint64_t alertable,
                                                   uint64_t, uint64_t,
                                                   uint64_t) {
-    if (alertable != 0) {
-        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
-        return 0xffffffffULL;  // WAIT_FAILED
-    }
-    return host_WaitForMultipleObjects(count, handlesPtr, waitAll, timeout, 0,
-                                       0, 0, 0);
+    return waitForMultipleObjectsInternal(count, handlesPtr, waitAll, timeout,
+                                          alertable);
 }
 extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
                                       uint64_t name, uint64_t,
@@ -4105,6 +4404,8 @@ void registerHostModules() {
         {"QueryPerformanceCounter", reinterpret_cast<uint64_t>(&host_QueryPerformanceCounter)},
         {"QueryPerformanceFrequency", reinterpret_cast<uint64_t>(&host_QueryPerformanceFrequency)},
         {"Sleep", reinterpret_cast<uint64_t>(&host_Sleep)},
+        {"SleepEx", reinterpret_cast<uint64_t>(&host_SleepEx)},
+        {"QueueUserAPC", reinterpret_cast<uint64_t>(&host_QueueUserAPC)},
         {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
         {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
         {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
@@ -4221,6 +4522,10 @@ void registerHostModules() {
         {"SleepConditionVariableSRW", reinterpret_cast<uint64_t>(&host_SleepConditionVariableSRW)},
         {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
         {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
+        {"WaitOnAddress", reinterpret_cast<uint64_t>(&host_WaitOnAddress)},
+        {"WakeByAddressSingle", reinterpret_cast<uint64_t>(&host_WakeByAddressSingle)},
+        {"WakeByAddressAll", reinterpret_cast<uint64_t>(&host_WakeByAddressAll)},
+        {"InitOnceExecuteOnce", reinterpret_cast<uint64_t>(&host_InitOnceExecuteOnce)},
         {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
         {"CreateEventW", reinterpret_cast<uint64_t>(&host_CreateEventW)},
         {"CreateEventExW", reinterpret_cast<uint64_t>(&host_CreateEventExW)},
