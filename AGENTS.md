@@ -61,7 +61,21 @@ On the first session, discover the real build/run/test commands and write them h
 
 ## Status
 
-Keep this current. One line per component: working / partial / not started, with the commit hash of the last verified state.
+K0.1, K0.2 `d2359ed`; K1.1–K1.6 `14c520f`; K2 `88a962a`; K3 partial `e07f253`; K4.3 `5110f3e`; checklist K1.1–K1.6/K2.1–K2.4 `19fd1ce`. K3.1 paths `3d6073c`, K3.2 `739045e`, K3.1 pipes `beebf00`, K3.4 waits `8c95df4`, K3.1 console `d7475ec`, checklist `4274c68`, K3.3 `4940f74`, K3.4 suspend/FLS `6884a6a` — all pushed.
+K3.4 exit codes `f09a713`; K3.4 alertable waits/APC/WaitOnAddress/InitOnce `a0b0caf`; K3.4 fibers+topology/affinity `3223a26`; K3.3+K3.4 checklist ticked `92823b8`. K3.5 `721f282`. K4.1/K4.2 `70b20a7`. All pushed to `main` (`https://github.com/Rinto02/ROTTR-Recomp-Android`).
+Working tree has unrelated pre-existing uncommitted changes (`android/gradlew`, `scripts/*` mode-only, untracked `.kilo/`, `bin_input.zip`, `tools/fetch_dx_headers.sh`, `.github/workflows/build-android.yml.txt`) — left untouched per instructions.
+
+Component status:
+- K3.4 (threads, waits, exit codes, fibers, affinity/topology): CODE-WRITTEN
+- K3.5 (CreateProcess report, named pipes/mailslots, no-device audio): CODE-WRITTEN
+- K4.1 (buffer/state placeholders): PARTIAL (key functions done; 226 candidates remain)
+- K4.2 (Appendix B connect/delete): PARTIAL (implemented functions registered)
+- K4.3 (ADVAPI32/crypto/cert): CODE-WRITTEN
+- K4.4 (WS2_32/WinHTTP/WinINet/MSWSock): PARTIAL (explicit-failure stubs acceptable)
+- K4.5 (census.json): BLOCKED (awaits owner-supplied census.json)
+- K5–K11: not started
+
+Coding phase rule: write and connect code only; do not build/test/run/debug (no NDK available). All commits pushed.
 
 ## Trigger word
 
