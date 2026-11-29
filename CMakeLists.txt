@@ -7,9 +7,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 
-# F1: DXVK (native) is built from an untracked checkout (default bin_input).
-option(ROTTR_BUILD_DXVK "Build DXVK native for Android arm64 and link it in" OFF)
-set(DXVK_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input/dxvk source" CACHE PATH "DXVK source checkout")
+# F1: DXVK Native is fetched at configure time and enabled by default on Android.
+if(ANDROID)
+    set(_ROTTR_BUILD_DXVK_DEFAULT ON)
+else()
+    set(_ROTTR_BUILD_DXVK_DEFAULT OFF)
+endif()
+option(ROTTR_BUILD_DXVK "Build pinned DXVK Native for Android arm64 and link it in" ${_ROTTR_BUILD_DXVK_DEFAULT})
+unset(_ROTTR_BUILD_DXVK_DEFAULT)
+set(DXVK_SOURCE_DIR "" CACHE PATH "Optional local DXVK v2.7.1 checkout override; empty fetches the pinned source")
 
 # F2: generate COM thunks from the mingw-w64 d3d11/dxgi headers at configure
 # time. The headers live in bin_input (untracked); when absent the generator is
@@ -154,8 +160,8 @@ if(ANDROID)
     target_compile_options(rottr_android PRIVATE -Wall -Wextra -Werror)
     set_target_properties(rottr_android PROPERTIES ANDROID_SO_UNDEFINED OFF)
 
-    # F1: build DXVK (native) for Android arm64 and link its D3D11/DXGI into the
-    # app. Opt-in; requires -DROTTR_BUILD_DXVK=ON and a DXVK checkout.
+    # F1: build the pinned DXVK Native source by default for Android arm64 and
+    # link its D3D11/DXGI libraries when the Meson toolchain is available.
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/DxvkNative.cmake)
     rottr_add_dxvk_native()
     if(TARGET rottr_dxvk_d3d11)

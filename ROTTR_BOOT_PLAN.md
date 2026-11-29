@@ -395,7 +395,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | E1 | PARTIAL | R0.2 | Generic dependency loader only; steam_api64/EOSSDK/bink2w64/openvr_api/stream_engine not explicitly handled (openvr/vrclient/stream_engine/tobii optional). |
 | E2 | PARTIAL | R0.2 | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
 | E3 | PARTIAL | R0.2 | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |
-| F1 | PARTIAL | R0.2 | DXVK meson ExternalProject exists but ROTTR_BUILD_DXVK defaults OFF and no code calls DXVK; dxvk_caps_shim.cpp is dead code. |
+| F1 | PARTIAL | R0.2 | DXVK v2.7.1 (pinned commit c3dd74be6baec53786d4e064a572185b70347a17) is fetched at configure time and ROTTR_BUILD_DXVK defaults ON for Android; Meson ExternalProject builds D3D11/DXGI when Meson is available. No guest call path into DXVK yet; dxvk_caps_shim.cpp remains unused. |
 | F2 | PARTIAL | R0.2 | Generator emits thunks + metadata. MISSING: Win64 stack-arg handling, nested-pointer fixups (or documented shared-address-space proof); silently emits empty tables when bin_input headers are absent (no WARNING). |
 | F3 | PARTIAL | R0.2 | QueryInterface/AddRef/Release + raw forward work. MISSING: real host QI, returned-iface wrapping, out-param write-back, nested-pointer fixups, float/stack>8 args, r8. |
 | F4 | DONE-CODE | R0.2 | Host window table (rottr_register_host_window) for DXVK-mapped memory. |

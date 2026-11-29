@@ -1,16 +1,17 @@
 # DxvkNative.cmake
 #
-# Builds DXVK (native flavor) for Android arm64-v8a with the NDK and exposes the
-# resulting D3D11/DXGI shared libraries to the main target. DXVK is meson-based,
-# so this drives `meson setup` / `meson compile` through an ExternalProject using
-# a generated Android cross file. The DXVK sources live in the untracked
-# `bin_input/dxvk source` directory (DXVK_SOURCE_DIR); they are never committed.
+# Fetches the pinned DXVK Native release at configure time when no local source
+# override is supplied, then builds it for Android arm64-v8a with the NDK.
+# DXVK v2.7.1 is pinned to commit c3dd74be6baec53786d4e064a572185b70347a17;
+# the Android WSI patch anchors were checked against this exact source revision.
+# The Meson build runs through an ExternalProject and uses the generated cross file.
 #
 # Produces:
 #   rottr::dxvk_d3d11  -> libdxvk_d3d11.so
 #   rottr::dxvk_dxgi   -> libdxvk_dxgi.so
 #
-# Enable with -DROTTR_BUILD_DXVK=ON and point -DDXVK_SOURCE_DIR at the checkout.
+# Android enables this by default. Set -DROTTR_BUILD_DXVK=OFF to disable it, or
+# set DXVK_SOURCE_DIR to a local checkout at the exact pinned revision.
 
 include(ExternalProject)
 
@@ -19,10 +20,41 @@ function(rottr_add_dxvk_native)
     return()
   endif()
 
-  if(NOT DEFINED DXVK_SOURCE_DIR OR NOT EXISTS "${DXVK_SOURCE_DIR}/meson.build")
-    message(WARNING "DXVK: ROTTR_BUILD_DXVK=ON but DXVK_SOURCE_DIR is not a DXVK checkout; skipping.")
-    return()
+  set(DXVK_PINNED_TAG "v2.7.1")
+  set(DXVK_PINNED_COMMIT "c3dd74be6baec53786d4e064a572185b70347a17")
+  if(DXVK_SOURCE_DIR)
+    if(NOT EXISTS "${DXVK_SOURCE_DIR}/meson.build")
+      message(FATAL_ERROR "DXVK_SOURCE_DIR is set but does not contain meson.build: ${DXVK_SOURCE_DIR}")
+    endif()
+    set(_DXVK_SOURCE_DIR "${DXVK_SOURCE_DIR}")
+  else()
+    include(FetchContent)
+    FetchContent_Declare(dxvk_native_source
+      GIT_REPOSITORY https://github.com/doitsujin/dxvk.git
+      GIT_TAG ${DXVK_PINNED_TAG}
+      GIT_SHALLOW TRUE
+      GIT_PROGRESS TRUE
+    )
+    FetchContent_GetProperties(dxvk_native_source)
+    if(NOT dxvk_native_source_POPULATED)
+      FetchContent_Populate(dxvk_native_source)
+    endif()
+    set(_DXVK_SOURCE_DIR "${dxvk_native_source_SOURCE_DIR}")
   endif()
+
+  execute_process(
+    COMMAND git -C "${_DXVK_SOURCE_DIR}" rev-parse HEAD
+    RESULT_VARIABLE DXVK_REV_RESULT
+    OUTPUT_VARIABLE DXVK_ACTUAL_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  if(NOT DXVK_REV_RESULT EQUAL 0 OR NOT DXVK_ACTUAL_COMMIT STREQUAL DXVK_PINNED_COMMIT)
+    message(FATAL_ERROR
+      "DXVK source must be pinned to ${DXVK_PINNED_TAG} (${DXVK_PINNED_COMMIT}); "
+      "found '${DXVK_ACTUAL_COMMIT}' in ${_DXVK_SOURCE_DIR}")
+  endif()
+  set(DXVK_SOURCE_DIR "${_DXVK_SOURCE_DIR}")
 
   find_program(MESON_EXECUTABLE meson)
   if(NOT MESON_EXECUTABLE)
