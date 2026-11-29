@@ -1191,20 +1191,25 @@ bool PeModuleRegistry::detachEntryPoints(rottr_cpu& cpu,
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         PeImage* image = *it;
         if (image == nullptr || !image->isDll()) continue;
-        Module* entry = nullptr;
-        for (Module& module : modules_) {
+        bool initialized = false;
+        for (const Module& module : modules_) {
             if (module.image.get() == image) {
-                entry = &module;
+                initialized = module.initialized;
                 break;
             }
         }
-        if (entry == nullptr || !entry->initialized) continue;
+        if (!initialized) continue;
         if (image->hasTls() &&
             !image->runTlsCallbacksWithReason(cpu, memory, 0U))
             return false;
         uint64_t result = 0;
         if (!image->callDllMain(cpu, memory, 0U, result)) return false;
-        entry->initialized = false;
+        for (Module& module : modules_) {
+            if (module.image.get() == image) {
+                module.initialized = false;
+                break;
+            }
+        }
     }
     return true;
 }
