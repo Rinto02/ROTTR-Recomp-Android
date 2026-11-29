@@ -637,26 +637,28 @@ Goal: BC6H/BC7 decode in bc_decode.cpp when textureCompressionBC is missing.
 Files: runtime/src/graphics/bc_decode.cpp, runtime/src/graphics/bcdec.h, runtime/include/rottr/bc_decode.h, tests/test_bc_decode.cpp.
 Done when: BC6H UF16/SF16 and BC7 UNORM/SRGB decode to RGBA8. BC6H HDR values are clamped because this API returns 8-bit pixels; test source is added but has not been run.
 
-### F8.1 pipeline + DXVK state cache lifecycle
-Goal: persist VkPipelineCache and DXVK state cache; load at start, save on pause/exit.
-Files: runtime/src/graphics/vulkan_backend.cpp, runtime/src/jni_bridge.cpp.
-Done when: cache loaded at start and saved on exit.
+### F8.1 DXVK 3.x shader cache lifecycle — PARTIAL
+Goal: persist DXVK's 3.x shader cache in app-private storage and retain a valid project VkPipelineCache path.
+Files: android/src/main/java/com/rottr/recomp/MainActivity.java, android/src/main/java/com/rottr/recomp/NativeBridge.java, runtime/src/jni_bridge.cpp, runtime/src/graphics/vulkan_backend.cpp.
+Code present: app startup creates an app-private shader-cache directory and sets DXVK_SHADER_CACHE_PATH before guest D3D11 creation; DXVK 3.x uses the shader cache, not the removed pre-2.7 state cache. VulkanBackend cache loading/merging uses the Vulkan API correctly but that project backend is not attached to the active DXVK device.
+Missing: runtime proof that DXVK reads/writes the configured cache; project-owned VkPipelineCache is not integrated into the guest renderer.
 
-### F9.1 render-scale + letterbox
+### F9.1 render-scale + letterbox — PARTIAL
 Goal: render-scale + letterbox for the guest swapchain.
-Files: runtime/src/graphics/vulkan_renderer.cpp.
-Done when: non-16:9 output letterboxes.
+Files: android/src/main/java/com/rottr/recomp/BootScreen.java, runtime/src/jni_bridge.cpp.
+Code present: the 1280x720 presentation surface is centered in a 16:9 viewport, letterboxing non-16:9 displays. Render-scale preference is not yet applied; the native buffer remains 1280x720.
+Missing: configurable render-scale propagated into the guest swapchain.
 
 ### F9.2 surface destroy/recreate — DONE-CODE
 Goal: replace the active Android Surface and let DXVK Presenter recreate a lost VkSurfaceKHR without restarting the guest.
 Files: cmake/patch_dxvk.cmake, runtime/dxvk_android/wsi/android/wsi_window_android.cpp, runtime/src/jni_bridge.cpp.
 Done when: Android updates the active ANativeWindow reference; DXVK resolves it on recreation and releases the old reference with its VkSurfaceKHR. Runtime rotation test remains unrun.
 
-### F10.1 diagnostic renderer stops + performance HUD — PARTIAL
+### F10.1 diagnostic renderer stops + performance HUD — DONE-CODE
 Goal: stop diagnostic presentation after the DXVK guest swapchain is successfully created and expose performance counters.
 Files: cmake/patch_dxvk.cmake, runtime/src/jni_bridge.cpp.
 Code present: DXVK's Presenter calls the Android hook after vkCreateSwapchainKHR succeeds; the diagnostic Vulkan renderer stops without releasing the active Java Surface. DXVK_HUD requests FPS, frametimes, and submissions.
-Missing: guest IPS is not yet rendered in the HUD; device presentation remains unverified.
+Code present: DXVK HUD requests FPS/frametimes/submissions and the Android boot overlay displays guest IPS. Build/device presentation remains unverified.
 
 ---
 
