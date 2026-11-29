@@ -4107,6 +4107,239 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B5.2b SSE4.1 extract/insert + integer (EXTRACTPS/INSERTPS/PEXTRB/W/D/Q/
+    // PINSRB/W/D/Q/PMULDQ/PMINSB/PMINSD/PMAXSB/PMAXSD/PMPSADBW/PHMINPOSUW/
+    // PROTB/W/D/Q).
+    {
+        auto b52b = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_EXTRACTPS: return 0;
+                case ZYDIS_MNEMONIC_INSERTPS: return 1;
+                case ZYDIS_MNEMONIC_PEXTRB: return 2;
+                case ZYDIS_MNEMONIC_PEXTRW: return 3;
+                case ZYDIS_MNEMONIC_PEXTRD: return 4;
+                case ZYDIS_MNEMONIC_PEXTRQ: return 5;
+                case ZYDIS_MNEMONIC_PINSRB: return 6;
+                case ZYDIS_MNEMONIC_PINSRW: return 7;
+                case ZYDIS_MNEMONIC_PINSRD: return 8;
+                case ZYDIS_MNEMONIC_PINSRQ: return 9;
+                case ZYDIS_MNEMONIC_PMULDQ: return 10;
+                case ZYDIS_MNEMONIC_PMINSB: return 11;
+                case ZYDIS_MNEMONIC_PMINSD: return 12;
+                case ZYDIS_MNEMONIC_PMAXSB: return 13;
+                case ZYDIS_MNEMONIC_PMAXSD: return 14;
+                case ZYDIS_MNEMONIC_PMPSADBW: return 15;
+                case ZYDIS_MNEMONIC_PHMINPOSUW: return 16;
+                case ZYDIS_MNEMONIC_PROTB: return 17;
+                case ZYDIS_MNEMONIC_PROTW: return 18;
+                case ZYDIS_MNEMONIC_PROTD: return 19;
+                case ZYDIS_MNEMONIC_PROTQ: return 20;
+                default: return -1;
+            }
+        };
+        const int k = b52b(m);
+        if (k >= 0) {
+            // PEXTR* / EXTRACTPS write a GPR or memory (dest is ops[0]).
+            if (k >= 0 && k <= 5) {
+                uint8_t srcb[16];
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                uint64_t value = 0;
+                int esz = 4;
+                if (k == 0) {  // EXTRACTPS
+                    const int idx = imm & 3u;
+                    uint32_t v = 0;
+                    memcpy(&v, srcb + idx * 4, 4);
+                    value = v;
+                } else if (k == 2) {  // PEXTRB
+                    esz = 1;
+                    value = srcb[imm & 0xFFu];
+                } else if (k == 3) {  // PEXTRW
+                    esz = 2;
+                    uint16_t v = 0;
+                    memcpy(&v, srcb + (imm & 7u) * 2, 2);
+                    value = v;
+                } else if (k == 4) {  // PEXTRD
+                    uint32_t v = 0;
+                    memcpy(&v, srcb + (imm & 3u) * 4, 4);
+                    value = v;
+                } else if (k == 5) {  // PEXTRQ
+                    esz = 8;
+                    memcpy(&value, srcb + (imm & 1u) * 8, 8);
+                } else {  // INSERTPS handled below
+                    return Flow::Fail;
+                }
+                Loc dloc;
+                if (!locate(ops[0], dloc)) return Flow::Fail;
+                if (dloc.kind == Loc::Kind::Mem) {
+                    if (!writeMem(dloc.addr, &value, esz)) { memFault(dloc.addr); return Flow::Fail; }
+                } else {
+                    if (!store(dloc, value)) return Flow::Fail;
+                }
+                return Flow::Next;
+            }
+            if (k == 1) {  // INSERTPS
+                uint8_t dst[16];
+                if (!loadXmm(0, dst)) return Flow::Fail;
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                const int sel = (imm >> 4) & 3u;
+                const int didx = (imm >> 6) & 3u;
+                const bool srcIsReg = (xmmIdx(1) >= 0);
+                uint8_t srcb[16];
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+                uint8_t out[16];
+                memcpy(out, dst, 16);
+                uint32_t ins = 0;
+                memcpy(&ins, srcb + sel * 4, 4);
+                if (!srcIsReg) {
+                    memset(out, 0, 16);
+                }
+                memcpy(out + didx * 4, &ins, 4);
+                if (!storeXmm(0, out)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // PINSR* write back into dst xmm.
+            if (k >= 6 && k <= 9) {
+                uint8_t dst[16];
+                if (!loadXmm(0, dst)) return Flow::Fail;
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                uint64_t v = 0;
+                int esz = 4;
+                Loc sloc;
+                if (!locate(ops[1], sloc)) return Flow::Fail;
+                if (sloc.kind == Loc::Kind::Mem) {
+                    if (!readMem(sloc.addr, &v, sloc.size)) { memFault(sloc.addr); return Flow::Fail; }
+                } else {
+                    if (!load(sloc, v)) return Flow::Fail;
+                }
+                int idx;
+                if (k == 6) { esz = 1; idx = imm & 0xFFu; }
+                else if (k == 7) { esz = 2; idx = (imm & 7u); }
+                else if (k == 8) { esz = 4; idx = imm & 3u; }
+                else { esz = 8; idx = imm & 1u; }
+                memcpy(dst + idx * esz, &v, esz);
+                if (!storeXmm(0, dst)) return Flow::Fail;
+                return Flow::Next;
+            }
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            if (k == 10) {  // PMULDQ
+                for (int j = 0; j < 2; ++j) {
+                    int32_t a = 0;
+                    int32_t b = 0;
+                    memcpy(&a, dst + j * 8, 4);
+                    memcpy(&b, srcb + j * 8, 4);
+                    const int64_t r = static_cast<int64_t>(a) * static_cast<int64_t>(b);
+                    memcpy(out + j * 8, &r, 8);
+                }
+            } else if (k == 11 || k == 13) {  // PMINSB/PMAXSB
+                const bool isMax = (k == 13);
+                for (int j = 0; j < 16; ++j) {
+                    const int8_t a = static_cast<int8_t>(dst[j]);
+                    const int8_t b = static_cast<int8_t>(srcb[j]);
+                    out[j] = static_cast<uint8_t>(isMax ? (a > b ? a : b) : (a < b ? a : b));
+                }
+            } else if (k == 12 || k == 14) {  // PMINSD/PMAXSD
+                const bool isMax = (k == 14);
+                for (int j = 0; j < 4; ++j) {
+                    int32_t a = 0;
+                    int32_t b = 0;
+                    memcpy(&a, dst + j * 4, 4);
+                    memcpy(&b, srcb + j * 4, 4);
+                    const int32_t r = isMax ? (a > b ? a : b) : (a < b ? a : b);
+                    memcpy(out + j * 4, &r, 4);
+                }
+            } else if (k == 15) {  // PMPSADBW
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                const int off1 = (imm & 3u);
+                const int off2 = ((imm >> 2) & 1u) * 4;
+                for (int j = 0; j < 8; ++j) {
+                    uint16_t sum = 0;
+                    for (int b = 0; b < 4; ++b) {
+                        const int ia = off1 + b;
+                        const int ib = off2 + (j * 4) + b;
+                        const int d = static_cast<int>(dst[ia]) - static_cast<int>(srcb[ib]);
+                        sum += static_cast<uint16_t>(d < 0 ? -d : d);
+                    }
+                    memcpy(out + j * 2, &sum, 2);
+                }
+            } else if (k == 16) {  // PHMINPOSUW
+                uint16_t best = 0xFFFFu;
+                int bestIdx = 0;
+                for (int j = 0; j < 8; ++j) {
+                    uint16_t v = 0;
+                    memcpy(&v, srcb + j * 2, 2);
+                    if (v < best) { best = v; bestIdx = j; }
+                }
+                memset(out, 0, 16);
+                memcpy(out, &best, 2);
+                out[2] = static_cast<uint8_t>(bestIdx);
+            } else {  // PROTB/W/D/Q
+                uint64_t count = 0;
+                const int esz = 1 << (k - 17);
+                const int lanes = 16 / esz;
+                Loc ploc;
+                if (!locate(ops[1], ploc)) return Flow::Fail;
+                if (ploc.kind == Loc::Kind::Imm) {
+                    count = ploc.imm;
+                } else {
+                    memcpy(&count, srcb, 8);
+                }
+                const int bits = esz * 8;
+                count &= (bits - 1);
+                if (count != 0) {
+                    for (int j = 0; j < lanes; ++j) {
+                    const int off = j * esz;
+                    if (esz == 1) {
+                        out[off] = static_cast<uint8_t>((dst[off] << count) | (dst[off] >> (bits - count)));
+                    } else if (esz == 2) {
+                        uint16_t v = 0;
+                        memcpy(&v, dst + off, 2);
+                        v = static_cast<uint16_t>((v << count) | (v >> (bits - count)));
+                        memcpy(out + off, &v, 2);
+                    } else if (esz == 4) {
+                        uint32_t v = 0;
+                        memcpy(&v, dst + off, 4);
+                        v = (v << count) | (v >> (bits - count));
+                        memcpy(out + off, &v, 4);
+                    } else {
+                        uint64_t v = 0;
+                        memcpy(&v, dst + off, 8);
+                        v = (v << count) | (v >> (bits - count));
+                        memcpy(out + off, &v, 8);
+                    }
+                }
+                }
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
