@@ -1,18 +1,29 @@
-// F7: BC1-BC5 block-compression decode fallback.
+// F7: BC1-BC7 block-compression decode fallback.
 //
-// Used when the Vulkan device lacks textureCompressionBC. Decodes BC1/BC2/BC3
-// (DXT1/2/3) and BC4/BC5 blocks to RGBA8 on the CPU; BC6H/BC7 return false
-// (documented) pending a compute-shader path. The entry point is
-// rottr_bc_decode(format, blocks, width, height, rgba).
+// BC6H is HDR; this RGBA8 fallback clamps decoded linear RGB to [0, 1]. A
+// future floating-point upload path is required to preserve HDR range.
 #include "rottr/bc_decode.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+
+#define BCDECDEF inline
+#define BCDEC_IMPLEMENTATION
+#include "bcdec.h"
+#undef BCDEC_IMPLEMENTATION
+#undef BCDECDEF
 
 namespace rottr {
 namespace {
 
 inline uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+inline uint8_t floatToUnorm8(float value) {
+    if (!std::isfinite(value) || value <= 0.0f) return 0;
+    if (value >= 1.0f) return 255;
+    return static_cast<uint8_t>(value * 255.0f + 0.5f);
+}
 
 // Decode one BC1/BC2/BC3 8-byte color block into 16 RGBA pixels.
 void decodeColorBlock(const uint8_t* b, uint8_t* out /*16*4*/) {
@@ -122,8 +133,24 @@ bool rottr_bc_decode(uint32_t format, const void* blocks, uint32_t width,
                     }
                     src += 16;
                     break;
+                case 95: case 96: {  // BC6H UF16 / SF16
+                    float decoded[16 * 3];
+                    bcdec_bc6h_float(src, decoded, 4 * 3, format == 96);
+                    for (int i = 0; i < 16; ++i) {
+                        block[i * 4 + 0] = floatToUnorm8(decoded[i * 3 + 0]);
+                        block[i * 4 + 1] = floatToUnorm8(decoded[i * 3 + 1]);
+                        block[i * 4 + 2] = floatToUnorm8(decoded[i * 3 + 2]);
+                        block[i * 4 + 3] = 255;
+                    }
+                    src += 16;
+                    break;
+                }
+                case 98: case 99:  // BC7 UNORM / UNORM_SRGB
+                    bcdec_bc7(src, block, 4 * 4);
+                    src += 16;
+                    break;
                 default:
-                    return false;  // BC6H/BC7 not handled by the CPU fallback
+                    return false;
             }
             if (hasAlpha) {
                 for (int i = 0; i < 16; ++i) block[i * 4 + 3] = alpha[i];
