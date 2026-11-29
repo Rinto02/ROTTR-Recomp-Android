@@ -71,6 +71,18 @@ static std::vector<uint8_t> buildRejectingDll() {
     return builder.build();
 }
 
+static std::vector<uint8_t> buildTrackingDll(uint64_t counterAddress) {
+    Builder builder(0x140000000ULL, 0x5000, 0x4000);
+    builder.dll(true);
+    builder.entry(0x1000);
+    builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    builder.raw(0x200, {
+            0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,
+            0xFF, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3});
+    put<uint64_t>(builder.file, 0x202U, counterAddress);
+    return builder.build();
+}
+
 static std::vector<uint8_t> buildDynamicallyLoadedDll() {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
     builder.dll(true);
@@ -557,6 +569,59 @@ int main() {
         return 1;
     rottr_guest_release_region(memory, loaderRegion, 0);
     rottr_guest_release_region(memory, pebRegion, 0);
+
+    // ---- Process shutdown: reverse-order DLL_PROCESS_DETACH ----
+    const uint64_t detachCounterAddress = guestBase + 0xff300U;
+    const uint32_t zeroCounter = 0;
+    if (!expect(rottr_guest_write(memory, detachCounterAddress, &zeroCounter,
+                                  sizeof(zeroCounter)) == 0,
+                "initialize DLL detach counter"))
+        return 1;
+    const std::vector<uint8_t> trackingDll = buildTrackingDll(detachCounterAddress);
+    rottr::PeModuleRegistry lifecycleRegistry(memory);
+    lifecycleRegistry.setFileOpener(
+            [&](const std::string& name, std::vector<uint8_t>& bytes) {
+                if (name != "tracking.dll") return false;
+                bytes = trackingDll;
+                return true;
+            });
+    rottr::PeImage* trackingImage =
+            lifecycleRegistry.loadModule("tracking.dll", &error);
+    if (!expect(trackingImage != nullptr, "load DLL lifecycle fixture"))
+        return 1;
+    Builder lifecycleExeBuilder(0x140000000ULL, 0x5000, 0x4000);
+    lifecycleExeBuilder.entry(0x1000);
+    lifecycleExeBuilder.section(".text", 0x1000, 0x400, 0x200, 0x400,
+                                0x60000020U);
+    lifecycleExeBuilder.raw(0x200, {0xF4});
+    const std::vector<uint8_t> lifecycleExeBytes = lifecycleExeBuilder.build();
+    auto lifecycleExe = std::make_unique<rottr::PeImage>();
+    if (!expect(lifecycleExe->load(memory, lifecycleExeBytes.data(),
+                                   lifecycleExeBytes.size()) ==
+                        rottr::PeLoadError::None,
+                "load lifecycle EXE fixture"))
+        return 1;
+    if (!expect(lifecycleRegistry.addImage(std::move(lifecycleExe),
+                                            "lifecycle.exe") != nullptr,
+                "register lifecycle EXE fixture"))
+        return 1;
+    rottr_cpu lifecycleCpu{};
+    rottr_cpu_reset(&lifecycleCpu, 0, guestBase + 0xff800U);
+    if (!expect(lifecycleRegistry.callEntryPoints(lifecycleCpu, guest),
+                "run DLL_PROCESS_ATTACH before process shutdown"))
+        return 1;
+    uint32_t detachCount = 0;
+    if (!expect(rottr_guest_read(memory, detachCounterAddress, &detachCount,
+                                 sizeof(detachCount)) == 0 &&
+                        detachCount == 1U,
+                "DLL attach callback must update the lifecycle counter") ||
+        !expect(lifecycleRegistry.detachEntryPoints(lifecycleCpu, guest),
+                "run DLL_PROCESS_DETACH during process shutdown") ||
+        !expect(rottr_guest_read(memory, detachCounterAddress, &detachCount,
+                                 sizeof(detachCount)) == 0 &&
+                        detachCount == 2U,
+                "DLL detach callback must run exactly once"))
+        return 1;
 
     std::printf("OK (modules=%zu base_refs=%d dep_refs=%d)\n",
                 registry.moduleCount(), registry.refCount("base.dll"),
