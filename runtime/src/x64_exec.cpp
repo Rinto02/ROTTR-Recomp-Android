@@ -1673,7 +1673,7 @@ Executor::Flow Executor::execDiv(bool signedDiv) {
             const uint64_t divisorBits = rm;
             std::memcpy(&dividend, &dividendBits, sizeof(dividend));
             std::memcpy(&divisor, &divisorBits, sizeof(divisor));
-            const __int128 minDividend = -((static_cast<__int128>(1) << 126U) * 2);
+            const __int128 minDividend = (-((static_cast<__int128>(1) << 126U))) * 2;
             if (dividend == minDividend && divisor == -1)
                 return divideFault(0xC0000095U);
             const __int128 quotient = dividend / divisor;
