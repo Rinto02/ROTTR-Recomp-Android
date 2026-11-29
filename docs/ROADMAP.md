@@ -111,7 +111,7 @@ Next:
 Required:
 - PE32+ section mapping, relocations, imports/exports, TLS and DLL entry callbacks are implemented in a limited loader.
 - A module registry resolves dependencies and forwarded exports, with cycle bounds and initialization ordering.
-- Guest virtual memory and process/thread lifecycle.
+- Guest virtual memory and process/thread lifecycle; the Play path now populates the PEB image base, minimal process parameters and TEB stack bounds, but loader lists and complete startup semantics remain missing.
 - Windows API/NT compatibility for the actual imported and dynamically resolved calls.
 - Correct synchronization, exceptions/unwinding, file mapping and I/O behavior.
 - Real dependency inventory and initialization traces.
