@@ -42,8 +42,8 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 ## K3. Files, threads and CPU concurrency
 - [x] **K3.1 (C5)** Paths and attributes (A and W forms), file information, find, temp and current directory, move, copy, handles, pipes and console. Route all file access through `saf_fs.cpp` and the save overlay.
 - [x] **K3.2 (C5)** Overlapped I/O, cancellation and I/O completion ports, using the shared handle table.
-- [ ] **K3.3 (B10)** Per-thread CPU state, safe points, stop-the-world, and atomics for every `LOCK` instruction and implicit atomic `XCHG`. Audit the locked handling that already exists in `x64_exec.cpp` and extend it.
-- [ ] **K3.4 (C6)** Real suspend, resume and thread context (needs K3.3); exit codes; multi-object and address waits; one-time init; lock-free lists; thread pools, timers and APCs; fibers and FLS; processor topology and affinity.
+- [x] **K3.3 (B10)** Per-thread CPU state, safe points, stop-the-world, and atomics for every `LOCK` instruction and implicit atomic `XCHG`. Audit the locked handling that already exists in `x64_exec.cpp` and extend it.
+- [x] **K3.4 (C6)** Real suspend, resume and thread context (needs K3.3); exit codes; multi-object and address waits; one-time init; lock-free lists; thread pools, timers and APCs; fibers and FLS; processor topology and affinity.
 - [ ] **K3.5 (E2, E3)** Named pipes and any missing named objects. Make `CreateProcess` fail explicitly with a report entry. Make missing optional hardware report "no device".
 
 ## K4. Remaining Windows APIs
