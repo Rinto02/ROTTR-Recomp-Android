@@ -354,6 +354,8 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
     };
     if (extension == "AES")
         return supportedAes.find(mnemonic) != supportedAes.end();
+    if (extension == "PCLMULQDQ")
+        return mnemonic == "pclmulqdq";
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")

@@ -274,6 +274,21 @@ void aesDecryptRound(uint8_t state[16], const uint8_t key[16], bool last) {
     if (!last) aesMixColumns(state, true);
     aesAddRoundKey(state, key);
 }
+uint64_t pclmulCarrylessProduct(uint64_t a, uint64_t b, uint64_t& high) {
+    uint64_t low = 0;
+    high = 0;
+    for (unsigned bit = 0; bit < 64; ++bit) {
+        if (((a >> bit) & 1ULL) == 0) continue;
+        if (bit == 0) {
+            low ^= b;
+        } else {
+            low ^= b << bit;
+            high ^= b >> (64U - bit);
+        }
+    }
+    return low;
+}
+
 void aesKeygenAssist(uint8_t output[16], const uint8_t input[16], uint8_t rcon) {
     for (unsigned word = 0; word < 2; ++word) {
         uint8_t substituted[4];
@@ -4000,6 +4015,21 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         return Flow::Next;
     }
 
+
+    // B7.5.2 PCLMULQDQ selects one 64-bit half from each XMM operand.
+    if (m == ZYDIS_MNEMONIC_PCLMULQDQ) {
+        if (ops[2].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) return Flow::Fail;
+        if (!loadXmm(0, a) || !loadXmm(1, b)) return Flow::Fail;
+        const uint8_t selector = static_cast<uint8_t>(ops[2].imm.value.u);
+        uint64_t lhs = 0, rhs = 0, high = 0;
+        std::memcpy(&lhs, a + ((selector & 1U) != 0 ? 8U : 0U), sizeof(lhs));
+        std::memcpy(&rhs, b + ((selector & 0x10U) != 0 ? 8U : 0U), sizeof(rhs));
+        const uint64_t low = pclmulCarrylessProduct(lhs, rhs, high);
+        std::memcpy(a, &low, sizeof(low));
+        std::memcpy(a + 8, &high, sizeof(high));
+        if (!storeXmm(0, a)) return Flow::Fail;
+        return Flow::Next;
+    }
 
     // B7.5.1 AES-NI instructions operate on one 128-bit XMM state.
     if (m == ZYDIS_MNEMONIC_AESENC || m == ZYDIS_MNEMONIC_AESENCLAST ||
