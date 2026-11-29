@@ -3339,24 +3339,27 @@ Executor::Flow Executor::execVex() {
             uint8_t out[32];
             for (int j = 0; j < total; j += esz) {
                 if (esz == 1) {
-                    int8_t av = a[j];
-                    int8_t sv = b[j];
-                    int8_t r = (sv == 0) ? 0 : (sv < 0 ? -av : av);
-                    out[j] = static_cast<uint8_t>(r);
+                    const uint8_t av = a[j];
+                    const int8_t sign = static_cast<int8_t>(b[j]);
+                    out[j] = sign == 0 ? 0 : (sign < 0 ? static_cast<uint8_t>(0U - av) : av);
                 } else if (esz == 2) {
-                    int16_t av = 0;
-                    int16_t sv = 0;
+                    uint16_t av = 0;
+                    uint16_t signBits = 0;
                     memcpy(&av, a + j, 2);
-                    memcpy(&sv, b + j, 2);
-                    int16_t r = (sv == 0) ? 0 : (sv < 0 ? -av : av);
-                    memcpy(out + j, &r, 2);
+                    memcpy(&signBits, b + j, 2);
+                    const int16_t sign = static_cast<int16_t>(signBits);
+                    const uint16_t result = sign == 0 ? 0 :
+                        (sign < 0 ? static_cast<uint16_t>(0U - av) : av);
+                    memcpy(out + j, &result, 2);
                 } else {
-                    int32_t av = 0;
-                    int32_t sv = 0;
+                    uint32_t av = 0;
+                    uint32_t signBits = 0;
                     memcpy(&av, a + j, 4);
-                    memcpy(&sv, b + j, 4);
-                    int32_t r = (sv == 0) ? 0 : (sv < 0 ? -av : av);
-                    memcpy(out + j, &r, 4);
+                    memcpy(&signBits, b + j, 4);
+                    const int32_t sign = static_cast<int32_t>(signBits);
+                    const uint32_t result = sign == 0 ? 0 :
+                        (sign < 0 ? 0U - av : av);
+                    memcpy(out + j, &result, 4);
                 }
             }
             if (!storeV(0, out, !y)) return Flow::Fail;
@@ -3601,9 +3604,10 @@ Executor::Flow Executor::execVex() {
             const int total = y ? 32 : 16;
             uint8_t out[32];
             for (int j = 0; j < total; ++j) {
-                uint8_t idx = b[j] & 0xFu;  // 4-bit index per byte
+                const uint8_t idx = b[j] & 0x0Fu;
+                const int laneBase = j & ~15;
                 if (b[j] & 0x80u) out[j] = 0;
-                else out[j] = a[idx % (y ? 32 : 16)];
+                else out[j] = a[laneBase + idx];
             }
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
@@ -3682,12 +3686,8 @@ Executor::Flow Executor::execVex() {
             for (int j = 0; j < total; j += esz) {
                 uint32_t idx = 0;
                 memcpy(&idx, b + j, 4);
-                idx &= 0xFu;  // 4-bit index per dword
-                if (idx < (uint32_t)(total / esz)) {
-                    memcpy(out + j, a + idx * esz, esz);
-                } else {
-                    memset(out + j, 0, esz);
-                }
+                idx &= static_cast<uint32_t>((total / esz) - 1);
+                memcpy(out + j, a + idx * esz, esz);
             }
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
@@ -3705,12 +3705,8 @@ Executor::Flow Executor::execVex() {
             for (int j = 0; j < total; j += esz) {
                 uint32_t idx = 0;
                 memcpy(&idx, b + j, 4);
-                idx &= 0xFu;
-                if (idx < (uint32_t)(total / esz)) {
-                    memcpy(out + j, a + idx * esz, esz);
-                } else {
-                    memset(out + j, 0, esz);
-                }
+                idx &= static_cast<uint32_t>((total / esz) - 1);
+                memcpy(out + j, a + idx * esz, esz);
             }
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
@@ -3733,43 +3729,46 @@ Executor::Flow Executor::execVex() {
                 imm = static_cast<uint8_t>(ops[3].imm.u);
             }
             uint8_t out[32];
-            // dest[0:127] = (imm & 0x3) ? b[128:255] : a[0:127] (with bit 2 selecting high/low)
-            // Actually imm[1:0] selects lane for dest[0:127], imm[5:4] for dest[128:255]
-            auto selectLane = [&](uint8_t sel, uint8_t* dst, int dstOff) {
-                const uint8_t laneSel = sel & 0x3;
-                const bool highSrc = (sel & 0x4) != 0;
-                const uint8_t* srcBase = highSrc ? b : a;
-                if (laneSel == 0) memcpy(dst + dstOff, srcBase + 0, 16);
-                else if (laneSel == 1) memcpy(dst + dstOff, srcBase + 16, 16);
-                else memset(dst + dstOff, 0, 16);
+            auto selectLane = [&](uint8_t selector, uint8_t zeroBit, int dstOff) {
+                if ((imm & zeroBit) != 0) {
+                    memset(out + dstOff, 0, 16);
+                    return;
+                }
+                switch (selector & 0x3U) {
+                    case 0: memcpy(out + dstOff, a, 16); break;
+                    case 1: memcpy(out + dstOff, a + 16, 16); break;
+                    case 2: memcpy(out + dstOff, b, 16); break;
+                    default: memcpy(out + dstOff, b + 16, 16); break;
+                }
             };
-            selectLane(imm & 0xF, out, 0);
-            selectLane((imm >> 4) & 0xF, out, 16);
+            selectLane(imm & 0x3U, 0x08U, 0);
+            selectLane((imm >> 4U) & 0x3U, 0x80U, 16);
             if (!storeV(0, out, false)) return Flow::Fail;
             return Flow::Next;
         }
-        // VBROADCASTSS/SD/I128: broadcast scalar from memory to all elements.
+        // VBROADCASTSS/SD accept an XMM or scalar-memory source; I128 is memory-only.
         if (m == ZYDIS_MNEMONIC_VBROADCASTSS || m == ZYDIS_MNEMONIC_VBROADCASTSD ||
             m == ZYDIS_MNEMONIC_VBROADCASTI128) {
-            Loc l;
-            if (!locate(ops[1], l)) return Flow::Fail;
-            if (l.kind != Loc::Kind::Mem) return Flow::Fail;
             const bool y = isYmm(0);
             const int total = y ? 32 : 16;
-            uint8_t out[32];
-            if (m == ZYDIS_MNEMONIC_VBROADCASTSS) {
-                float v = 0;
-                if (!readMem(l.addr, &v, 4)) { memFault(l.addr); return Flow::Fail; }
-                for (int j = 0; j < total; j += 4) memcpy(out + j, &v, 4);
-            } else if (m == ZYDIS_MNEMONIC_VBROADCASTSD) {
-                double v = 0;
-                if (!readMem(l.addr, &v, 8)) { memFault(l.addr); return Flow::Fail; }
-                for (int j = 0; j < total; j += 8) memcpy(out + j, &v, 8);
+            uint8_t scalar[16] = {};
+            const size_t scalarBytes = m == ZYDIS_MNEMONIC_VBROADCASTSS ? 4U :
+                                       m == ZYDIS_MNEMONIC_VBROADCASTSD ? 8U : 16U;
+            const int sourceRegister = regIdx(1);
+            if (sourceRegister >= 0 && scalarBytes < 16U) {
+                memcpy(scalar, cpu_.xmm[sourceRegister], scalarBytes);
             } else {
-                uint8_t v[16];
-                if (!readMem(l.addr, v, 16)) { memFault(l.addr); return Flow::Fail; }
-                for (int j = 0; j < total; j += 16) memcpy(out + j, v, 16);
+                Loc location;
+                if (!locate(ops[1], location) || location.kind != Loc::Kind::Mem)
+                    return Flow::Fail;
+                if (!readMem(location.addr, scalar, scalarBytes)) {
+                    memFault(location.addr);
+                    return Flow::Fail;
+                }
             }
+            uint8_t out[32] = {};
+            for (int offset = 0; offset < total; offset += static_cast<int>(scalarBytes))
+                memcpy(out + offset, scalar, scalarBytes);
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
