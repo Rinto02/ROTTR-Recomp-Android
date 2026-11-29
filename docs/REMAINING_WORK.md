@@ -544,9 +544,11 @@ Goal: replace XAudio2 SubmitSourceBuffer no-op and DirectSound scratch-only Lock
 Files: runtime/src/audio/xaudio_host.cpp, runtime/src/audio/dsound_host.cpp, runtime/src/audio/wasapi_host.cpp.
 Done when: guest XAudio2 voices and DirectSound buffers play queued samples through the same engine and report their real playback state.
 
-### G3.1 Wire Android input into guest XInput
+### G3.1 Wire Android input into guest XInput — PARTIAL
 Goal: publish physical key/gamepad and on-screen touch-control state through rottr_xinput_set_state; preserve vibration through the Android hook and stop reporting a connected controller with stale state.
-Files: runtime/src/input/xinput_host.cpp, runtime/src/input/input.cpp, runtime/src/input/touch_controls.cpp, runtime/src/android_main.cpp.
+Files: android/src/main/java/com/rottr/recomp/BootScreen.java, android/src/main/java/com/rottr/recomp/NativeBridge.java, runtime/src/jni_bridge.cpp, runtime/src/input/input_types.h, runtime/src/input/touch_controls.cpp, runtime/src/input/xinput_host.cpp.
+Code present: BootScreen multitouch reaches native touch handlers through JNI; touch state is converted to standard XInput button/axis fields and published to XInputGetState. Controller connectivity is false until the virtual touch device is initialized.
+Missing: physical Android gamepad/key events, vibration delivery to Android, and runtime/device verification.
 Done when: XInputGetState changes with touch and physical controller input and XInputSetState reaches Android vibration.
 
 ### G4.1 Verify the real Bink guest path
