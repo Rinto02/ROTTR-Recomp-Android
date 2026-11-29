@@ -8,6 +8,7 @@
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
+#include <array>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -21,8 +22,9 @@ constexpr uint64_t kProxyHostObject = 8;
 constexpr uint64_t kProxyRefCount = 16;
 constexpr uint64_t kProxySize = 24;
 
-using VFn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
-                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t rottr_call_aapcs64(
+    void* function, const uint64_t* gpArgs, const uint64_t* fpArgs,
+    const uint64_t* stackArgs, size_t stackArgCount);
 
 std::mutex g_mu;
 bool g_init = false;
@@ -58,6 +60,42 @@ void buildIfaceSlots() {
         slots[m.slot] = static_cast<uint32_t>(i);
     }
 }
+bool callAapcs64Method(void* function, const ComMethodMeta& method,
+                       uint64_t thisPtr,
+                       const std::array<uint64_t, 15>& win64Args,
+                       const std::array<uint64_t, 4>& xmmArgs,
+                       uint64_t& result) {
+    if (function == nullptr || method.argCount == 0 ||
+        method.argCount > 16)
+        return false;
+
+    std::array<uint64_t, 8> gpArgs{};
+    std::array<uint64_t, 8> fpArgs{};
+    std::array<uint64_t, 16> stackArgs{};
+    size_t gpCount = 0;
+    size_t fpCount = 0;
+    size_t stackCount = 0;
+
+    for (size_t i = 0; i < method.argCount; ++i) {
+        const bool isFloat = method.argKinds[i] == COM_ARG_FLOAT;
+        uint64_t value = 0;
+        if (i == 0) value = thisPtr;
+        else if (isFloat && i < xmmArgs.size()) value = xmmArgs[i];
+        else value = win64Args[i - 1U];
+
+        if (isFloat && fpCount < fpArgs.size()) fpArgs[fpCount++] = value;
+        else if (!isFloat && gpCount < gpArgs.size()) gpArgs[gpCount++] = value;
+        else {
+            if (stackCount >= stackArgs.size()) return false;
+            stackArgs[stackCount++] = value;
+        }
+    }
+
+    result = rottr_call_aapcs64(function, gpArgs.data(), fpArgs.data(),
+                                stackArgs.data(), stackCount);
+    return true;
+}
+
 
 }  // namespace
 
@@ -130,39 +168,47 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r13, uint64_t r14, uint64_t r15,
                             uint64_t xmm0, uint64_t xmm1, uint64_t xmm2,
                             uint64_t xmm3) {
-    (void)r9; (void)r10; (void)r11; (void)r12; (void)r13; (void)r14; (void)r15;
-    (void)xmm0; (void)xmm1; (void)xmm2; (void)xmm3;
     // F7: device/context interfaces are handled by the D3D11 dispatch.
     if (rottr_d3d11_is_iface(ifaceId))
         return rottr_d3d11_dispatch(ifaceId, slot, thisPtr,
                                     r1, r2, r3, r4, r5, r6, r7, r8);
     com_proxy_init();
+    uint32_t methodIndex = 0xffffffffu;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto iface = g_ifaceSlots.find(ifaceId);
+        if (iface == g_ifaceSlots.end() || slot >= iface->second.size())
+            return 0x80004001u;  // E_NOTIMPL
+        methodIndex = iface->second[slot];
+    }
+    if (methodIndex == 0xffffffffu || methodIndex >= kComMethodCount)
+        return 0x80004001u;  // E_NOTIMPL
+
     uint64_t host = 0;
     if (!guestRead(thisPtr + kProxyHostObject, &host, sizeof(host)))
         return 0x80004005u;  // E_FAIL
     if (host == 0) return 0x80004005u;
     void** vtbl = *reinterpret_cast<void***>(host);
-    if (vtbl == nullptr) return 0x80004005u;
+    if (vtbl == nullptr || vtbl[slot] == nullptr) return 0x80004005u;
 
-    if (slot == 1) {  // AddRef
-        return reinterpret_cast<VFn>(vtbl[1])(host, 0, 0, 0, 0, 0, 0, 0);
+    const std::array<uint64_t, 15> win64Args = {
+        r1, r2, r3, r4, r5, r6, r7, r8,
+        r9, r10, r11, r12, r13, r14, r15
+    };
+    const std::array<uint64_t, 4> xmmArgs = {xmm0, xmm1, xmm2, xmm3};
+    uint64_t result = 0;
+    if (!callAapcs64Method(vtbl[slot], kComMethodTable[methodIndex],
+                           host, win64Args, xmmArgs, result))
+        return 0x80004005u;  // E_FAIL
+
+    if (slot == 2 && result == 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_proxyToHost.erase(thisPtr);
+        g_hostToProxy.erase(host);
+        rottr_VirtualFree(reinterpret_cast<void*>(thisPtr), 0,
+                          ROTTR_MEM_RELEASE);
     }
-    if (slot == 2) {  // Release
-        uint64_t rc = reinterpret_cast<VFn>(vtbl[2])(host, 0, 0, 0, 0, 0, 0, 0);
-        if (rc == 0) {
-            std::lock_guard<std::mutex> lk(g_mu);
-            g_proxyToHost.erase(thisPtr);
-            g_hostToProxy.erase(host);
-            rottr_VirtualFree(reinterpret_cast<void*>(thisPtr), 0,
-                              ROTTR_MEM_RELEASE);
-        }
-        return rc;
-    }
-    // QueryInterface (slot 0) and all other methods forward to the host vtable.
-    // `this` is replaced by the host object; the remaining words are passed
-    // through unchanged (value/pointer arguments already valid in the shared
-    // guest address space).
-    return reinterpret_cast<VFn>(vtbl[slot])(host, r1, r2, r3, r4, r5, r6, r7);
+    return result;
 }
 
 }  // namespace rottr

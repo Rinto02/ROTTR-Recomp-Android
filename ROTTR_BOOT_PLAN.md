@@ -231,7 +231,7 @@ Rule for this phase: implement by group, in the order given. For each function u
   - Fallback if a Vulkan feature or extension DXVK expects is missing on the device (for example `robustness2`/`nullDescriptor`, `transformFeedback`, `depthClipEnable`, D24S8 formats): provide the shim in `runtime/src/graphics/dxvk_caps_shim.cpp` that disables or emulates it, and log which fallback is active.
   - Done when: the app links DXVK's D3D11 device creation into `librottr_android.so`.
 
-- [ ] **F2. Guest COM thunk generator**
+- [x] **F2. Guest COM thunk generator**
   - Code: new `tools/gen_com_thunks.py` (runs at CMake configure time) that parses the mingw-w64 headers (`d3d11.h`, `d3d11_1.h` to `d3d11_4.h`, `dxgi.h` to `dxgi1_6.h`, `d3dcommon.h`) from the `*Vtbl` C vtable blocks. It emits C++ for each method: slot index, argument kinds (value, float, in-pointer to struct, out-pointer, string, interface pointer in/out, array with count), and a table of nested-pointer fixups for structs that contain pointers (`D3D11_SUBRESOURCE_DATA`, `D3D11_INPUT_ELEMENT_DESC`, `D3D11_SO_DECLARATION_ENTRY`, `DXGI_SWAP_CHAIN_DESC`, `D3D11_CLASS_INSTANCE`, and similar). A generic ARM64 call trampoline converts Win64 register/stack arguments (`rcx rdx r8 r9`, stack, `xmm0-3`) to AAPCS64 (`x0-x7`, `v0-v7`, stack).
   - Done when: the generator produces a thunk for every method of every interface the census or `d3d11.h` lists, and CMake compiles them.
 
@@ -396,7 +396,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | E2 | PARTIAL | R0.2 | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
 | E3 | PARTIAL | R0.2 | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |
 | F1 | PARTIAL | R0.2 | DXVK v2.7.1 (pinned commit c3dd74be6baec53786d4e064a572185b70347a17) is fetched at configure time and ROTTR_BUILD_DXVK defaults ON for Android; Meson ExternalProject builds D3D11/DXGI when Meson is available. No guest call path into DXVK yet; dxvk_caps_shim.cpp remains unused. |
-| F2 | PARTIAL | R0.2 | Generator emits per-method argument kinds and Win64 stack metadata; identity-mapped VirtualAlloc pointers need no nested-pointer fixups, and missing COM headers produce an explicit CMake warning. F2.3a preserves all 16 Win64 positional words and XMM0-3 through generated thunks. MISSING: AAPCS64 host-vtable marshalling. |
+| F2 | DONE-CODE | R0.2 | Generator emits per-method argument kinds and Win64 stack metadata; identity-mapped VirtualAlloc pointers need no nested-pointer fixups; missing COM headers produce an explicit CMake warning; generated thunks preserve all 16 Win64 positional words and XMM0-3; per-method COM metadata marshals integer/pointer arguments to X0-X7, floating arguments to V0-V7, and overflow arguments to the AAPCS64 stack through the ARM64 trampoline. |
 | F3 | PARTIAL | R0.2 | QueryInterface/AddRef/Release + raw forward work. MISSING: real host QI, returned-iface wrapping, out-param write-back, nested-pointer fixups, float/stack>8 args, r8. |
 | F4 | DONE-CODE | R0.2 | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
 | F5 | PARTIAL | R0.2 | D3D11CreateDevice builds Device(NullBackend) and never calls DXVK. ~12 methods handled; all other device/context slots return E_FAIL. |

@@ -123,6 +123,14 @@ endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(ANDROID)
+    set(COM_AAPCS_SRC "")
+    if(COM_GEN_SRC)
+        if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+            message(FATAL_ERROR "Generated COM proxy calls require Android arm64-v8a (AAPCS64)")
+        endif()
+        enable_language(ASM)
+        set(COM_AAPCS_SRC ${CMAKE_CURRENT_LIST_DIR}/runtime/src/aapcs64_call.S)
+    endif()
     add_library(rottr_runtime STATIC
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/graphics.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxgi_vk_format.cpp
@@ -145,6 +153,7 @@ if(ANDROID)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
         ${COM_GEN_SRC}
+        ${COM_AAPCS_SRC}
     )
     target_include_directories(rottr_runtime PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/runtime/include ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
