@@ -2028,15 +2028,7 @@ Executor::Flow Executor::execRolRor(bool rotateLeft, bool throughCarry) {
     if (throughCarry) {
         const unsigned total = bits + 1;
         uint64_t c = count % total;
-        // build (carry as high bit)
-        unsigned __int128 val = a;
-        if (cfOld) val |= (1ULL << bits);
-        if (rotateLeft) {
-            // rotate left through carry
-            result = a;
-            // use loop? simplify for common counts
-        }
-        // Fallback: implement via loop for correctness
+        // Rotate through carry one bit at a time to preserve the outgoing CF.
         result = a;
         bool carry = cfOld;
         for (unsigned i = 0; i < c; ++i) {
