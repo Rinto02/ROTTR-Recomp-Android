@@ -4139,8 +4139,79 @@ Executor::Flow Executor::execX87() {
         return Flow::Next;
     }
 
-    if (m == ZYDIS_MNEMONIC_F2XM1 || m == ZYDIS_MNEMONIC_FYL2X ||
-        m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN) {
+    if (m == ZYDIS_MNEMONIC_F2XM1) {
+        extFloat80_t x;
+        loadExt(stIdx(0), x);
+        const extFloat80_t one = i64_to_extF80(1);
+        const extFloat80_t minusOne = i64_to_extF80(-1);
+        if (extF80_lt(x, minusOne) || extF80_lt(one, x)) {
+            cpu_.fsw |= (1U << 10U);
+            return Flow::Next;
+        }
+        cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 10U));
+        extFloat80_t ln2{};
+        ln2.signExp = 0x3FFEU;
+        ln2.significand = 0xB17217F7D1CF79ACULL;
+        const extFloat80_t y = extF80_mul(x, ln2);
+        extFloat80_t term = y;
+        extFloat80_t sum = y;
+        for (int n = 2; n <= 48; ++n) {
+            term = extF80_div(extF80_mul(term, y), i64_to_extF80(n));
+            sum = extF80_add(sum, term);
+        }
+        storeExt(stIdx(0), sum);
+        return Flow::Next;
+    }
+
+    if (m == ZYDIS_MNEMONIC_FYL2X) {
+        extFloat80_t x, y;
+        loadExt(stIdx(0), x);
+        loadExt(stIdx(1), y);
+        const uint16_t exponentField = static_cast<uint16_t>(x.signExp & 0x7FFFU);
+        const bool negative = (x.signExp & 0x8000U) != 0;
+        extFloat80_t log2x{};
+        if (exponentField == 0x7FFFU) {
+            if (x.significand == 0x8000000000000000ULL && !negative) {
+                log2x.signExp = 0x7FFFU;
+                log2x.significand = 0x8000000000000000ULL;
+            } else {
+                log2x = x;
+                log2x.significand |= 0xC000000000000000ULL;
+            }
+        } else if (exponentField == 0 && x.significand == 0) {
+            log2x.signExp = 0xFFFFU;
+            log2x.significand = 0x8000000000000000ULL;
+            cpu_.fsw |= (1U << 2U);
+        } else if (negative) {
+            log2x.signExp = 0x7FFFU;
+            log2x.significand = 0xC000000000000000ULL;
+            cpu_.fsw |= 1U;
+        } else {
+            const int exponent = ext80Exponent(x);
+            const extFloat80_t mantissa = ext80ScalePowerOfTwo(x, -exponent);
+            const extFloat80_t one = i64_to_extF80(1);
+            const extFloat80_t z = extF80_div(extF80_sub(mantissa, one),
+                                             extF80_add(mantissa, one));
+            const extFloat80_t zSquared = extF80_mul(z, z);
+            extFloat80_t term = z;
+            extFloat80_t sum = z;
+            for (int n = 1; n < 48; ++n) {
+                term = extF80_mul(term, zSquared);
+                sum = extF80_add(sum, extF80_div(term, i64_to_extF80(2 * n + 1)));
+            }
+            extFloat80_t ln2{};
+            ln2.signExp = 0x3FFEU;
+            ln2.significand = 0xB17217F7D1CF79ACULL;
+            const extFloat80_t lnMantissa = extF80_mul(i64_to_extF80(2), sum);
+            const extFloat80_t logMantissa = extF80_div(lnMantissa, ln2);
+            log2x = extF80_add(i64_to_extF80(exponent), logMantissa);
+        }
+        storeExt(stIdx(1), extF80_mul(y, log2x));
+        pop();
+        return Flow::Next;
+    }
+
+    if (m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN) {
         extFloat80_t a;
         loadExt(stIdx(0), a);
         const double da = extF80_to_f64(a);
@@ -4148,14 +4219,6 @@ Executor::Flow Executor::execX87() {
         bool pushOne = false;
         bool popAfter = false;
         switch (m) {
-            case ZYDIS_MNEMONIC_F2XM1: r = std::exp2(da) - 1.0; break;
-            case ZYDIS_MNEMONIC_FYL2X: {
-                extFloat80_t b;
-                loadExt(stIdx(1), b);
-                r = extF80_to_f64(b) * std::log2(da);
-                popAfter = true;
-                break;
-            }
             case ZYDIS_MNEMONIC_FPTAN: r = std::tan(da); pushOne = true; break;
             case ZYDIS_MNEMONIC_FPATAN: {
                 extFloat80_t b;

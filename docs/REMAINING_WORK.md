@@ -197,7 +197,7 @@ Goal: replace double conversions in FPREM, FPREM1, FSCALE, and FXTRACT with extF
 Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
 Done when: remainder/scaling/extract retain extF80 precision, implement partial-remainder C2 behavior, and do not use host double.
 
-### B6.3.2.2 F2XM1/FYL2X in extF80 — TODO
+### B6.3.2.2 F2XM1/FYL2X in extF80 — DONE-CODE
 Goal: replace std::exp2/log2 and double intermediates with extF80-preserving series algorithms and correct x87 stack/status updates.
 Files: runtime/src/x64_exec.cpp (Executor::execX87).
 Done when: F2XM1 and FYL2X retain extF80 precision, write the architecturally correct stack registers, and use no host-double intermediate results.
