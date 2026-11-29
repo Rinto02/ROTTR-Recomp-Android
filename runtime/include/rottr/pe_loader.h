@@ -224,6 +224,12 @@ public:
     PeImage* findModule(const std::string& name) const;
     PeImage* findModuleByBase(uint64_t base) const;
     std::string moduleName(const PeImage* image) const;
+    // Loaded guest images in Windows loader order (main EXE first).
+    std::vector<PeImage*> loadedModules() const;
+    // Size and initialize the x64 PEB_LDR_DATA block and its three circular lists.
+    size_t pebLoaderDataSize() const;
+    bool initializePebLoaderData(uint64_t pebAddress, uint64_t storageAddress,
+                                 size_t storageSize) const;
     bool resolveModuleExport(uint64_t base, const std::string& name,
                              uint16_t ordinal, bool byOrdinal,
                              uint64_t& address);
