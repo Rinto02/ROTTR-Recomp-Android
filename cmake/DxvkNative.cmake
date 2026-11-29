@@ -2,8 +2,8 @@
 #
 # Fetches the pinned DXVK Native release at configure time when no local source
 # override is supplied, then builds it for Android arm64-v8a with the NDK.
-# DXVK v2.7.1 is pinned to commit c3dd74be6baec53786d4e064a572185b70347a17;
-# the Android WSI patch anchors were checked against this exact source revision.
+# DXVK v3.2 is pinned to its upstream release commit; Android WSI patch anchors
+# and the WsiDriver ABI are checked against this exact source revision.
 # The Meson build runs through an ExternalProject and uses the generated cross file.
 #
 # Produces:
@@ -20,8 +20,8 @@ function(rottr_add_dxvk_native)
     return()
   endif()
 
-  set(DXVK_PINNED_TAG "v2.7.1")
-  set(DXVK_PINNED_COMMIT "c3dd74be6baec53786d4e064a572185b70347a17")
+  set(DXVK_PINNED_TAG "v3.2")
+  set(DXVK_PINNED_COMMIT "1011dd97474a1c8c2608f3466429e4df45b36b7c")
   if(DXVK_SOURCE_DIR)
     if(NOT EXISTS "${DXVK_SOURCE_DIR}/meson.build")
       message(FATAL_ERROR "DXVK_SOURCE_DIR is set but does not contain meson.build: ${DXVK_SOURCE_DIR}")
