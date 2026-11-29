@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <new>
 
 namespace rottr {
 namespace {
