@@ -59,6 +59,7 @@ std::thread g_thread;
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_vulkanReady{false};
 std::atomic<uint64_t> g_reportedFrames{0};
+std::atomic<bool> g_guestSwapchainActive{false};
 int g_stagesDone = 1;
 
 struct GuestMemoryDeleter {
@@ -168,7 +169,19 @@ void stop_rendering() {
     if (wasRunning) LOGI("Vulkan renderer stopped");
 }
 
+void stop_diagnostic_renderer() {
+    const bool wasRunning = g_running.exchange(false);
+    if (g_thread.joinable()) g_thread.join();
+    g_renderer.reset();
+    g_vulkanReady.store(true);  // DXVK now owns the active guest swapchain.
+    g_reportedFrames.store(0);
+    rottr::updateBootReportVulkanState(true, 0);
+    if (wasRunning) LOGI("Diagnostic renderer stopped; DXVK guest swapchain is active");
+}
+
 bool start_rendering(ANativeWindow* window) {
+    if (setenv("DXVK_HUD", "fps,frametimes,submissions", 0) != 0)
+        LOGE("Could not configure DXVK FPS HUD");
     if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0) {
         LOGE("Could not select DXVK Android WSI driver");
         ANativeWindow_release(window);
@@ -626,6 +639,15 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
 }
 
 }  // namespace
+
+// Called by DXVK only after vkCreateSwapchainKHR succeeds. Keep g_window alive:
+// Android WSI owns an additional ANativeWindow reference for each VkSurfaceKHR
+// and needs the current Java Surface when Presenter recreates a lost surface.
+extern "C" void rottr_wsi_android_guest_swapchain_created() {
+    if (g_guestSwapchainActive.exchange(true)) return;
+    LOGI("DXVK guest swapchain created; disabling diagnostic presentation");
+    stop_diagnostic_renderer();
+}
 
 // DXVK Native Android WSI bridge. Guest HWNDs are synthetic process-local
 // handles; the game's single window is backed by the active Java Surface.
@@ -1086,6 +1108,7 @@ Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
     if (!stop_guest_execution()) return;
+    g_guestSwapchainActive.store(false);
     std::lock_guard<std::mutex> lock(g_guestImageMutex);
     ++g_guestImageGeneration;
     g_guestImage.reset();
@@ -1100,8 +1123,18 @@ Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
 JNIEXPORT jboolean JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject surface) {
     if (surface == nullptr) {
-        LOGI("nativeSetSurface received null; stopping renderer");
-        stop_rendering();
+        LOGI("nativeSetSurface received null");
+        if (g_guestSwapchainActive.load()) {
+            ANativeWindow* oldWindow = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+                oldWindow = g_window;
+                g_window = nullptr;
+            }
+            if (oldWindow != nullptr) ANativeWindow_release(oldWindow);
+        } else {
+            stop_rendering();
+        }
         return JNI_FALSE;
     }
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
@@ -1112,8 +1145,19 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
     LOGI("nativeSetSurface received window %dx%d format=%d",
          ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
          ANativeWindow_getFormat(window));
+    if (g_guestSwapchainActive.load()) {
+        ANativeWindow* oldWindow = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+            oldWindow = g_window;
+            g_window = window;  // transfer the new Java Surface reference to WSI.
+        }
+        if (oldWindow != nullptr) ANativeWindow_release(oldWindow);
+        LOGI("Updated active DXVK WSI window; Presenter will recreate a lost surface");
+        return JNI_TRUE;
+    }
     if (window == g_window && g_renderer != nullptr) {
-        ANativeWindow_release(window);  // already rendering to it; size changes are handled there
+        ANativeWindow_release(window);  // same window; out-of-date swapchain is rebuilt by drawFrame
         return JNI_TRUE;
     }
     stop_rendering();
@@ -1123,6 +1167,16 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeReleaseSurface(JNIEnv*, jclass) {
     LOGI("nativeReleaseSurface called");
+    if (g_guestSwapchainActive.load()) {
+        ANativeWindow* oldWindow = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+            oldWindow = g_window;
+            g_window = nullptr;
+        }
+        if (oldWindow != nullptr) ANativeWindow_release(oldWindow);
+        return;
+    }
     stop_rendering();
 }
 
