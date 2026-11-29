@@ -39,7 +39,7 @@ int main() {
     const rottr::HostProc exitProcess =
             rottr::resolveHostCallProc(exitProcessAddress);
     if (exitProcessAddress == 0 || exitProcess == nullptr) {
-        std::fprintf(stderr, "ExitProcess host bridge was not registered\\n");
+        std::fprintf(stderr, "ExitProcess host bridge was not registered\n");
         return 1;
     }
     rottr::resetExitRequest();
