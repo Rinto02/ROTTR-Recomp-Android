@@ -2217,6 +2217,132 @@ extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
     g_findHandles.erase(it);
     return 1;
 }
+// ---- K3.1: move / copy / temp path / pipe ----
+extern "C" uint64_t host_MoveFileA(uint64_t existingPtr, uint64_t newPathPtr,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t) {
+    const char* existing = reinterpret_cast<const char*>(existingPtr);
+    const char* newPath = reinterpret_cast<const char*>(newPathPtr);
+    if (!existing || !newPath) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_NAME
+        return 0;
+    }
+    if (std::rename(existing, newPath) != 0) {
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_MoveFileW(uint64_t existingPtr, uint64_t newPathPtr,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t) {
+    std::string existing;
+    std::string newPath;
+    if (!copyWidePath(existingPtr, existing) ||
+        !copyWidePath(newPathPtr, newPath)) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_NAME
+        return 0;
+    }
+    return host_MoveFileA(reinterpret_cast<uint64_t>(existing.c_str()),
+                          reinterpret_cast<uint64_t>(newPath.c_str()),
+                          0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CopyFileA(uint64_t existingPtr, uint64_t newPathPtr,
+                                   uint64_t failIfExists, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    const char* existing = reinterpret_cast<const char*>(existingPtr);
+    const char* newPath = reinterpret_cast<const char*>(newPathPtr);
+    if (!existing || !newPath) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (failIfExists && std::access(newPath, F_OK) == 0) {
+        host_SetLastError(80, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_EXISTS
+        return 0;
+    }
+    std::FILE* src = std::fopen(existing, "rb");
+    if (!src) {
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::FILE* dst = std::fopen(newPath, "wb");
+    if (!dst) {
+        std::fclose(src);
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    char buf[64 * 1024];
+    size_t got;
+    bool ok = true;
+    while ((got = std::fread(buf, 1, sizeof(buf), src)) > 0) {
+        if (std::fwrite(buf, 1, got, dst) != got) {
+            ok = false;
+            break;
+        }
+    }
+    std::fclose(src);
+    std::fclose(dst);
+    if (!ok) {
+        host_SetLastError(112, 0, 0, 0, 0, 0, 0, 0);  // ERROR_DISK_FULL
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CopyFileW(uint64_t existingPtr, uint64_t newPathPtr,
+                                   uint64_t failIfExists, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::string existing;
+    std::string newPath;
+    if (!copyWidePath(existingPtr, existing) ||
+        !copyWidePath(newPathPtr, newPath)) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_CopyFileA(reinterpret_cast<uint64_t>(existing.c_str()),
+                          reinterpret_cast<uint64_t>(newPath.c_str()),
+                          failIfExists, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_GetTempPathA(uint64_t nBufferLength,
+                                      uint64_t lpBuffer, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    const char* tmp = "/data/local/tmp/rottr_tmp/";
+    size_t len = std::strlen(tmp);
+    if (nBufferLength == 0 || lpBuffer == 0) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INSUFFICIENT_BUFFER
+        return static_cast<uint64_t>(len);
+    }
+    if (nBufferLength < len + 1) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(len);
+    }
+    std::memcpy(reinterpret_cast<void*>(lpBuffer), tmp, len + 1);
+    return static_cast<uint64_t>(len);
+}
+extern "C" uint64_t host_GetTempPathW(uint64_t nBufferLength,
+                                      uint64_t lpBuffer, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    const char16_t* tmp = u"/data/local/tmp/rottr_tmp/";
+    size_t len = std::char_traits<char16_t>::length(tmp);
+    if (nBufferLength == 0 || lpBuffer == 0 ||
+        nBufferLength < len + 1) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(len);
+    }
+    std::memcpy(reinterpret_cast<void*>(lpBuffer), tmp,
+                (len + 1) * sizeof(char16_t));
+    return static_cast<uint64_t>(len);
+}
+extern "C" uint64_t host_CreatePipe(uint64_t hReadPipe, uint64_t hWritePipe,
+                                    uint64_t sa, uint64_t nSize,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // K3.1: anonymous pipes are not connected to any reader/writer yet; fail
+    // explicitly instead of handing out handles that do nothing.
+    (void)hReadPipe; (void)hWritePipe; (void)sa; (void)nSize;
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
+}
 // ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
 static uint64_t createFileMapping(uint64_t file, uint64_t protect,
                                   uint64_t maxHigh, uint64_t maxLow,
@@ -3200,6 +3326,8 @@ void registerHostModules() {
         {"GetModuleFileNameW", reinterpret_cast<uint64_t>(&host_GetModuleFileNameW)},
         {"GetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryA)},
         {"GetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryW)},
+        {"SetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryA)},
+        {"SetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryW)},
         {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
         {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
         {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
@@ -3245,6 +3373,13 @@ void registerHostModules() {
         {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},
         {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
         {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
+        {"MoveFileA", reinterpret_cast<uint64_t>(&host_MoveFileA)},
+        {"MoveFileW", reinterpret_cast<uint64_t>(&host_MoveFileW)},
+        {"CopyFileA", reinterpret_cast<uint64_t>(&host_CopyFileA)},
+        {"CopyFileW", reinterpret_cast<uint64_t>(&host_CopyFileW)},
+        {"GetTempPathA", reinterpret_cast<uint64_t>(&host_GetTempPathA)},
+        {"GetTempPathW", reinterpret_cast<uint64_t>(&host_GetTempPathW)},
+        {"CreatePipe", reinterpret_cast<uint64_t>(&host_CreatePipe)},
         {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
         {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
         {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
@@ -4188,17 +4323,63 @@ extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilenam
     if (!guestModulePath(hModule, path)) return 0;
     return copyModulePathW(path, lpFilename, nSize);
 }
+// K3.1: SetCurrentDirectory tracks the guest's current directory; it must
+// resolve to an existing directory or fail.
+namespace {
+std::string g_currentDirectoryOverride;
+std::mutex g_currentDirectoryMutex;
+}  // namespace
 extern "C" uint64_t host_GetCurrentDirectoryA(uint64_t nBufferLength,
                                                 uint64_t lpBuffer, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t) {
-    return copyCurrentDirectoryA(kVirtualGameDirectory, lpBuffer, nBufferLength);
+    std::string current;
+    {
+        std::lock_guard<std::mutex> lock(g_currentDirectoryMutex);
+        current = g_currentDirectoryOverride;
+    }
+    if (current.empty()) current = kVirtualGameDirectory;
+    return copyCurrentDirectoryA(current, lpBuffer, nBufferLength);
 }
 extern "C" uint64_t host_GetCurrentDirectoryW(uint64_t nBufferLength,
                                                 uint64_t lpBuffer, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t) {
-    return copyCurrentDirectoryW(kVirtualGameDirectory, lpBuffer, nBufferLength);
+    std::string current;
+    {
+        std::lock_guard<std::mutex> lock(g_currentDirectoryMutex);
+        current = g_currentDirectoryOverride;
+    }
+    if (current.empty()) current = kVirtualGameDirectory;
+    return copyCurrentDirectoryW(current, lpBuffer, nBufferLength);
+}
+extern "C" uint64_t host_SetCurrentDirectoryA(uint64_t pathPtr, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    const char* path = reinterpret_cast<const char*>(pathPtr);
+    if (!path) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_NAME
+        return 0;
+    }
+    struct stat status{};
+    if (stat(path, &status) != 0 || !S_ISDIR(status.st_mode)) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_currentDirectoryMutex);
+    g_currentDirectoryOverride = path;
+    return 1;
+}
+extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) {
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_SetCurrentDirectoryA(reinterpret_cast<uint64_t>(path.c_str()),
+                                     0, 0, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
