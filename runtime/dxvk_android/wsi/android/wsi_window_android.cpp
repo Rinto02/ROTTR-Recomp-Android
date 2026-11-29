@@ -128,8 +128,8 @@ namespace dxvk::wsi {
 
   AndroidWsiDriver::~AndroidWsiDriver() {
     std::lock_guard<std::mutex> lock(m_windowMutex);
-    for (ANativeWindow* window : m_surfaceWindows)
-      ANativeWindow_release(window);
+    for (const auto& entry : m_surfaceWindows)
+      ANativeWindow_release(entry.second);
     m_surfaceWindows.clear();
   }
 
@@ -168,7 +168,7 @@ namespace dxvk::wsi {
 
     try {
       std::lock_guard<std::mutex> lock(m_windowMutex);
-      m_surfaceWindows.push_back(window);
+      m_surfaceWindows.emplace(*pSurface, window);
     } catch (...) {
       auto destroySurface = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
         pfnVkGetInstanceProcAddr(instance, "vkDestroySurfaceKHR"));
@@ -179,6 +179,23 @@ namespace dxvk::wsi {
       return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     return VK_SUCCESS;
+  }
+
+  void AndroidWsiDriver::destroySurface(
+          PFN_vkDestroySurfaceKHR pfnVkDestroySurfaceKHR,
+          VkInstance instance,
+          VkSurfaceKHR surface) {
+    if (pfnVkDestroySurfaceKHR == nullptr)
+      return;
+
+    pfnVkDestroySurfaceKHR(instance, surface, nullptr);
+
+    std::lock_guard<std::mutex> lock(m_windowMutex);
+    const auto entry = m_surfaceWindows.find(surface);
+    if (entry != m_surfaceWindows.end()) {
+      ANativeWindow_release(entry->second);
+      m_surfaceWindows.erase(entry);
+    }
   }
 
 }
