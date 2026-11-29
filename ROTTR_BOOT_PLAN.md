@@ -47,7 +47,7 @@ PE32+ loading, relocations, imports, exports, DLL dependency loading, PEB/TEB/GS
 | D1 | **Decoder = Zydis** (MIT), added with CMake `FetchContent`. Used by the census tool, the new executor and the translator. |
 | D2 | **New executor `runtime/src/x64_exec.cpp`**, dispatching on Zydis mnemonic with generic operand read/write and lazy flags. The old interpreter stays in the tree as a fallback. Do not delete it. |
 | D3 | **Memory**: keep the current offset-based guest memory. Add a *host window table* so host buffers (D3D11 `Map` results) can be given a guest-visible address. |
-| D4 | **C/C++ runtime**: load the real `ucrtbase.dll`, `vcruntime140.dll`, `msvcp140.dll` (and `concrt140.dll`, `vcruntime140_1.dll` if imported) **as guest DLLs** from the game folder or its `_CommonRedist` folder. Add an API-set resolver for `api-ms-win-*`. Add host-native fast paths for `memcpy`, `memmove`, `memset`, `memcmp`, `strlen` and common math. |
+| D4 | PARTIAL | D4.1 | Registry seed code present: SteamPath/SteamExe, Windows NT CurrentVersion, persisted MachineGuid, B8 CPU identity, and x86/x64 VC runtime keys. MISSING: CTest/device readback and remaining virtual path APIs including GetModuleFileNameA/W. |
 | D5 | **Graphics**: DXVK Native (D3D11 + DXGI) built with the Android NDK for ARM64. Guest-side COM thunks are generated from the mingw-w64 headers. |
 | D6 | **80-bit x87** uses Berkeley SoftFloat-3e `extF80` (BSD), added with `FetchContent`. |
 | D7 | **Threads**: one host `pthread` per guest thread, each with its own CPU state, TEB and stack. |
@@ -205,7 +205,7 @@ Rule for this phase: implement by group, in the order given. For each function u
   - Done when: changing the setting changes what the guest reads from `GetCommandLineW`.
 
 - [ ] **D4. Path mapper and registry seed**
-  - Code: virtual drive layout. `C:\` is a private root. The selected game folder appears at `C:\Program Files (x86)\Steam\steamapps\common\Rise of the Tomb Raider\`. `Documents`, `AppData\Local`, `AppData\Roaming`, `ProgramData`, `Temp` map to app-private folders. Seed the registry with the real values the game and Steam DLLs read: `HKCU\Software\Valve\Steam\SteamPath` and `SteamExe`, `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` (generated once per install and persisted), `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` from B8, and the VC runtime install keys. Do **not** seed ownership or license keys.
+  - Code: D4.1 seeds HKCU Valve Steam paths, Windows NT CurrentVersion, a generated-and-persisted MachineGuid, CPU identity matching B8 CPUID, and x86/x64 VC runtime install keys. Existing values are preserved; ownership/license keys are never seeded. Remaining: virtual drive layout and consistent `GetModuleFileName` / current-directory behavior.
   - Done when: `SHGetKnownFolderPath`, `GetModuleFileName`, `GetCurrentDirectory` and registry reads give consistent virtual-Windows paths.
 
 ### Phase E: Platform DLLs (Steam, EOS, Bink, others) loaded legitimately
@@ -391,7 +391,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | D1 | PARTIAL | R0.2 | Real EXE entry now starts through a guest RtlUserThreadStart stub after TLS+DllMain in dependency order. PEB ImageBaseAddress, ProcessParameters, initial PEB.Ldr lists and TEB stack bounds are populated. MISSING: dynamic Ldr list refresh, full process parameters/current directory and build/runtime verification of initial RCX=entry/RDX=PEB. |
 | D2 | PARTIAL | e1a0c6d | ExitProcess sets the process exit code and global guest stop request; execution loops and blocking waits poll the stop flag. CreateThread serializes creation/registration against shutdown, preventing a concurrent thread from escaping the join set. Outstanding guest-created pthreads are joined before initialized DLL TLS callbacks/DllMain receive PROCESS_DETACH in reverse initialization order; the boot report records the exit code. MISSING: CI build/CTest verification and device verification. |
 | D3 | PARTIAL | R0.2 | Default quoted ROTTR.exe command line is stored in PEB.ProcessParameters; GetCommandLineA/W return guest-backed buffers. User-configurable command-line settings and full path/current-directory semantics remain missing. |
-| D4 | PARTIAL | R0.2 | CSIDL -> C:\ paths OK. MISSING: GetModuleFileNameA/W return 0; registry seed (SteamPath/SteamExe/MachineGuid/Cryptography/CentralProcessor/VC runtime keys) absent. |
+| D4 | PARTIAL | D4.1 | Registry seed code present: SteamPath/SteamExe, Windows NT CurrentVersion, persisted MachineGuid, B8 CPU identity, and x86/x64 VC runtime keys. MISSING: CTest/device readback and remaining virtual path APIs including GetModuleFileNameA/W. |
 | E1 | PARTIAL | R0.2 | Generic dependency loader only; steam_api64/EOSSDK/bink2w64/openvr_api/stream_engine not explicitly handled (openvr/vrclient/stream_engine/tobii optional). |
 | E2 | PARTIAL | R0.2 | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
 | E3 | PARTIAL | R0.2 | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |

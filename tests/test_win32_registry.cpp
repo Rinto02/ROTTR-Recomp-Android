@@ -49,6 +49,7 @@ uint64_t host_SHGetFolderPathA(uint64_t hwnd, uint64_t csidl, uint64_t token,
 namespace {
 
 constexpr uint64_t kHkeyCurrentUser = 0x80000001ULL;
+constexpr uint64_t kHkeyLocalMachine = 0x80000002ULL;
 constexpr uint32_t kRegSz = 1;
 constexpr uint32_t kRegDword = 4;
 constexpr uint32_t kSuccess = 0;
@@ -61,8 +62,91 @@ bool expect(bool condition, const char* message) {
     return condition;
 }
 
+bool querySeedString(uint64_t root, const char* keyPath,
+                      const char* valueName, std::string& value) {
+    uint64_t key = 0;
+    if (rottr::host_RegOpenKeyExA(root, reinterpret_cast<uint64_t>(keyPath),
+                                  0, 0, reinterpret_cast<uint64_t>(&key),
+                                  0, 0, 0) != kSuccess)
+        return false;
+    uint32_t type = 0;
+    uint32_t size = 0;
+    if (rottr::host_RegQueryValueExA(
+                key, reinterpret_cast<uint64_t>(valueName), 0,
+                reinterpret_cast<uint64_t>(&type), 0,
+                reinterpret_cast<uint64_t>(&size), 0, 0) != kSuccess ||
+        type != kRegSz || size == 0) {
+        rottr::host_RegCloseKey(key, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    std::vector<char> data(size);
+    const bool read = rottr::host_RegQueryValueExA(
+            key, reinterpret_cast<uint64_t>(valueName), 0,
+            reinterpret_cast<uint64_t>(&type),
+            reinterpret_cast<uint64_t>(data.data()),
+            reinterpret_cast<uint64_t>(&size), 0, 0) == kSuccess;
+    rottr::host_RegCloseKey(key, 0, 0, 0, 0, 0, 0, 0);
+    if (!read || type != kRegSz || data.back() != '\0') return false;
+    value.assign(data.data());
+    return true;
+}
+
+bool querySeedDword(uint64_t root, const char* keyPath,
+                    const char* valueName, uint32_t expected) {
+    uint64_t key = 0;
+    if (rottr::host_RegOpenKeyExA(root, reinterpret_cast<uint64_t>(keyPath),
+                                  0, 0, reinterpret_cast<uint64_t>(&key),
+                                  0, 0, 0) != kSuccess)
+        return false;
+    uint32_t type = 0;
+    uint32_t size = sizeof(uint32_t);
+    uint32_t value = 0;
+    const bool read = rottr::host_RegQueryValueExA(
+            key, reinterpret_cast<uint64_t>(valueName), 0,
+            reinterpret_cast<uint64_t>(&type),
+            reinterpret_cast<uint64_t>(&value),
+            reinterpret_cast<uint64_t>(&size), 0, 0) == kSuccess;
+    rottr::host_RegCloseKey(key, 0, 0, 0, 0, 0, 0, 0);
+    return read && type == kRegDword && size == sizeof(value) &&
+           value == expected;
+}
+
+bool checkSeededValues() {
+    std::string value;
+    if (!querySeedString(kHkeyCurrentUser, "Software\\Valve\\Steam",
+                         "SteamPath", value) ||
+        value != "C:\\Program Files (x86)\\Steam")
+        return false;
+    if (!querySeedString(kHkeyCurrentUser, "Software\\Valve\\Steam",
+                         "SteamExe", value) ||
+        value != "C:\\Program Files (x86)\\Steam\\steam.exe")
+        return false;
+    if (!querySeedString(kHkeyLocalMachine,
+                         "SOFTWARE\\Microsoft\\Cryptography",
+                         "MachineGuid", value) ||
+        value.size() != 36 || value[8] != '-' || value[13] != '-' ||
+        value[18] != '-' || value[23] != '-')
+        return false;
+    if (!querySeedString(kHkeyLocalMachine,
+                         "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                         "ProcessorNameString", value) ||
+        value != "ROTTR Recomp x86-64 Virtual CPU")
+        return false;
+    if (!querySeedString(kHkeyLocalMachine,
+                         "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                         "VendorIdentifier", value) ||
+        value != "ROTTR-RECOMP")
+        return false;
+    if (!querySeedDword(kHkeyLocalMachine,
+                        "SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64",
+                        "Installed", 1U))
+        return false;
+    return true;
+}
+
 int child(const char* path, bool expectDeleted) {
     setenv("ROTTR_REGISTRY_FILE", path, 1);
+    if (!checkSeededValues()) return 20;
     uint64_t key = 0;
     if (rottr::host_RegOpenKeyExA(kHkeyCurrentUser,
                                   reinterpret_cast<uint64_t>("Software\\ROTTR"),

@@ -7,12 +7,15 @@
 
 #include "rottr/x64_bridge.h"
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -167,7 +170,108 @@ void loadLocked() {
     std::fclose(file);
 }
 
-void ensureLoaded() { loadLocked(); }
+std::string generateMachineGuid() {
+    std::array<uint8_t, 16> bytes{};
+    try {
+        std::random_device random;
+        for (uint8_t& byte : bytes)
+            byte = static_cast<uint8_t>(random() & 0xFFU);
+    } catch (...) {
+        uint64_t state = static_cast<uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count()) ^
+                static_cast<uint64_t>(getpid());
+        for (uint8_t& byte : bytes) {
+            state ^= state << 13U;
+            state ^= state >> 7U;
+            state ^= state << 17U;
+            byte = static_cast<uint8_t>(state & 0xFFU);
+        }
+    }
+    bytes[6] = static_cast<uint8_t>((bytes[6] & 0x0FU) | 0x40U);
+    bytes[8] = static_cast<uint8_t>((bytes[8] & 0x3FU) | 0x80U);
+    char guid[37] = {};
+    std::snprintf(guid, sizeof(guid),
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  bytes[0], bytes[1], bytes[2], bytes[3],
+                  bytes[4], bytes[5], bytes[6], bytes[7],
+                  bytes[8], bytes[9], bytes[10], bytes[11],
+                  bytes[12], bytes[13], bytes[14], bytes[15]);
+    return guid;
+}
+
+void seedStringValue(const std::string& path, const char* name,
+                     const std::string& value) {
+    createKeyAndParents(path);
+    ValueMap& values = g_keys[path];
+    if (values.find(name) != values.end()) return;
+    RegValue entry;
+    entry.type = 1U;  // REG_SZ (ANSI bytes for the A registry exports).
+    entry.data.assign(value.begin(), value.end());
+    entry.data.push_back(0);
+    values.emplace(name, std::move(entry));
+    g_dirty = true;
+}
+
+void seedDwordValue(const std::string& path, const char* name, uint32_t value) {
+    createKeyAndParents(path);
+    ValueMap& values = g_keys[path];
+    if (values.find(name) != values.end()) return;
+    RegValue entry;
+    entry.type = 4U;  // REG_DWORD.
+    entry.data.resize(sizeof(value));
+    std::memcpy(entry.data.data(), &value, sizeof(value));
+    values.emplace(name, std::move(entry));
+    g_dirty = true;
+}
+
+void seedDefaultRegistry() {
+    const std::string steamKey = "hkcu\\software\\valve\\steam";
+    seedStringValue(steamKey, "SteamPath",
+                    "C:\\Program Files (x86)\\Steam");
+    seedStringValue(steamKey, "SteamExe",
+                    "C:\\Program Files (x86)\\Steam\\steam.exe");
+
+    const std::string windowsKey =
+            "hklm\\software\\microsoft\\windows nt\\currentversion";
+    seedStringValue(windowsKey, "ProductName", "Windows 10 Pro");
+    seedStringValue(windowsKey, "CurrentVersion", "10.0");
+    seedStringValue(windowsKey, "CurrentBuild", "19045");
+    seedStringValue(windowsKey, "CurrentBuildNumber", "19045");
+    seedStringValue(windowsKey, "DisplayVersion", "22H2");
+    seedStringValue(windowsKey, "EditionID", "Professional");
+    seedStringValue(windowsKey, "InstallationType", "Client");
+
+    const std::string cryptoKey = "hklm\\software\\microsoft\\cryptography";
+    createKeyAndParents(cryptoKey);
+    if (g_keys[cryptoKey].find("MachineGuid") == g_keys[cryptoKey].end())
+        seedStringValue(cryptoKey, "MachineGuid", generateMachineGuid());
+
+    const std::string cpuKey =
+            "hklm\\hardware\\description\\system\\centralprocessor\\0";
+    seedStringValue(cpuKey, "ProcessorNameString",
+                    "ROTTR Recomp x86-64 Virtual CPU");
+    seedStringValue(cpuKey, "VendorIdentifier", "ROTTR-RECOMP");
+    seedStringValue(cpuKey, "Identifier",
+                    "ROTTR Family 6 Model 6 Stepping 3");
+
+    for (const char* architecture : {"x64", "x86"}) {
+        const std::string runtimeKey =
+                std::string("hklm\\software\\microsoft\\visualstudio\\14.0\\vc\\runtimes\\") +
+                architecture;
+        seedDwordValue(runtimeKey, "Installed", 1U);
+        seedDwordValue(runtimeKey, "Major", 14U);
+        seedDwordValue(runtimeKey, "Minor", 0U);
+        seedDwordValue(runtimeKey, "Bld", 0U);
+        seedDwordValue(runtimeKey, "Rbld", 0U);
+        seedStringValue(runtimeKey, "Version", "v14.0.0");
+    }
+}
+
+void ensureLoaded() {
+    loadLocked();
+    seedDefaultRegistry();
+    saveLocked();
+}
 
 std::string rootName(uint64_t hkey) {
     switch (hkey) {
