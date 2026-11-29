@@ -60,6 +60,7 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_vulkanReady{false};
 std::atomic<uint64_t> g_reportedFrames{0};
 std::atomic<bool> g_guestSwapchainActive{false};
+std::atomic<uint64_t> g_guestIps{0};
 int g_stagesDone = 1;
 
 struct GuestMemoryDeleter {
@@ -587,6 +588,7 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
                                        : instructionsExecuted;
         const uint64_t instructionsPerSecond =
                 seconds > 0.0 ? static_cast<uint64_t>(delta / seconds) : 0;
+        g_guestIps.store(instructionsPerSecond, std::memory_order_relaxed);
         metrics->previousInstructions = instructionsExecuted;
         metrics->previousTime = now;
         std::string module = "unknown";
@@ -1190,6 +1192,11 @@ Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint cou
 // I2: onTrimMemory releases caches (not game state). The per-thread decode
 // cache is dropped; the translated code cache is retained because releasing it
 // mid-execution would crash the running guest.
+JNIEXPORT jlong JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeGuestIps(JNIEnv*, jclass) {
+    return static_cast<jlong>(g_guestIps.load(std::memory_order_relaxed));
+}
+
 JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeSetDxvkShaderCachePath(
         JNIEnv* env, jclass, jstring path) {
