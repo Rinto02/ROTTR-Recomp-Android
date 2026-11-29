@@ -540,7 +540,7 @@ std::string attempt_guest_startup(GuestImageState& state,
                                   kPageSize, ROTTR_MEM_READ | ROTTR_MEM_EXEC) != 0) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail = "Could not prepare the RtlUserThreadStart guest stub.";
-        return "Guest process startup failed: could not prepare RtlUserThreadStart.\\n";
+        return "Guest process startup failed: could not prepare RtlUserThreadStart.\n";
     }
 
     rottr_cpu cpu{};
