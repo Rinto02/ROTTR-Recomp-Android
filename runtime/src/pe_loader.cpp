@@ -787,11 +787,9 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
 
     std::vector<uint8_t> block;
     std::vector<size_t> entryOffsets;
-    std::vector<size_t> nameOffsets;
     try {
         block.assign(requiredSize, 0);
         entryOffsets.reserve(images.size());
-        nameOffsets.reserve(images.size());
     } catch (const std::bad_alloc&) {
         return false;
     }
@@ -812,7 +810,6 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
         const size_t nameOffset = nextEntry;
         nextEntry += nameBytes;
         entryOffsets.push_back(entryOffset);
-        nameOffsets.push_back(nameOffset);
 
         const uint64_t imageBase = image->base();
         const uint64_t entryPoint = image->entryPoint();
@@ -883,13 +880,7 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
               [](const PeImage* left, const PeImage* right) {
                   return left->base() < right->base();
               });
-    std::vector<PeImage*> initialization = initializationOrder();
-    initialization.erase(
-            std::remove_if(initialization.begin(), initialization.end(),
-                           [](const PeImage* image) {
-                               return image == nullptr || !image->isDll();
-                           }),
-            initialization.end());
+    const std::vector<PeImage*> initialization = initializationOrder();
 
     writeList(images, kListHeadOffsets[0], kEntryLinkOffsets[0]);
     writeList(memoryOrder, kListHeadOffsets[1], kEntryLinkOffsets[1]);
