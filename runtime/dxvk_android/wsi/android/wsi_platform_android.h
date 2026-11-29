@@ -1,5 +1,12 @@
 #pragma once
 
+// DXVK's Vulkan loader includes vulkan.h. Enable the Android platform
+// declarations before that include so VkAndroidSurfaceCreateInfoKHR and
+// vkCreateAndroidSurfaceKHR are available to this WSI backend.
+#if defined(__ANDROID__) && !defined(VK_USE_PLATFORM_ANDROID_KHR)
+#define VK_USE_PLATFORM_ANDROID_KHR 1
+#endif
+
 #include "../wsi_platform.h"
 
 namespace dxvk::wsi {
