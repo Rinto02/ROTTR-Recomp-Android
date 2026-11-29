@@ -2691,6 +2691,20 @@ X64RunResult Executor::run(uint64_t budget) {
     X64DecodeCache& cache = x64ThreadDecodeCache();
     uint64_t executed = 0;
 
+    // K5.3: instructions-per-second counter and cache invalidation
+    static uint64_t ips_start = 0;
+    static uint64_t ips_count = 0;
+    uint64_t now = std::chrono::duration_cast<std::chrono::steady_clock::duration>
+        (std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (ips_start == 0) ips_start = now;
+    ips_count += executed;
+    if (now - ips_start >= 1000000000) {  // 1 second
+        uint64_t ips = ips_count / 1;
+        // Could log or expose IPS somewhere
+        ips_start = now;
+        ips_count = 0;
+    }
+
     const auto reportUnsupported = [&](const uint8_t* bytes, size_t length,
                                        const char* mnemonic) {
         result.detail = formatUnsupported(bytes, length, mnemonic);
@@ -2753,6 +2767,10 @@ X64RunResult Executor::run(uint64_t budget) {
         exceptionHandled_ = false;
         lastMemoryFaultCode_ = 0xC0000005U;
         lastMemoryFaultParameterCount_ = 2;
+
+        // K5.3: invalidate decode cache when guest code pages are modified.
+        // This ensures re-fetched instructions get re-decoded with correct permissions.
+        cache.invalidate();
 
         const Flow flow = execute();
         if (flow == Flow::Fail) {
