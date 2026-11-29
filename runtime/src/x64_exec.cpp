@@ -2814,11 +2814,15 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
     // Helper to get XMM index from operand
     auto xmmIdx = [&](int i) -> int {
         if (i >= (int)cur_.info.operand_count_visible) return -1;
-        if (ops[i].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-            ops[i].reg.value >= ZYDIS_REGISTER_XMM0 && ops[i].reg.value <= ZYDIS_REGISTER_XMM15)
-            return (int)(ops[i].reg.value - ZYDIS_REGISTER_XMM0);
+        if (ops[i].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            if (ops[i].reg.value >= ZYDIS_REGISTER_XMM0 && ops[i].reg.value <= ZYDIS_REGISTER_XMM15)
+                return (int)(ops[i].reg.value - ZYDIS_REGISTER_XMM0);
+            if (ops[i].reg.value >= ZYDIS_REGISTER_YMM0 && ops[i].reg.value <= ZYDIS_REGISTER_YMM15)
+                return (int)(ops[i].reg.value - ZYDIS_REGISTER_YMM0);
+        }
         return -1;
     };
+    const bool hasVex = (cur_.info.attributes & ZYDIS_ATTRIB_HAS_VEX) != 0;
     auto loadXmm = [&](int i, uint8_t* buf) -> bool {
         int xi = xmmIdx(i);
         if (xi >= 0) { xmmRead(cpu_, (unsigned)xi, buf); return true; }
@@ -2831,7 +2835,17 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
     };
     auto storeXmm = [&](int i, const uint8_t* buf) -> bool {
         int xi = xmmIdx(i);
-        if (xi >= 0) { xmmWrite(cpu_, (unsigned)xi, buf); return true; }
+        if (xi >= 0) {
+            xmmWrite(cpu_, (unsigned)xi, buf);
+            // B7.1: VEX.128 (L=0) zeroes the upper 128 bits of the YMM.
+            if (hasVex && i < (int)cur_.info.operand_count_visible &&
+                ops[i].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                ops[i].reg.value >= ZYDIS_REGISTER_XMM0 &&
+                ops[i].reg.value <= ZYDIS_REGISTER_XMM15) {
+                memset(cpu_.ymmHi[xi], 0, 16);
+            }
+            return true;
+        }
         Loc loc;
         if (!locate(ops[i], loc)) return false;
         if (loc.kind != Loc::Kind::Mem) return false;
