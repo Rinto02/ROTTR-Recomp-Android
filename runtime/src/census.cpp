@@ -298,8 +298,16 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "pmaxsb", "pmaxsd", "pmpsadbw", "phminposuw", "protb", "protw", "protd", "protq",
         "crc32", "pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"
     };
+    // B6.2 x87 loads/stores/arithmetic.
+    static const std::unordered_set<std::string> supportedX87 = {
+        "fld", "fild", "fst", "fstp", "fist", "fistp",
+        "fadd", "faddp", "fsub", "fsubp", "fmul", "fmulp", "fdiv", "fdivp",
+        "fchs", "fabs", "fsqrt", "fxch"
+    };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();
+    if (extension == "X87")
+        return supportedX87.find(mnemonic) != supportedX87.end();
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")

@@ -6,6 +6,8 @@
 #include "rottr/win32_host.h"
 #include "rottr/x64_decode.h"
 
+#include <softfloat.h>
+
 #include <atomic>
 #include <cfenv>
 #include <chrono>
@@ -259,6 +261,7 @@ private:
     Flow execLeave();
     Flow execPrefetch();
     Flow execSse(ZydisMnemonic m);
+    Flow execX87();
     Flow execBmi(ZydisMnemonic m);
     Flow execCmpxchg16b();
     Flow callHost(uint64_t target, uint64_t returnAddress);
@@ -2028,6 +2031,11 @@ Executor::Flow Executor::execute() {
         default:
             break;
     }
+    // Try x87 first (B6), then SSE/SSE2 (B4/B5) before declaring unsupported.
+    {
+        Flow x87Result = execX87();
+        if (x87Result != Flow::Fail) return x87Result;
+    }
     // Try SSE/SSE2 family before declaring an unsupported instruction.
     {
         Flow sseResult = execSse(in.mnemonic);
@@ -2474,6 +2482,189 @@ static void xmmRead(const rottr_cpu& cpu, unsigned idx, uint8_t* out) {
 }
 static void xmmWrite(rottr_cpu& cpu, unsigned idx, const uint8_t* in) {
     memcpy(cpu.xmm[idx], in, 16);
+}
+
+Executor::Flow Executor::execX87() {
+    const ZydisMnemonic m = in.mnemonic;
+    const ZydisDecodedOperand* ops = cur_.operands;
+    auto top = [&]() -> unsigned { return (cpu_.fsw >> 11) & 7u; };
+    auto setTop = [&](unsigned t) {
+        cpu_.fsw = static_cast<uint16_t>((cpu_.fsw & ~0x3800u) | ((t & 7u) << 11));
+    };
+    auto stIdx = [&](unsigned i) -> unsigned { return (top() + i) & 7u; };
+    auto loadExt = [&](unsigned idx, extFloat80_t& v) {
+        const uint8_t* p = cpu_.st[idx];
+        v.signExp = static_cast<uint16_t>(p[8] | (p[9] << 8));
+        uint64_t sig = 0;
+        for (int i = 7; i >= 0; --i) sig = (sig << 8) | p[i];
+        v.significand = sig;
+    };
+    auto storeExt = [&](unsigned idx, const extFloat80_t& v) {
+        uint8_t* p = cpu_.st[idx];
+        uint64_t sig = v.significand;
+        for (int i = 0; i < 8; ++i) { p[i] = static_cast<uint8_t>(sig & 0xFFu); sig >>= 8; }
+        p[8] = static_cast<uint8_t>(v.signExp & 0xFFu);
+        p[9] = static_cast<uint8_t>((v.signExp >> 8) & 0xFFu);
+    };
+    auto push = [&](const extFloat80_t& v) {
+        const unsigned t = (top() - 1u) & 7u;
+        storeExt(t, v);
+        setTop(t);
+    };
+    auto pop = [&]() { setTop((top() + 1u) & 7u); };
+    auto roundMode = [&]() -> int {
+        switch ((cpu_.fcw >> 10) & 3u) {
+            case 1: return softfloat_round_min;
+            case 2: return softfloat_round_max;
+            case 3: return softfloat_round_minMag;
+            default: return softfloat_round_near_even;
+        }
+    };
+
+    auto isX87 = [&]() -> bool {
+        switch (m) {
+            case ZYDIS_MNEMONIC_FLD: case ZYDIS_MNEMONIC_FILD:
+            case ZYDIS_MNEMONIC_FST: case ZYDIS_MNEMONIC_FSTP:
+            case ZYDIS_MNEMONIC_FIST: case ZYDIS_MNEMONIC_FISTP:
+            case ZYDIS_MNEMONIC_FADD: case ZYDIS_MNEMONIC_FADDP:
+            case ZYDIS_MNEMONIC_FSUB: case ZYDIS_MNEMONIC_FSUBP:
+            case ZYDIS_MNEMONIC_FMUL: case ZYDIS_MNEMONIC_FMULP:
+            case ZYDIS_MNEMONIC_FDIV: case ZYDIS_MNEMONIC_FDIVP:
+            case ZYDIS_MNEMONIC_FCHS: case ZYDIS_MNEMONIC_FABS:
+            case ZYDIS_MNEMONIC_FSQRT: case ZYDIS_MNEMONIC_FXCH:
+                return true;
+            default:
+                return false;
+        }
+    };
+    if (!isX87()) return Flow::Fail;
+
+    // Loads: FLD m80, FILD m16/32/64.
+    if (m == ZYDIS_MNEMONIC_FLD) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        if (l.kind != Loc::Kind::Mem) return Flow::Fail;
+        uint8_t buf[10];
+        if (!readMem(l.addr, buf, 10)) { memFault(l.addr); return Flow::Fail; }
+        extFloat80_t v;
+        v.signExp = static_cast<uint16_t>(buf[8] | (buf[9] << 8));
+        uint64_t sig = 0;
+        for (int i = 7; i >= 0; --i) sig = (sig << 8) | buf[i];
+        v.significand = sig;
+        push(v);
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_FILD) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        uint64_t raw = 0;
+        if (!load(l, raw)) return Flow::Fail;
+        extFloat80_t v;
+        if (l.size >= 8) v = i64_to_extF80(static_cast<int64_t>(raw));
+        else if (l.size >= 4) v = i32_to_extF80(static_cast<int32_t>(static_cast<uint32_t>(raw)));
+        else v = i32_to_extF80(static_cast<int16_t>(static_cast<uint16_t>(raw)));
+        push(v);
+        return Flow::Next;
+    }
+    // Stores: FST/FSTP m80, FIST/FISTP m16/32.
+    if (m == ZYDIS_MNEMONIC_FST || m == ZYDIS_MNEMONIC_FSTP) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        if (l.kind != Loc::Kind::Mem) return Flow::Fail;
+        extFloat80_t v;
+        loadExt(stIdx(0), v);
+        uint8_t buf[10];
+        uint64_t sig = v.significand;
+        for (int i = 0; i < 8; ++i) { buf[i] = static_cast<uint8_t>(sig & 0xFFu); sig >>= 8; }
+        buf[8] = static_cast<uint8_t>(v.signExp & 0xFFu);
+        buf[9] = static_cast<uint8_t>((v.signExp >> 8) & 0xFFu);
+        if (!writeMem(l.addr, buf, 10)) { memFault(l.addr); return Flow::Fail; }
+        if (m == ZYDIS_MNEMONIC_FSTP) pop();
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_FIST || m == ZYDIS_MNEMONIC_FISTP) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        extFloat80_t v;
+        loadExt(stIdx(0), v);
+        const int rm = roundMode();
+        uint64_t out = 0;
+        if (l.size >= 8) out = static_cast<uint64_t>(extF80_to_i64(v, rm, false));
+        else out = static_cast<uint32_t>(extF80_to_i32(v, rm, false));
+        if (!store(l, out)) return Flow::Fail;
+        if (m == ZYDIS_MNEMONIC_FISTP) pop();
+        return Flow::Next;
+    }
+    // FXCH ST(i).
+    if (m == ZYDIS_MNEMONIC_FXCH) {
+        unsigned i = 0;
+        if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER)
+            i = static_cast<unsigned>(ops[0].reg.value - ZYDIS_REGISTER_ST0);
+        extFloat80_t a;
+        extFloat80_t b;
+        loadExt(stIdx(0), a);
+        loadExt(stIdx(i), b);
+        storeExt(stIdx(0), b);
+        storeExt(stIdx(i), a);
+        return Flow::Next;
+    }
+    // Unary: FCHS/FABS/FSQRT.
+    if (m == ZYDIS_MNEMONIC_FCHS || m == ZYDIS_MNEMONIC_FABS ||
+        m == ZYDIS_MNEMONIC_FSQRT) {
+        extFloat80_t v;
+        loadExt(stIdx(0), v);
+        if (m == ZYDIS_MNEMONIC_FCHS) v.signExp ^= 0x8000u;
+        else if (m == ZYDIS_MNEMONIC_FABS) v.signExp &= 0x7FFFu;
+        else v = extF80_sqrt(v);
+        storeExt(stIdx(0), v);
+        return Flow::Next;
+    }
+    // Binary arithmetic: FADD/FSUB/FMUL/FDIV (ST(0) op ST(i) or mem).
+    {
+        extFloat80_t (*fn)(extFloat80_t, extFloat80_t) = nullptr;
+        bool sub = false;
+        bool mul = false;
+        bool div = false;
+        if (m == ZYDIS_MNEMONIC_FADD || m == ZYDIS_MNEMONIC_FADDP) fn = extF80_add;
+        else if (m == ZYDIS_MNEMONIC_FSUB || m == ZYDIS_MNEMONIC_FSUBP) { fn = extF80_sub; sub = true; }
+        else if (m == ZYDIS_MNEMONIC_FMUL || m == ZYDIS_MNEMONIC_FMULP) { fn = extF80_mul; mul = true; }
+        else if (m == ZYDIS_MNEMONIC_FDIV || m == ZYDIS_MNEMONIC_FDIVP) { fn = extF80_div; div = true; }
+        (void)sub; (void)mul; (void)div;
+        if (fn != nullptr) {
+            extFloat80_t a;
+            loadExt(stIdx(0), a);
+            extFloat80_t b;
+            if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                const unsigned i = static_cast<unsigned>(ops[1].reg.value - ZYDIS_REGISTER_ST0);
+                loadExt(stIdx(i), b);
+                // FADDP/FSUBP/... ST(i),ST(0): ST(i)=ST(i) op ST(0); pop.
+                const bool popForm = (m == ZYDIS_MNEMONIC_FADDP || m == ZYDIS_MNEMONIC_FSUBP ||
+                                      m == ZYDIS_MNEMONIC_FMULP || m == ZYDIS_MNEMONIC_FDIVP);
+                if (popForm) {
+                    extFloat80_t r = fn(b, a);
+                    storeExt(stIdx(i), r);
+                    pop();
+                } else {
+                    extFloat80_t r = fn(a, b);
+                    storeExt(stIdx(0), r);
+                }
+            } else {
+                Loc l;
+                if (!locate(ops[1], l)) return Flow::Fail;
+                if (l.kind != Loc::Kind::Mem) return Flow::Fail;
+                uint8_t buf[10];
+                if (!readMem(l.addr, buf, 10)) { memFault(l.addr); return Flow::Fail; }
+                b.signExp = static_cast<uint16_t>(buf[8] | (buf[9] << 8));
+                uint64_t sig = 0;
+                for (int i = 7; i >= 0; --i) sig = (sig << 8) | buf[i];
+                b.significand = sig;
+                extFloat80_t r = fn(a, b);
+                storeExt(stIdx(0), r);
+            }
+            return Flow::Next;
+        }
+    }
+    return Flow::Fail;
 }
 
 Executor::Flow Executor::execSse(ZydisMnemonic m) {
