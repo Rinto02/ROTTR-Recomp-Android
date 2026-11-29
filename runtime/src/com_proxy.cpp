@@ -20,7 +20,13 @@ namespace {
 constexpr uint64_t kProxyVtable = 0;
 constexpr uint64_t kProxyHostObject = 8;
 constexpr uint64_t kProxyRefCount = 16;
+constexpr uint64_t kProxyIfaceId = 20;
 constexpr uint64_t kProxySize = 24;
+constexpr uint32_t kUnknownIfaceId = 0xffffffffu;
+constexpr uint8_t kIidUnknown[16] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46
+};
 
 extern "C" uint64_t rottr_call_aapcs64(
     void* function, const uint64_t* gpArgs, const uint64_t* fpArgs,
@@ -31,7 +37,9 @@ bool g_init = false;
 std::vector<uint64_t> g_thunkAddr;  // per kComMethodTable index
 std::unordered_map<uint32_t, std::vector<uint32_t>> g_ifaceSlots;  // ifaceId -> slot->methodIndex
 std::unordered_map<uint64_t, uint64_t> g_proxyToHost;
-std::unordered_map<uint64_t, uint64_t> g_hostToProxy;
+std::unordered_map<uint64_t, uint64_t> g_hostToProxy;  // canonical IUnknown identity
+std::unordered_map<uint64_t, std::unordered_map<uint32_t, uint64_t>>
+    g_hostIfaceToProxy;
 
 uint32_t ifaceIdForName(const std::string& name) {
     for (uint32_t i = 0; i < kComIfaceCount; ++i) {
@@ -48,6 +56,30 @@ bool guestWrite(uint64_t addr, const void* src, size_t n) {
 bool guestRead(uint64_t addr, void* dst, size_t n) {
     return rottr_guest_read(rottr_guest_default_mem(),
                             static_cast<uintptr_t>(addr), dst, n) == 0;
+}
+
+uint32_t ifaceIdForIid(uint64_t iidAddress) {
+    uint8_t iid[16] = {};
+    if (!guestRead(iidAddress, iid, sizeof(iid))) return kUnknownIfaceId;
+    if (std::memcmp(iid, kIidUnknown, sizeof(iid)) == 0)
+        return kUnknownIfaceId;
+    for (size_t i = 0; i < kComIfaceIidCount; ++i) {
+        if (std::memcmp(iid, kComIfaceIids[i].bytes, sizeof(iid)) == 0)
+            return ifaceIdForName(kComIfaceIids[i].iface);
+    }
+    return kUnknownIfaceId;
+}
+
+void releaseHostInterface(uint64_t hostObject) {
+    if (hostObject == 0) return;
+    void** hostVtable = *reinterpret_cast<void***>(hostObject);
+    if (hostVtable == nullptr || hostVtable[2] == nullptr) return;
+    std::array<uint64_t, 8> gpArgs{};
+    std::array<uint64_t, 8> fpArgs{};
+    std::array<uint64_t, 1> stackArgs{};
+    gpArgs[0] = hostObject;
+    rottr_call_aapcs64(hostVtable[2], gpArgs.data(), fpArgs.data(),
+                       stackArgs.data(), 0);
 }
 
 void buildIfaceSlots() {
@@ -122,6 +154,18 @@ uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId) {
     auto it = g_ifaceSlots.find(ifaceId);
     if (it == g_ifaceSlots.end() || hostObj == nullptr) return 0;
     const std::vector<uint32_t>& slots = it->second;
+    const uint64_t host = reinterpret_cast<uint64_t>(hostObj);
+    auto& byInterface = g_hostIfaceToProxy[host];
+    const auto existing = byInterface.find(ifaceId);
+    if (existing != byInterface.end()) {
+        uint32_t refs = 0;
+        if (!guestRead(existing->second + kProxyRefCount, &refs, sizeof(refs)))
+            return 0;
+        ++refs;
+        if (!guestWrite(existing->second + kProxyRefCount, &refs, sizeof(refs)))
+            return 0;
+        return existing->second;
+    }
     const uint64_t vtblBytes = slots.size() * sizeof(uint64_t);
     void* vtbl = rottr_VirtualAlloc(
         nullptr, vtblBytes, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
@@ -144,13 +188,19 @@ uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId) {
     }
     const uint64_t p = reinterpret_cast<uint64_t>(proxy);
     uint64_t vtblAddr = reinterpret_cast<uint64_t>(vtbl);
-    uint64_t host = reinterpret_cast<uint64_t>(hostObj);
     uint32_t ref = 1;
-    guestWrite(p + kProxyVtable, &vtblAddr, sizeof(vtblAddr));
-    guestWrite(p + kProxyHostObject, &host, sizeof(host));
-    guestWrite(p + kProxyRefCount, &ref, sizeof(ref));
+    if (!guestWrite(p + kProxyVtable, &vtblAddr, sizeof(vtblAddr)) ||
+        !guestWrite(p + kProxyHostObject, &host, sizeof(host)) ||
+        !guestWrite(p + kProxyRefCount, &ref, sizeof(ref)) ||
+        !guestWrite(p + kProxyIfaceId, &ifaceId, sizeof(ifaceId))) {
+        rottr_VirtualFree(proxy, 0, ROTTR_MEM_RELEASE);
+        rottr_VirtualFree(vtbl, 0, ROTTR_MEM_RELEASE);
+        return 0;
+    }
     g_proxyToHost[p] = host;
-    g_hostToProxy[host] = p;
+    byInterface[ifaceId] = p;
+    if (g_hostToProxy.find(host) == g_hostToProxy.end())
+        g_hostToProxy[host] = p;
     return p;
 }
 
@@ -197,14 +247,90 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
     };
     const std::array<uint64_t, 4> xmmArgs = {xmm0, xmm1, xmm2, xmm3};
     uint64_t result = 0;
+    if (slot == 0) {  // QueryInterface
+        const uint64_t nullInterface = 0;
+        if (r1 == 0 || r2 == 0) return 0x80070057u;  // E_INVALIDARG
+        if (!guestWrite(r2, &nullInterface, sizeof(nullInterface)))
+            return 0x80004005u;  // E_FAIL
+
+        uint8_t requestedIid[16] = {};
+        if (!guestRead(r1, requestedIid, sizeof(requestedIid)))
+            return 0x80004002u;  // E_NOINTERFACE
+        const bool requestUnknown =
+            std::memcmp(requestedIid, kIidUnknown, sizeof(requestedIid)) == 0;
+        const uint32_t requestedIfaceId = requestUnknown
+            ? kUnknownIfaceId : ifaceIdForIid(r1);
+        if (requestedIfaceId == kUnknownIfaceId && !requestUnknown)
+            return 0x80004002u;  // E_NOINTERFACE
+        if (!callAapcs64Method(vtbl[slot], kComMethodTable[methodIndex],
+                               host, win64Args, xmmArgs, result))
+            return 0x80004005u;  // E_FAIL
+        if (static_cast<int32_t>(result) < 0) {
+            guestWrite(r2, &nullInterface, sizeof(nullInterface));
+            return result;
+        }
+
+        uint64_t queriedHost = 0;
+        if (!guestRead(r2, &queriedHost, sizeof(queriedHost)) ||
+            queriedHost == 0)
+            return 0x80004002u;  // E_NOINTERFACE
+
+        uint64_t queriedProxy = 0;
+        if (requestUnknown) {
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                const auto canonical = g_hostToProxy.find(queriedHost);
+                if (canonical != g_hostToProxy.end()) {
+                    uint32_t refs = 0;
+                    if (guestRead(canonical->second + kProxyRefCount,
+                                  &refs, sizeof(refs))) {
+                        ++refs;
+                        if (guestWrite(canonical->second + kProxyRefCount,
+                                       &refs, sizeof(refs)))
+                            queriedProxy = canonical->second;
+                    }
+                }
+            }
+            if (queriedProxy == 0)
+                queriedProxy = com_proxy_create(
+                    reinterpret_cast<void*>(queriedHost), ifaceId);
+        } else {
+            queriedProxy = com_proxy_create(
+                reinterpret_cast<void*>(queriedHost), requestedIfaceId);
+        }
+        if (queriedProxy == 0) {
+            releaseHostInterface(queriedHost);
+            guestWrite(r2, &nullInterface, sizeof(nullInterface));
+            return 0x80004005u;  // E_FAIL
+        }
+        if (!guestWrite(r2, &queriedProxy, sizeof(queriedProxy)))
+            return 0x80004005u;  // E_FAIL
+        return result;
+    }
+
     if (!callAapcs64Method(vtbl[slot], kComMethodTable[methodIndex],
                            host, win64Args, xmmArgs, result))
         return 0x80004005u;  // E_FAIL
 
     if (slot == 2 && result == 0) {
+        uint32_t proxyIfaceId = kUnknownIfaceId;
+        guestRead(thisPtr + kProxyIfaceId, &proxyIfaceId,
+                  sizeof(proxyIfaceId));
         std::lock_guard<std::mutex> lk(g_mu);
         g_proxyToHost.erase(thisPtr);
-        g_hostToProxy.erase(host);
+        auto hostInterfaces = g_hostIfaceToProxy.find(host);
+        if (hostInterfaces != g_hostIfaceToProxy.end()) {
+            const auto iface = hostInterfaces->second.find(proxyIfaceId);
+            if (iface != hostInterfaces->second.end() &&
+                iface->second == thisPtr)
+                hostInterfaces->second.erase(iface);
+            if (hostInterfaces->second.empty()) {
+                g_hostIfaceToProxy.erase(hostInterfaces);
+                g_hostToProxy.erase(host);
+            } else if (g_hostToProxy[host] == thisPtr) {
+                g_hostToProxy[host] = hostInterfaces->second.begin()->second;
+            }
+        }
         rottr_VirtualFree(reinterpret_cast<void*>(thisPtr), 0,
                           ROTTR_MEM_RELEASE);
     }
