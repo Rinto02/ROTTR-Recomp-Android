@@ -75,8 +75,19 @@ extern "C" uint64_t host_BCryptCloseAlgorithmProvider(uint64_t, uint64_t, uint64
                                                       uint64_t, uint64_t) {
     return 0;
 }
-extern "C" uint64_t host_BCryptGenRandom(uint64_t, uint64_t, uint64_t, uint64_t,
-                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+extern "C" uint64_t host_BCryptGenRandom(uint64_t, uint64_t, uint64_t buffer,
+                                         uint64_t length, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    // K4.3: BCryptGenRandom must fill the buffer with cryptographic randomness
+    // or fail. Read from /dev/urandom; never report success without writing.
+    if (buffer == 0 || length == 0) return fail(0xC000000D);  // STATUS_INVALID_PARAMETER
+    uint8_t* dst = reinterpret_cast<uint8_t*>(buffer);
+    size_t remaining = static_cast<size_t>(length);
+    FILE* urandom = std::fopen("/dev/urandom", "rb");
+    if (urandom == nullptr) return fail(0xC000006A);  // STATUS_INSUFFICIENT_RESOURCES
+    size_t read = std::fread(dst, 1, remaining, urandom);
+    std::fclose(urandom);
+    if (read != remaining) return fail(0xC000006A);
     return 0;  // STATUS_SUCCESS
 }
 extern "C" uint64_t host_BCryptCreateHash(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -150,7 +161,8 @@ extern "C" uint64_t host_CryptStringToBinaryW(uint64_t, uint64_t, uint64_t, uint
 }
 extern "C" uint64_t host_WinVerifyTrust(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+    // K4.3: WinVerifyTrust must never report trust without verifying it.
+    return fail(0x800B0004);  // TRUST_E_NOSIGNATURE
 }
 extern "C" uint64_t host_CryptRetrieveObjectByUrl(uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
