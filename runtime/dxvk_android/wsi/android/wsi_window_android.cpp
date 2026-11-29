@@ -31,20 +31,11 @@ namespace dxvk::wsi {
           DxvkWindowState* pState,
           uint32_t         width,
           uint32_t         weight) {
-    // The ANativeWindow size is owned by the Android window manager; a guest
-    // resize is a no-op and the next frame simply uses the new surface size.
-  }
-
-  void AndroidWsiDriver::saveWindowState(
-          HWND             hWindow,
-          DxvkWindowState* pState,
-          bool             saveStyle) {
-  }
-
-  void AndroidWsiDriver::restoreWindowState(
-          HWND             hWindow,
-          DxvkWindowState* pState,
-          bool             restoreCoordinates) {
+    (void)hWindow;
+    (void)pState;
+    (void)width;
+    (void)weight;
+    // Android owns the surface dimensions; DXVK observes them through WSI.
   }
 
   bool AndroidWsiDriver::setWindowMode(
@@ -52,6 +43,10 @@ namespace dxvk::wsi {
           HWND             hWindow,
           DxvkWindowState* pState,
     const WsiMode&         mode) {
+    (void)hMonitor;
+    (void)hWindow;
+    (void)pState;
+    (void)mode;
     // Android always presents windowed; the requested mode is accepted.
     return true;
   }
@@ -61,12 +56,20 @@ namespace dxvk::wsi {
           HWND             hWindow,
           DxvkWindowState* pState,
           bool             modeSwitch) {
+    (void)hMonitor;
+    (void)hWindow;
+    (void)pState;
+    (void)modeSwitch;
     return true;
   }
 
   bool AndroidWsiDriver::leaveFullscreenMode(
           HWND             hWindow,
-          DxvkWindowState* pState) {
+          DxvkWindowState* pState,
+          bool             restoreCoordinates) {
+    (void)hWindow;
+    (void)pState;
+    (void)restoreCoordinates;
     return true;
   }
 
@@ -75,18 +78,20 @@ namespace dxvk::wsi {
   }
 
   HMONITOR AndroidWsiDriver::getWindowMonitor(HWND hWindow) {
-    return getDefaultMonitor();
+    return isWindow(hWindow) ? getDefaultMonitor() : nullptr;
   }
 
   bool AndroidWsiDriver::isWindow(HWND hWindow) {
-    return hWindow != nullptr;
+    return hWindow != nullptr && rottr_wsi_android_window(hWindow) != nullptr;
   }
 
   bool AndroidWsiDriver::isMinimized(HWND hWindow) {
+    (void)hWindow;
     return false;
   }
 
   bool AndroidWsiDriver::isOccluded(HWND hWindow) {
+    (void)hWindow;
     return false;
   }
 
@@ -94,6 +99,9 @@ namespace dxvk::wsi {
           HMONITOR hMonitor,
           HWND     hWindow,
           bool     forceTopmost) {
+    (void)hMonitor;
+    (void)hWindow;
+    (void)forceTopmost;
   }
 
   VkResult AndroidWsiDriver::createSurface(
@@ -101,6 +109,9 @@ namespace dxvk::wsi {
           PFN_vkGetInstanceProcAddr pfnVkGetInstanceProcAddr,
           VkInstance          instance,
           VkSurfaceKHR*       pSurface) {
+    if (pSurface == nullptr || pfnVkGetInstanceProcAddr == nullptr ||
+        instance == VK_NULL_HANDLE)
+      return VK_ERROR_INITIALIZATION_FAILED;
     ANativeWindow* window = rottr_wsi_android_window(hWindow);
     if (window == nullptr)
       return VK_ERROR_SURFACE_LOST_KHR;

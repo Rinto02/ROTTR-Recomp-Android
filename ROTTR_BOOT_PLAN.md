@@ -400,7 +400,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | F3 | PARTIAL | R0.2 | Generic COM QueryInterface forwards to the host, rejects IIDs without generated interface metadata, wraps returned interfaces with matching per-interface vtables, and preserves canonical IUnknown identity. Identity-mapped out/in-out pointers write directly into guest memory; proxy AddRef/Release counts and allocations are synchronized. MISSING: guest-implemented COM callbacks and complete D3D11 device/context dispatch. |
 | F4 | DONE-CODE | R0.2 | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
 | F5 | PARTIAL | R0.2 | D3D11CreateDevice/AndSwapChain call DXVK and wrap returned device/context/swap-chain objects; CreateDXGIFactory/1/2 call DXVK and wrap the requested factory interface. MISSING: Android WSI swap-chain presentation and complete device/context method forwarding. |
-| F6 | PARTIAL | R0.2 | DXGI object model complete in dxgi_behavior.cpp, but Present is a weak no-op and the DXVK DXGI Android WSI backend is never invoked. |
+| F6 | PARTIAL | F6.1.1 | Android WSI driver is registered in DXVK and resolves the active JNI ANativeWindow/display. Guest swapchain Present routing and surface lifetime/recreation remain incomplete. |
 | F7 | PARTIAL | R0.2 | Thunks cover all methods; dispatch handles ~12, rest E_FAIL. BC6H/BC7 decode return false. |
 | F8 | PARTIAL | R0.2 | VkPipelineCache load/save exist. MISSING: load-at-start/save-on-exit wiring, DXVK state cache, async compile worker pool. |
 | F9 | PARTIAL | R0.2 | No guest swapchain; rottr_dxgi_present weak no-op; no render-scale/letterbox; no surface destroy/recreate. |

@@ -53,6 +53,7 @@ void log_line(bool isError, const char* message) {
 }
 
 ANativeWindow* g_window = nullptr;
+std::mutex g_wsiWindowMutex;
 std::unique_ptr<rottr::VulkanRenderer> g_renderer;
 std::thread g_thread;
 std::atomic<bool> g_running{false};
@@ -157,15 +158,26 @@ void stop_rendering() {
     g_vulkanReady.store(false);
     rottr::updateBootReportVulkanState(false, g_reportedFrames.load());
     g_renderer.reset();  // destroys Vulkan objects before the window is released
-    if (g_window != nullptr) {
-        ANativeWindow_release(g_window);
-        g_window = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+        if (g_window != nullptr) {
+            ANativeWindow_release(g_window);
+            g_window = nullptr;
+        }
     }
     if (wasRunning) LOGI("Vulkan renderer stopped");
 }
 
 bool start_rendering(ANativeWindow* window) {
-    g_window = window;  // takes over the caller's reference
+    if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0) {
+        LOGE("Could not select DXVK Android WSI driver");
+        ANativeWindow_release(window);
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+        g_window = window;  // takes over the caller's reference
+    }
     LOGI("Starting Vulkan renderer: initial window=%dx%d format=%d",
          ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
          ANativeWindow_getFormat(window));
@@ -614,6 +626,29 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
 }
 
 }  // namespace
+
+// DXVK Native Android WSI bridge. Guest HWNDs are synthetic process-local
+// handles; the game's single window is backed by the active Java Surface.
+extern "C" ANativeWindow* rottr_wsi_android_window(void* hwnd) {
+    if (hwnd == nullptr) return nullptr;
+    std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+    return g_window;
+}
+
+extern "C" bool rottr_wsi_android_display(uint32_t* width, uint32_t* height,
+                                          uint32_t* refreshNum,
+                                          uint32_t* refreshDen) {
+    std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
+    if (g_window == nullptr) return false;
+    const int32_t nativeWidth = ANativeWindow_getWidth(g_window);
+    const int32_t nativeHeight = ANativeWindow_getHeight(g_window);
+    if (nativeWidth <= 0 || nativeHeight <= 0) return false;
+    if (width != nullptr) *width = static_cast<uint32_t>(nativeWidth);
+    if (height != nullptr) *height = static_cast<uint32_t>(nativeHeight);
+    if (refreshNum != nullptr) *refreshNum = 60;
+    if (refreshDen != nullptr) *refreshDen = 1;
+    return true;
+}
 
 extern "C" {
 
