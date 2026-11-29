@@ -15,7 +15,7 @@ import android.widget.TextView;
 public final class BootScreen extends FrameLayout implements SurfaceHolder.Callback {
     private final TextView report;
     private final SurfaceView surfaceView;
-    private final ScrollView reportScroll;
+    private ScrollView reportScroll;
     private final StringBuilder lines = new StringBuilder();
     private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
     private TextView performance;
