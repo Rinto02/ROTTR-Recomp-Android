@@ -864,6 +864,7 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
                                       uint64_t flags, uint64_t threadIdPtr,
                                       uint64_t, uint64_t) {
     (void)sa; (void)stackSize; (void)flags; (void)threadIdPtr;
+    if (isExitRequested() || x64ExecutionStopRequested()) return 0;
     uint64_t h = allocHandle(5); // thread handle
     ThreadInfo* info = new ThreadInfo{startAddr, param};
     pthread_t t;
@@ -875,6 +876,25 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
     g_threads.emplace(h, t);
     return h;
 }
+bool joinGuestThreads() {
+    std::map<uint64_t, pthread_t> pending;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        pending.swap(g_threads);
+    }
+    bool joined = true;
+    for (const auto& thread : pending) {
+        if (pthread_equal(thread.second, pthread_self())) {
+            pthread_detach(thread.second);
+            joined = false;
+            continue;
+        }
+        if (pthread_join(thread.second, nullptr) != 0)
+            joined = false;
+    }
+    return joined;
+}
+
 extern "C" uint64_t host_ExitThread(uint64_t exitCode, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)exitCode;
