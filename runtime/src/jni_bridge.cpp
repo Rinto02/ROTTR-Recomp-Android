@@ -409,6 +409,12 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* commandLineAnsi = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
     void* threadStartStub = allocate_guest_region(state, kPageSize);
+    // K2.2: KUSER_SHARED_DATA page (guest-side system shared data). Allocate a
+    // committed page and fill the fields guest code commonly reads (tick count,
+    // version, processor features). The real Windows address 0x7FFE0000 cannot
+    // be used because the guest reservation base is chosen by mmap; the address
+    // below is the actual guest virtual address of the page.
+    void* kuserSharedData = allocate_guest_region(state, kPageSize);
     const size_t loaderDataSize = state.modules->pebLoaderDataSize();
     void* loaderData = loaderDataSize == 0 ? nullptr :
             allocate_guest_region(state, loaderDataSize);
@@ -417,7 +423,8 @@ std::string attempt_guest_startup(GuestImageState& state,
         imagePathWide == nullptr || currentDirectoryWide == nullptr ||
         commandLineWide == nullptr ||
         commandLineAnsi == nullptr || environment == nullptr ||
-        threadStartStub == nullptr || loaderData == nullptr) {
+        threadStartStub == nullptr || kuserSharedData == nullptr ||
+        loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail =
                 "Could not allocate the guest stack, PEB/TEB, TLS vector, or loader data.";
@@ -437,6 +444,8 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t commandLineAnsiAddress =
             reinterpret_cast<uintptr_t>(commandLineAnsi);
     const uint64_t environmentAddress = reinterpret_cast<uintptr_t>(environment);
+    const uint64_t kuserSharedDataAddress =
+            reinterpret_cast<uintptr_t>(kuserSharedData);
     const uint64_t loaderDataAddress = reinterpret_cast<uintptr_t>(loaderData);
     if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
                           &tebAddress, sizeof(tebAddress)) != 0 ||
@@ -543,6 +552,54 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail = "Could not initialize guest TEB stack bounds.";
         return "Guest process startup failed: could not initialize TEB stack bounds.\n";
+    }
+    // K2.2: KUSER_SHARED_DATA - fill fields guest code commonly reads.
+    {
+        uint32_t tickCountLow = static_cast<uint32_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+        uint32_t tickCountMultiplier = 1;
+        uint64_t interruptTime = 0;
+        uint64_t systemTime = 0;
+        uint32_t timeZoneBias = 0;
+        uint16_t imageNumber = 0;
+        uint16_t processorArchitecture = 9;  // PROCESSOR_ARCHITECTURE_AMD64
+        uint16_t processorLevel = 6;
+        uint16_t processorRevision = 0x6300;
+        uint8_t processorFeatures[64] = {0};
+        processorFeatures[0] = 1;  // PF_FLOATING_POINT_EMULATED (not set)
+        processorFeatures[1] = 1;  // PF_COMPARE_EXCHANGE_DOUBLE
+        uint32_t majorVersion = 10;
+        uint32_t minorVersion = 0;
+        uint32_t buildNumber = 19045;
+        uint32_t csdVersion = 0;
+        uint32_t platformId = 2;  // VER_PLATFORM_WIN32_NT
+
+        auto writeField = [&](uint64_t offset, const void* data, size_t size) {
+            return rottr_guest_write(state.memory.get(),
+                                     kuserSharedDataAddress + offset,
+                                     data, size) == 0;
+        };
+        if (!writeField(0x000, &tickCountLow, sizeof(tickCountLow)) ||
+            !writeField(0x004, &tickCountMultiplier, sizeof(tickCountMultiplier)) ||
+            !writeField(0x008, &interruptTime, sizeof(interruptTime)) ||
+            !writeField(0x010, &systemTime, sizeof(systemTime)) ||
+            !writeField(0x020, &timeZoneBias, sizeof(timeZoneBias)) ||
+            !writeField(0x02C, &imageNumber, sizeof(imageNumber)) ||
+            !writeField(0x02E, &processorArchitecture, sizeof(processorArchitecture)) ||
+            !writeField(0x030, &processorLevel, sizeof(processorLevel)) ||
+            !writeField(0x032, &processorRevision, sizeof(processorRevision)) ||
+            !writeField(0x034, processorFeatures, sizeof(processorFeatures)) ||
+            !writeField(0x074, &majorVersion, sizeof(majorVersion)) ||
+            !writeField(0x078, &minorVersion, sizeof(minorVersion)) ||
+            !writeField(0x07C, &buildNumber, sizeof(buildNumber)) ||
+            !writeField(0x080, &csdVersion, sizeof(csdVersion)) ||
+            !writeField(0x084, &platformId, sizeof(platformId))) {
+            reportData.stopReason = "guest_process_setup_failed";
+            reportData.detail = "Could not initialize KUSER_SHARED_DATA.";
+            return "Guest process startup failed: could not initialize KUSER_SHARED_DATA.\n";
+        }
     }
     // C7: publish the process environment and the guest command-line buffers.
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
