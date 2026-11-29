@@ -1051,6 +1051,113 @@ extern "C" uint64_t host_SleepEx(uint64_t ms, uint64_t alertable,
     }
     return apcsRan ? 0xc0ULL : 0; // WAIT_IO_COMPLETION
 }
+// ---- K3.4: fibers ----
+// Lightweight user-mode scheduling.  The execution backend cannot switch native
+// stacks, so SwitchToFiber is logged UNIMPL; fiber objects, creation, deletion
+// and data access are real.
+struct Fiber {
+    uint64_t handle = 0;
+    uint64_t startAddr = 0;
+    uint64_t param = 0;
+    uint64_t data = 0;   // GetFiberData()
+    uint64_t stack = 0;  // guest stack address, 0 = converted thread
+    uint64_t stackSize = 0;
+    bool threadFiber = false;
+};
+std::map<uint64_t, std::shared_ptr<Fiber>> g_fibers;
+std::mutex g_fibersMutex;
+uint64_t g_nextFiberHandle = 0x5000000000000000ULL;  // distinct from port handles
+thread_local uint64_t g_currentFiber = 0;
+thread_local bool g_isThreadAFiber = false;
+
+extern "C" uint64_t host_ConvertThreadToFiber(uint64_t param, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t) {
+    if (g_isThreadAFiber) {
+        host_SetLastError(131, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ALREADY_ASSIGNED
+        return 0;
+    }
+    const uint64_t handle = g_nextFiberHandle += 4;
+    auto fiber = std::make_shared<Fiber>();
+    fiber->handle = handle;
+    fiber->param = param;
+    fiber->data = param;
+    fiber->threadFiber = true;
+    {
+        std::lock_guard<std::mutex> lock(g_fibersMutex);
+        g_fibers[handle] = fiber;
+    }
+    g_isThreadAFiber = true;
+    g_currentFiber = handle;
+    return handle;
+}
+
+extern "C" uint64_t host_CreateFiber(uint64_t stackSize, uint64_t startAddr,
+                                     uint64_t param, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    const uint64_t handle = g_nextFiberHandle += 4;
+    auto fiber = std::make_shared<Fiber>();
+    fiber->handle = handle;
+    fiber->startAddr = startAddr;
+    fiber->param = param;
+    fiber->data = param;
+    fiber->stackSize = stackSize != 0 ? stackSize : (1U << 20U);
+    void* stack = rottr_VirtualAlloc(nullptr, fiber->stackSize,
+                                     ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                     ROTTR_PAGE_READWRITE);
+    if (stack == nullptr) return 0;
+    fiber->stack = reinterpret_cast<uint64_t>(stack);
+    {
+        std::lock_guard<std::mutex> lock(g_fibersMutex);
+        g_fibers[handle] = fiber;
+    }
+    return handle;
+}
+
+extern "C" uint64_t host_DeleteFiber(uint64_t fiber, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    std::shared_ptr<Fiber> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_fibersMutex);
+        auto it = g_fibers.find(fiber);
+        if (it == g_fibers.end()) return 0;
+        entry = it->second;
+        g_fibers.erase(it);
+    }
+    if (entry->stack != 0)
+        rottr_VirtualFree(reinterpret_cast<void*>(entry->stack), 0,
+                          ROTTR_MEM_RELEASE);
+    return 1;
+}
+
+extern "C" uint64_t host_GetFiberData(uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    if (!g_isThreadAFiber || g_currentFiber == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_fibersMutex);
+    auto it = g_fibers.find(g_currentFiber);
+    if (it == g_fibers.end()) return 0;
+    return it->second->data;
+}
+
+extern "C" uint64_t host_IsThreadAFiber(uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    return g_isThreadAFiber ? 1 : 0;
+}
+
+extern "C" uint64_t host_SwitchToFiber(uint64_t fiber, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    // True fiber context switching requires stack-switching support that the
+    // x64 execution backend does not provide.  Log and return rather than
+    // silently pretending the switch happened.
+    fprintf(stderr, "UNIMPL kernel32.dll!SwitchToFiber\n");
+    (void)fiber;
+    return 0;
+}
 extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(getpid());
@@ -4416,6 +4523,12 @@ void registerHostModules() {
         {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
+        {"ConvertThreadToFiber", reinterpret_cast<uint64_t>(&host_ConvertThreadToFiber)},
+        {"CreateFiber", reinterpret_cast<uint64_t>(&host_CreateFiber)},
+        {"DeleteFiber", reinterpret_cast<uint64_t>(&host_DeleteFiber)},
+        {"GetFiberData", reinterpret_cast<uint64_t>(&host_GetFiberData)},
+        {"IsThreadAFiber", reinterpret_cast<uint64_t>(&host_IsThreadAFiber)},
+        {"SwitchToFiber", reinterpret_cast<uint64_t>(&host_SwitchToFiber)},
         {"GetExitCodeThread", reinterpret_cast<uint64_t>(&host_GetExitCodeThread)},
         {"GetExitCodeProcess", reinterpret_cast<uint64_t>(&host_GetExitCodeProcess)},
         {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},

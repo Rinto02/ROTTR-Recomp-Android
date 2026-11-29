@@ -226,9 +226,108 @@ extern "C" uint64_t host_GetActiveProcessorCount(uint64_t, uint64_t, uint64_t,
     return processors > 0 ? static_cast<uint64_t>(processors) : 1;
 }
 
-extern "C" uint64_t host_SetThreadAffinityMask(uint64_t, uint64_t, uint64_t,
+// ---- K3.4: processor topology ----
+// LogicalProcessorInformation reports one ProcessorCore entry per online CPU.
+// GROUP_AFFINITY layout: Mask(u64) | Group(u16) | Reserved(u16).
+extern "C" uint64_t host_GetLogicalProcessorInformation(
+        uint64_t buffer, uint64_t returnLengthPtr, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (returnLengthPtr == 0) return 0;
+    const long processors = sysconf(_SC_NPROCESSORS_ONLN);
+    const int n = processors > 0 ? processors : 1;
+    const size_t entrySize = 20;  // 4 relationship + 4 pad + 12 GROUP_AFFINITY
+    const size_t needed = static_cast<size_t>(n) * entrySize;
+    uint32_t capacity = 0;
+    std::memcpy(&capacity, reinterpret_cast<void*>(returnLengthPtr),
+                sizeof(capacity));
+    if (static_cast<size_t>(capacity) < needed) {
+        uint64_t need = needed;
+        std::memcpy(reinterpret_cast<void*>(returnLengthPtr), &need,
+                    sizeof(need));
+        return 0;  // ERROR_INSUFFICIENT_BUFFER
+    }
+    if (buffer != 0) {
+        for (int i = 0; i < n; ++i) {
+            uint8_t* p = reinterpret_cast<uint8_t*>(buffer) + i * entrySize;
+            const uint32_t rel = 0;  // ProcessorCore
+            const uint64_t mask = 1ULL << i;
+            const uint16_t group = 0;
+            const uint16_t reserved = 0;
+            std::memcpy(p, &rel, sizeof(rel));
+            p += 4;
+            std::memset(p, 0, 4);  // padding
+            p += 4;
+            std::memcpy(p, &mask, sizeof(mask));
+            p += 8;
+            std::memcpy(p, &group, sizeof(group));
+            p += 2;
+            std::memcpy(p, &reserved, sizeof(reserved));
+        }
+        std::memcpy(reinterpret_cast<void*>(returnLengthPtr), &needed,
+                    sizeof(needed));
+    } else {
+        std::memcpy(reinterpret_cast<void*>(returnLengthPtr), &needed,
+                    sizeof(needed));
+    }
+    return 1;
+}
+
+// Per-thread affinity mask.  Each entry maps a Windows thread handle to a
+// mask of processor bit indices (bit i set => CPU i allowed).  Defaults to all
+// online processors.
+namespace {
+std::map<uint64_t, uint64_t> g_threadAffinity;
+std::mutex g_threadAffinityMutex;
+uint64_t allProcessorsMask() {
+    const long count = sysconf(_SC_NPROCESSORS_ONLN);
+    const int n = count > 0 ? count : 1;
+    uint64_t mask = 0;
+    for (int i = 0; i < n && i < 64; ++i) mask |= (1ULL << i);
+    return mask;
+}
+uint64_t currentThreadHandle() { return static_cast<uint64_t>(pthread_self()); }
+}  // namespace
+
+uint64_t currentThreadHandleOrPseudo(uint64_t threadHandle) {
+    // Windows pseudo-handle -2 (GetCurrentThread()) or 0 => current native thread.
+    if (threadHandle == static_cast<uint64_t>(-2) || threadHandle == 0)
+        return currentThreadHandle();
+    return threadHandle;
+}
+
+extern "C" uint64_t host_SetThreadAffinityMask(uint64_t threadHandle,
+                                               uint64_t mask, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_threadAffinityMutex);
+    if (mask == 0) return 0;
+    const uint64_t h = currentThreadHandleOrPseudo(threadHandle);
+    const uint64_t previous = allProcessorsMask();
+    auto it = g_threadAffinity.find(h);
+    if (it != g_threadAffinity.end()) previous = it->second;
+    g_threadAffinity[h] = mask;
+    return previous;
+}
+extern "C" uint64_t host_GetThreadAffinityMask(uint64_t threadHandle,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t) {
+    std::lock_guard<std::mutex> lock(g_threadAffinityMutex);
+    const uint64_t h = currentThreadHandleOrPseudo(threadHandle);
+    auto it = g_threadAffinity.find(h);
+    if (it != g_threadAffinity.end()) return it->second;
+    return allProcessorsMask();
+}
+extern "C" uint64_t host_GetProcessAffinityMask(uint64_t processHandle,
+                                                uint64_t processMaskPtr,
+                                                uint64_t systemMaskPtr,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    const uint64_t systemMask = allProcessorsMask();
+    if (processMaskPtr != 0)
+        writeU64(reinterpret_cast<uint8_t*>(processMaskPtr), 0, systemMask);
+    if (systemMaskPtr != 0)
+        writeU64(reinterpret_cast<uint8_t*>(systemMaskPtr), 0, systemMask);
     return 1;
 }
 
@@ -265,6 +364,9 @@ void registerSystemHostModule() {
         {"GlobalMemoryStatusEx", reinterpret_cast<uint64_t>(&host_GlobalMemoryStatusEx)},
         {"IsProcessorFeaturePresent", reinterpret_cast<uint64_t>(&host_IsProcessorFeaturePresent)},
         {"GetActiveProcessorCount", reinterpret_cast<uint64_t>(&host_GetActiveProcessorCount)},
+        {"GetLogicalProcessorInformation", reinterpret_cast<uint64_t>(&host_GetLogicalProcessorInformation)},
+        {"GetProcessAffinityMask", reinterpret_cast<uint64_t>(&host_GetProcessAffinityMask)},
+        {"GetThreadAffinityMask", reinterpret_cast<uint64_t>(&host_GetThreadAffinityMask)},
         {"SetThreadAffinityMask", reinterpret_cast<uint64_t>(&host_SetThreadAffinityMask)},
         {"GetSystemPowerStatus", reinterpret_cast<uint64_t>(&host_GetSystemPowerStatus)},
     };
