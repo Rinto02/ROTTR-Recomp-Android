@@ -33,6 +33,11 @@ namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 
+// F6: DXGI object model (factory/adapter/output/swap-chain) lives in
+// dxgi_behavior.cpp; the factory vtable and creation are delegated to it.
+uint64_t rottr_dxgi_factory_vtable();
+uint64_t rottr_dxgi_create_factory(uint64_t out);
+
 namespace {
 
 constexpr uint32_t kS_OK = 0;
@@ -213,11 +218,7 @@ void ensureVtables() {
             reinterpret_cast<uint64_t>(&ctx_Draw),
             reinterpret_cast<uint64_t>(&ctx_DrawIndexed),
     });
-    g_factoryVtable = buildVtable({
-            reinterpret_cast<uint64_t>(&d3d_QueryInterface),
-            reinterpret_cast<uint64_t>(&d3d_AddRef),
-            reinterpret_cast<uint64_t>(&d3d_Release),
-    });
+    g_factoryVtable = rottr_dxgi_factory_vtable();
 }
 
 }  // namespace
@@ -303,10 +304,7 @@ extern "C" uint64_t host_CreateDXGIFactory(uint64_t, uint64_t out, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t) {
     ensureVtables();
-    auto object = std::make_shared<HostObject>();
-    const uint64_t self = allocObject(object, g_factoryVtable);
-    if (out != 0) gWrite(out, &self, sizeof(self));
-    return kS_OK;
+    return rottr_dxgi_create_factory(out);
 }
 extern "C" uint64_t host_CreateDXGIFactory1(uint64_t, uint64_t out, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
