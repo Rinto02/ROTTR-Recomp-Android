@@ -272,10 +272,10 @@ Goal: add per-guest XCR0 state; implement index-0 XGETBV and XSETBV with x87/SSE
 Files: runtime/include/rottr/guest.h (`rottr_cpu::xcr0`), runtime/src/guest.c (`rottr_cpu_reset`), runtime/src/x64_exec.cpp (`XGETBV`, `XSETBV`), runtime/src/census.cpp (`supportedMnemonic`).
 Done when: XGETBV returns the stored XCR0 and invalid indices, reserved bits, missing x87, or AVX without SSE stop as guest #GP faults.
 
-### B7.5.3.2 XSAVE/XRSTOR standard area — TODO
+### B7.5.3.2 XSAVE/XRSTOR standard area — DONE-CODE
 Goal: implement standard-format XSAVE/XRSTOR for x87, SSE XMM/MXCSR, and AVX YMM_Hi128 components with the 64-byte header and XSTATE_BV.
-Files: runtime/src/x64_exec.cpp, runtime/include/rottr/guest.h.
-Done when: requested enabled components save and restore from their architectural offsets and absent XSTATE_BV components restore to init state.
+Files: runtime/src/x64_exec.cpp (`Executor::execute`, XSAVE/XRSTOR dispatch), runtime/src/census.cpp (`supportedMnemonic`).
+Done when: requested enabled components save and restore from their architectural offsets and absent XSTATE_BV components restore to init state. The implementation uses the 512-byte legacy region, 64-byte header, and AVX component at offset 576; XCOMP_BV compacted format is rejected.
 
 ### B7.5.3.3 XSAVEOPT state optimization — TODO
 Goal: implement XSAVEOPT with the same architectural state/header result while avoiding writes for components known to be in init state.

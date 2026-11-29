@@ -2166,6 +2166,162 @@ Executor::Flow Executor::execute() {
             cpu_.xcr0 = value;
             return Flow::Next;
         }
+        case ZYDIS_MNEMONIC_XSAVE:
+        case ZYDIS_MNEMONIC_XRSTOR: {
+            Loc area;
+            if (in.operand_count_visible < 1 ||
+                !locate(cur_.operands[0], area) || area.kind != Loc::Kind::Mem)
+                return Flow::Fail;
+            if ((area.addr & 63U) != 0) {
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                    return Flow::Jumped;
+                stop_ = X64StopReason::InvalidCpuState;
+                faultAddress_ = start_;
+                return Flow::Fail;
+            }
+            constexpr uint64_t kXstateX87 = 1U;
+            constexpr uint64_t kXstateSse = 2U;
+            constexpr uint64_t kXstateAvx = 4U;
+            constexpr size_t kXstateHeaderOffset = 512;
+            constexpr size_t kXstateAvxOffset = 576;
+            const uint64_t requested =
+                ((static_cast<uint64_t>(static_cast<uint32_t>(cpu_.gpr[2])) << 32U) |
+                 static_cast<uint32_t>(cpu_.gpr[0])) & cpu_.xcr0 & 0x7ULL;
+            uint8_t header[64];
+            if (!readMem(area.addr + kXstateHeaderOffset, header, sizeof(header))) {
+                memFault(area.addr + kXstateHeaderOffset);
+                return Flow::Fail;
+            }
+            uint64_t stateBv = 0;
+            uint64_t compactBv = 0;
+            std::memcpy(&stateBv, header, sizeof(stateBv));
+            std::memcpy(&compactBv, header + 8, sizeof(compactBv));
+            if (in.mnemonic == ZYDIS_MNEMONIC_XSAVE) {
+                if ((requested & kXstateX87) != 0) {
+                    uint8_t legacy[160]{};
+                    std::memcpy(legacy, &cpu_.fcw, sizeof(cpu_.fcw));
+                    std::memcpy(legacy + 2, &cpu_.fsw, sizeof(cpu_.fsw));
+                    uint8_t abridgedTag = 0;
+                    for (unsigned physical = 0; physical < 8; ++physical) {
+                        const uint16_t tag = static_cast<uint16_t>(
+                            (cpu_.ftw >> (physical * 2U)) & 3U);
+                        if (tag != 3U) abridgedTag |= static_cast<uint8_t>(1U << physical);
+                    }
+                    legacy[4] = abridgedTag;
+                    std::memcpy(legacy + 6, &cpu_.fop, sizeof(cpu_.fop));
+                    std::memcpy(legacy + 8, &cpu_.fip, sizeof(cpu_.fip));
+                    std::memcpy(legacy + 16, &cpu_.fdp, sizeof(cpu_.fdp));
+                    const unsigned top = (cpu_.fsw >> 11U) & 7U;
+                    for (unsigned logical = 0; logical < 8; ++logical) {
+                        const unsigned physical = (top + logical) & 7U;
+                        std::memcpy(legacy + 32U + logical * 16U,
+                                    cpu_.st[physical], 10);
+                    }
+                    if (!writeMem(area.addr, legacy, 24) ||
+                        !writeMem(area.addr + 32, legacy + 32, 128)) {
+                        memFault(area.addr);
+                        return Flow::Fail;
+                    }
+                }
+                if ((requested & kXstateSse) != 0) {
+                    const uint32_t mxcsrMask = 0x0000FFBFU;
+                    if (!writeMem(area.addr + 24, &cpu_.mxcsr, sizeof(cpu_.mxcsr)) ||
+                        !writeMem(area.addr + 28, &mxcsrMask, sizeof(mxcsrMask)) ||
+                        !writeMem(area.addr + 160, cpu_.xmm, sizeof(cpu_.xmm))) {
+                        memFault(area.addr + 24);
+                        return Flow::Fail;
+                    }
+                }
+                if ((requested & kXstateAvx) != 0 &&
+                    !writeMem(area.addr + kXstateAvxOffset, cpu_.ymmHi, sizeof(cpu_.ymmHi))) {
+                    memFault(area.addr + kXstateAvxOffset);
+                    return Flow::Fail;
+                }
+                stateBv = (stateBv & ~requested) | requested;
+                std::memset(header, 0, sizeof(header));
+                std::memcpy(header, &stateBv, sizeof(stateBv));
+                if (!writeMem(area.addr + kXstateHeaderOffset, header, sizeof(header))) {
+                    memFault(area.addr + kXstateHeaderOffset);
+                    return Flow::Fail;
+                }
+                return Flow::Next;
+            }
+            if (compactBv != 0 || (stateBv & ~cpu_.xcr0) != 0) {
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                    return Flow::Jumped;
+                stop_ = X64StopReason::InvalidCpuState;
+                faultAddress_ = start_;
+                return Flow::Fail;
+            }
+            if ((requested & kXstateX87) != 0) {
+                if ((stateBv & kXstateX87) != 0) {
+                    uint8_t legacy[160];
+                    if (!readMem(area.addr, legacy, sizeof(legacy))) {
+                        memFault(area.addr);
+                        return Flow::Fail;
+                    }
+                    std::memcpy(&cpu_.fcw, legacy, sizeof(cpu_.fcw));
+                    std::memcpy(&cpu_.fsw, legacy + 2, sizeof(cpu_.fsw));
+                    std::memcpy(&cpu_.fop, legacy + 6, sizeof(cpu_.fop));
+                    std::memcpy(&cpu_.fip, legacy + 8, sizeof(cpu_.fip));
+                    std::memcpy(&cpu_.fdp, legacy + 16, sizeof(cpu_.fdp));
+                    const unsigned top = (cpu_.fsw >> 11U) & 7U;
+                    const uint8_t abridgedTag = legacy[4];
+                    cpu_.ftw = 0xFFFFU;
+                    for (unsigned logical = 0; logical < 8; ++logical) {
+                        const unsigned physical = (top + logical) & 7U;
+                        std::memcpy(cpu_.st[physical], legacy + 32U + logical * 16U, 10);
+                        if ((abridgedTag & (1U << physical)) != 0) {
+                            const uint16_t signExp = static_cast<uint16_t>(
+                                cpu_.st[physical][8] |
+                                (static_cast<uint16_t>(cpu_.st[physical][9]) << 8U));
+                            uint64_t significand = 0;
+                            for (int byte = 7; byte >= 0; --byte)
+                                significand = (significand << 8U) | cpu_.st[physical][byte];
+                            const uint16_t exponent = static_cast<uint16_t>(signExp & 0x7FFFU);
+                            const uint16_t tag = (exponent == 0 && significand == 0) ? 1U :
+                                ((exponent == 0 || exponent == 0x7FFFU ||
+                                  (significand & 0x8000000000000000ULL) == 0) ? 2U : 0U);
+                            const unsigned shift = physical * 2U;
+                            cpu_.ftw = static_cast<uint16_t>((cpu_.ftw & ~(3U << shift)) |
+                                                             (tag << shift));
+                        }
+                    }
+                } else {
+                    cpu_.fcw = 0x037F;
+                    cpu_.fsw = 0;
+                    cpu_.ftw = 0xFFFF;
+                    cpu_.fop = 0;
+                    cpu_.fip = 0;
+                    cpu_.fdp = 0;
+                    std::memset(cpu_.st, 0, sizeof(cpu_.st));
+                }
+            }
+            if ((requested & kXstateSse) != 0) {
+                if ((stateBv & kXstateSse) != 0) {
+                    if (!readMem(area.addr + 24, &cpu_.mxcsr, sizeof(cpu_.mxcsr)) ||
+                        !readMem(area.addr + 160, cpu_.xmm, sizeof(cpu_.xmm))) {
+                        memFault(area.addr + 24);
+                        return Flow::Fail;
+                    }
+                } else {
+                    cpu_.mxcsr = 0x1F80;
+                    std::memset(cpu_.xmm, 0, sizeof(cpu_.xmm));
+                }
+            }
+            if ((requested & kXstateAvx) != 0) {
+                if ((stateBv & kXstateAvx) != 0) {
+                    if (!readMem(area.addr + kXstateAvxOffset,
+                                 cpu_.ymmHi, sizeof(cpu_.ymmHi))) {
+                        memFault(area.addr + kXstateAvxOffset);
+                        return Flow::Fail;
+                    }
+                } else {
+                    std::memset(cpu_.ymmHi, 0, sizeof(cpu_.ymmHi));
+                }
+            }
+            return Flow::Next;
+        }
         case ZYDIS_MNEMONIC_MFENCE:
             std::atomic_thread_fence(std::memory_order_seq_cst);
             return Flow::Next;
