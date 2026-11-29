@@ -308,6 +308,11 @@ target_link_libraries(test_win32_registry PRIVATE rottr_core)
 target_compile_options(test_win32_registry PRIVATE -Wall -Wextra -Werror)
 add_test(NAME win32_registry COMMAND test_win32_registry)
 
+add_executable(test_win32_process tests/test_win32_process.cpp)
+target_link_libraries(test_win32_process PRIVATE rottr_core)
+target_compile_options(test_win32_process PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_process COMMAND test_win32_process)
+
 add_executable(test_win32_window tests/test_win32_window.cpp)
 target_link_libraries(test_win32_window PRIVATE rottr_core)
 target_compile_options(test_win32_window PRIVATE -Wall -Wextra -Werror)
