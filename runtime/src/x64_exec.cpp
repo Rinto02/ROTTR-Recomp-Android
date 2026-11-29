@@ -3,6 +3,7 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/boot_report.h"
+#include "rottr/exception_dispatch.h"
 #include "rottr/win32_host.h"
 #include "rottr/x64_decode.h"
 
@@ -2136,17 +2137,35 @@ Executor::Flow Executor::execute() {
             cpu_.gpr[2] = static_cast<uint32_t>(tsc >> 32U);
             return Flow::Next;
         }
-        case ZYDIS_MNEMONIC_XGETBV:
+        case ZYDIS_MNEMONIC_XGETBV: {
             if (static_cast<uint32_t>(cpu_.gpr[1]) != 0) {
-                // Invalid XCR index raises #GP.
-                stop_ = X64StopReason::InvalidMemory;
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                    return Flow::Jumped;
+                stop_ = X64StopReason::InvalidCpuState;
                 faultAddress_ = start_;
                 return Flow::Fail;
             }
-            // x87/SSE/AVX state is not implemented yet, so XCR0 advertises 0.
-            cpu_.gpr[0] = 0;
-            cpu_.gpr[2] = 0;
+            cpu_.gpr[0] = static_cast<uint32_t>(cpu_.xcr0);
+            cpu_.gpr[2] = static_cast<uint32_t>(cpu_.xcr0 >> 32U);
             return Flow::Next;
+        }
+        case ZYDIS_MNEMONIC_XSETBV: {
+            const uint32_t index = static_cast<uint32_t>(cpu_.gpr[1]);
+            const uint64_t value = (static_cast<uint64_t>(static_cast<uint32_t>(cpu_.gpr[2])) << 32U) |
+                                   static_cast<uint32_t>(cpu_.gpr[0]);
+            const bool invalid = index != 0 || (value & ~0x7ULL) != 0 ||
+                                 (value & 0x1ULL) == 0 ||
+                                 ((value & 0x4ULL) != 0 && (value & 0x2ULL) == 0);
+            if (invalid) {
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                    return Flow::Jumped;
+                stop_ = X64StopReason::InvalidCpuState;
+                faultAddress_ = start_;
+                return Flow::Fail;
+            }
+            cpu_.xcr0 = value;
+            return Flow::Next;
+        }
         case ZYDIS_MNEMONIC_MFENCE:
             std::atomic_thread_fence(std::memory_order_seq_cst);
             return Flow::Next;

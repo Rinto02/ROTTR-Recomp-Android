@@ -18,6 +18,7 @@ typedef struct {
     uint64_t fsBase;
     ROTTR_ALIGNAS_16 uint8_t xmm[16][16];
     uint32_t mxcsr;
+    uint64_t xcr0;      /* guest enabled xstate components (x87/SSE/AVX) */
     ROTTR_ALIGNAS_16 uint8_t ymmHi[16][16]; /* VEX.256 upper 128 bits */
     uint8_t st[8][10];   /* x87 ST0..ST7, 80-bit extended (extF80) */
     uint16_t fcw;        /* x87 control word */
