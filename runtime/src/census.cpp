@@ -262,7 +262,8 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "jp", "jpe", "jpo", "js", "jz", "lea", "leave", "loop", "loope", "loopne",
         "mov", "movsx", "movsxd", "movzx", "mul", "neg", "nop", "not", "or", "pop",
         "popfq", "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
-        "test", "xchg", "xor"
+        "test", "xchg", "xor",
+        "popcnt", "lzcnt", "tzcnt"
     };
     // B4.1 scalar float SSE/SSE2 arithmetic; B4.2 packed arithmetic + compares.
     static const std::unordered_set<std::string> supportedSse = {
