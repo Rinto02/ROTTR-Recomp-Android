@@ -768,14 +768,27 @@ std::mutex g_semaphoresMutex;
 struct ThreadInfo {
     uint64_t startAddr;
     uint64_t param;
+    uint64_t handle = 0;      // K3.4: thread handle, for exit-code bookkeeping
 };
 std::map<uint64_t, pthread_t> g_threads;
 std::mutex g_threadsMutex;
+// K3.4: exit codes of threads that already finished (handles stay valid until
+// the guest closes them). 259 = STILL_ACTIVE while the thread is running.
+constexpr uint32_t kStillActiveExitCode = 259;
+std::map<uint64_t, uint32_t> g_threadExitCodes;  // guarded by g_threadsMutex
+thread_local uint64_t g_currentThreadHandle = 0;
 // Thread handles whose pthread was already joined by a multi-wait probe; they
 // stay signaled until the guest closes the handle.
 std::set<uint64_t> g_joinedThreads;
 // Per-thread static TLS block allocations, released when the thread exits.
 thread_local std::vector<uint64_t> g_threadTlsAllocations;
+// K3.4: publish the final exit code of a thread. Called from the thread
+// trampoline when the guest start routine returns or setup fails.
+void recordThreadExitCode(uint64_t threadHandle, uint32_t exitCode) {
+    if (threadHandle == 0) return;
+    std::lock_guard<std::mutex> lock(g_threadsMutex);
+    g_threadExitCodes[threadHandle] = exitCode;
+}
 
 namespace {
 X64GuestMemory makeGuestMemoryView() {
@@ -797,7 +810,11 @@ static void* threadTrampoline(void* arg) {
     ThreadInfo* info = static_cast<ThreadInfo*>(arg);
     const uint64_t startAddr = info->startAddr;
     const uint64_t param = info->param;
+    const uint64_t threadHandle = info->handle;
     delete info;
+    // K3.4: mark this native thread as a guest thread so GetExitCodeThread,
+    // SuspendThread and friends can find it by its Windows handle.
+    g_currentThreadHandle = threadHandle;
 
     rottr_cpu cpu{};
     const X64GuestMemory guest = makeGuestMemoryView();
@@ -823,6 +840,7 @@ static void* threadTrampoline(void* arg) {
             rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
         if (stack != nullptr)
             rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+        recordThreadExitCode(threadHandle, 0);
         return nullptr;
     }
 
@@ -839,6 +857,7 @@ static void* threadTrampoline(void* arg) {
         rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
         rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
         rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+        recordThreadExitCode(threadHandle, 0);
         return nullptr;
     }
 
@@ -864,6 +883,9 @@ static void* threadTrampoline(void* arg) {
     rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
     rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
     rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+    // K3.4: thread ran to completion -> exit code 0 (or the process code when
+    // the run ended because the guest requested shutdown).
+    recordThreadExitCode(threadHandle, isExitRequested() ? getExitCode() : 0);
     return nullptr;
 }
 // ---- Thread-local last error ----
@@ -1010,6 +1032,7 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
 
     const uint64_t handle = allocHandle(5); // thread handle
     std::unique_ptr<ThreadInfo> ownedInfo(new ThreadInfo{startAddr, param});
+    ownedInfo->handle = handle;  // K3.4: trampoline records the exit code here
     auto threadEntry = g_threads.emplace(handle, pthread_t{});
     if (!threadEntry.second) return static_cast<uint64_t>(-1);
 
@@ -1044,7 +1067,8 @@ bool joinGuestThreads() {
 
 extern "C" uint64_t host_ExitThread(uint64_t exitCode, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)exitCode;
+    // K3.4: publish the requested exit code before the pthread goes away.
+    recordThreadExitCode(g_currentThreadHandle, static_cast<uint32_t>(exitCode));
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     rottr_cpu* cpu = activeGuestCpu();
     const X64GuestMemory* memory = activeGuestMemory();
@@ -1065,6 +1089,69 @@ extern "C" uint64_t host_GetCurrentProcess(uint64_t, uint64_t, uint64_t, uint64_
 extern "C" uint64_t host_GetCurrentThread(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(-2);
+}
+// K3.4: exit code of a guest thread. Returns the recorded code when the thread
+// finished, STILL_ACTIVE while it runs, and fails with ERROR_INVALID_HANDLE for
+// anything that is not a thread.
+static bool lookupThreadExitCode(uint64_t handle, uint32_t& code) {
+    if (handle == 0) return false;  // never a valid Windows handle
+    // Pseudo-handle (-2) or this thread's own handle: it is running right now
+    // unless the trampoline already published a final code.
+    if (handle == static_cast<uint64_t>(-2) || handle == g_currentThreadHandle) {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        auto it = g_threadExitCodes.find(g_currentThreadHandle);
+        if (g_currentThreadHandle != 0 && it != g_threadExitCodes.end()) {
+            code = it->second;
+            return true;
+        }
+        code = kStillActiveExitCode;
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(g_threadsMutex);
+    auto codeIt = g_threadExitCodes.find(handle);
+    if (codeIt != g_threadExitCodes.end()) {
+        code = codeIt->second;
+        return true;
+    }
+    // Tracked and still running, or joined (tombstone until CloseHandle).
+    if (g_threads.count(handle) != 0 || g_joinedThreads.count(handle) != 0) {
+        code = kStillActiveExitCode;
+        return true;
+    }
+    return false;
+}
+extern "C" uint64_t host_GetExitCodeThread(uint64_t handle, uint64_t exitCodePtr,
+                                           uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (exitCodePtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    uint32_t code = 0;
+    if (!lookupThreadExitCode(handle, code)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    *reinterpret_cast<uint32_t*>(exitCodePtr) = code;
+    return 1;
+}
+extern "C" uint64_t host_GetExitCodeProcess(uint64_t processHandle,
+                                            uint64_t exitCodePtr,
+                                            uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (exitCodePtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // Only the pseudo-handle of the current process is valid; anything else is
+    // a process this runtime cannot create (CreateProcess fails), so reject it.
+    if (processHandle != static_cast<uint64_t>(-1) && processHandle != 0) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    const uint32_t code = isExitRequested() ? getExitCode() : kStillActiveExitCode;
+    *reinterpret_cast<uint32_t*>(exitCodePtr) = code;
+    return 1;
 }
 extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -4028,6 +4115,8 @@ void registerHostModules() {
         {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
+        {"GetExitCodeThread", reinterpret_cast<uint64_t>(&host_GetExitCodeThread)},
+        {"GetExitCodeProcess", reinterpret_cast<uint64_t>(&host_GetExitCodeProcess)},
         {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
         {"GetCommandLineW", reinterpret_cast<uint64_t>(&host_GetCommandLineW)},
         {"GetModuleFileNameA", reinterpret_cast<uint64_t>(&host_GetModuleFileNameA)},
