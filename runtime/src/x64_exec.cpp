@@ -2951,7 +2951,6 @@ Executor::Flow Executor::execBmi(ZydisMnemonic m) {
         uint64_t s = 0;
         if (!load(src, s)) return Flow::Fail;
         const size_t size = src.size;
-        const unsigned bits = static_cast<unsigned>(size * 8U);
         const uint64_t mask = maskFor(size);
         s &= mask;
         count &= (size == 8 ? 63U : 31U);
@@ -3017,7 +3016,6 @@ Executor::Flow Executor::execBmi(ZydisMnemonic m) {
         const bool ofIn = (cpu_.rflags & kFlagOverflow) != 0;
         unsigned __int128 sum = (unsigned __int128)a + b + (ofIn ? 1ULL : 0ULL);
         const uint64_t r = static_cast<uint64_t>(sum) & mask;
-        const bool of = sum > mask; // overflow into carry? For ADOX, OF = carry out of MSB
         // Actually OF for ADOX = carry out of bit (size*8-1)
         const bool overflow = ((a ^ r) & (b ^ r) & sign) != 0; // addition overflow
         if (!store(dst, r)) return Flow::Fail;
@@ -3034,7 +3032,7 @@ Executor::Flow Executor::execBmi(ZydisMnemonic m) {
         const size_t size = src.size;
         const uint64_t width = size * 8U;
         uint64_t res = 0;
-        unsigned si = 0, mi = 0;
+        unsigned si = 0;
         for (unsigned i = 0; i < width; ++i) {
             if ((mk >> i) & 1ULL) {
                 if ((s >> si) & 1ULL) res |= (1ULL << i);
@@ -3170,7 +3168,7 @@ Executor::Flow Executor::execVex() {
         memcpy(out, b, 32);
         for (int j = 0; j < lanes; ++j) {
             if (pd) { double v = 0.0; memcpy(&v, b + j * 8, 8); v = std::sqrt(v); memcpy(out + j * 8, &v, 8); }
-            else { float v = 0.0f; memcpy(&v, b + j * 4, 4); v = std::sqrtf(v); memcpy(out + j * 4, &v, 4); }
+            else { float v = 0.0f; memcpy(&v, b + j * 4, 4); v = std::sqrt(v); memcpy(out + j * 4, &v, 4); }
         }
         if (!storeV(0, out, !y)) return Flow::Fail;
         return Flow::Next;
@@ -3341,7 +3339,7 @@ Executor::Flow Executor::execVex() {
                     else if (op == VOp::CmpGt) out[off] = (static_cast<int8_t>(av) > static_cast<int8_t>(bv)) ? 0xFFu : 0u;
                     else if (op == VOp::Sll) out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (av << count));
                     else if (op == VOp::Srl) out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (av >> count));
-                    else out[off] = static_cast<uint8_t>(count >= 8 ? (av < 0 ? 0xFF : 0) : (static_cast<int8_t>(av) >> count));
+                    else out[off] = static_cast<uint8_t>(count >= 8 ? (static_cast<int8_t>(av) < 0 ? 0xFF : 0) : (static_cast<int8_t>(av) >> count));
                 } else if (esz == 2) {
                     uint16_t av = 0;
                     uint16_t bv = 0;
@@ -3882,7 +3880,6 @@ Executor::Flow Executor::execVex() {
             else if (m == ZYDIS_MNEMONIC_VPSLLVQ || m == ZYDIS_MNEMONIC_VPSRLVQ) esz = 8;
             bool isSll = m == ZYDIS_MNEMONIC_VPSLLVW || m == ZYDIS_MNEMONIC_VPSLLVD || m == ZYDIS_MNEMONIC_VPSLLVQ;
             bool isSrl = m == ZYDIS_MNEMONIC_VPSRLVW || m == ZYDIS_MNEMONIC_VPSRLVD || m == ZYDIS_MNEMONIC_VPSRLVQ;
-            bool isSra = m == ZYDIS_MNEMONIC_VPSRAVW || m == ZYDIS_MNEMONIC_VPSRAVD;
             uint8_t a[32];
             uint8_t b[32];
             if (!loadV(1, a)) return Flow::Fail;
@@ -3985,7 +3982,7 @@ Executor::Flow Executor::execVex() {
             // Zydis encodes VPERM2I128 as imm8 in operand 3.
             uint8_t imm = 0;
             if (cur_.info.operand_count_visible > 3 && ops[3].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
-                imm = static_cast<uint8_t>(ops[3].imm.u);
+                imm = static_cast<uint8_t>(ops[3].imm.value.u);
             }
             uint8_t out[32];
             auto selectLane = [&](uint8_t selector, uint8_t zeroBit, int dstOff) {
@@ -4181,7 +4178,7 @@ Executor::Flow Executor::execVex() {
             }
             return Flow::Next;
         }
-
+    }
     return Flow::Fail;
 }
 
