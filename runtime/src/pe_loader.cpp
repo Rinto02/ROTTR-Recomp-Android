@@ -726,7 +726,9 @@ std::vector<PeImage*> PeModuleRegistry::loadedModules() const {
     if (main != nullptr) result.push_back(main);
     for (const Module& module : modules_) {
         PeImage* image = module.image.get();
-        if (image == nullptr || !image->loaded() || image == main) continue;
+        if (image == nullptr || !image->loaded() || module.failed ||
+            image == main)
+            continue;
         result.push_back(image);
     }
     return result;
@@ -880,7 +882,15 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
               [](const PeImage* left, const PeImage* right) {
                   return left->base() < right->base();
               });
-    const std::vector<PeImage*> initialization = initializationOrder();
+    std::vector<PeImage*> initialization = initializationOrder();
+    initialization.erase(
+            std::remove_if(initialization.begin(), initialization.end(),
+                           [&](const PeImage* image) {
+                               return image == nullptr ||
+                                      std::find(images.begin(), images.end(),
+                                                image) == images.end();
+                           }),
+            initialization.end());
 
     writeList(images, kListHeadOffsets[0], kEntryLinkOffsets[0]);
     writeList(memoryOrder, kListHeadOffsets[1], kEntryLinkOffsets[1]);
