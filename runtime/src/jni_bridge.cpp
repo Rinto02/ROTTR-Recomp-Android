@@ -377,8 +377,8 @@ std::string attempt_guest_startup(GuestImageState& state,
         loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail =
-                "Could not allocate the guest stack, PEB/TEB, or TLS vector.";
-        return "Guest process startup failed: could not allocate stack, PEB/TEB, or TLS vector.\n";
+                "Could not allocate the guest stack, PEB/TEB, TLS vector, or loader data.";
+        return "Guest process startup failed: could not allocate stack, PEB/TEB, TLS vector, or loader data.\n";
     }
 
     const uint64_t tebAddress = reinterpret_cast<uintptr_t>(teb);
