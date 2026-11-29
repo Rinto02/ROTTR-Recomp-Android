@@ -35,6 +35,8 @@
 #include "rottr/saf_fs.h"
 #include "rottr/win32_host.h"
 #include "rottr/settings.h"
+#include "input/input_types.h"
+#include "rottr/xinput.h"
 #include "graphics/graphics_types.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
@@ -1112,6 +1114,7 @@ JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
     if (!stop_guest_execution()) return;
     g_guestSwapchainActive.store(false);
+    rottr::rottr_xinput_set_connected(false);
     std::lock_guard<std::mutex> lock(g_guestImageMutex);
     ++g_guestImageGeneration;
     g_guestImage.reset();
@@ -1182,6 +1185,32 @@ Java_com_rottr_recomp_NativeBridge_nativeReleaseSurface(JNIEnv*, jclass) {
         return;
     }
     stop_rendering();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeInitTouchControls(JNIEnv*, jclass,
+                                                           jint width, jint height) {
+    if (width <= 0 || height <= 0) return;
+    touch_controls_init(width, height);
+    LOGI("Virtual touch controls connected to guest XInput: %dx%d", width, height);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeTouchDown(JNIEnv*, jclass, jint pointerId,
+                                                   jint x, jint y) {
+    touch_controls_on_touch_down_c(pointerId, x, y);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeTouchMove(JNIEnv*, jclass, jint pointerId,
+                                                   jint x, jint y) {
+    touch_controls_on_touch_move_c(pointerId, x, y);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeTouchUp(JNIEnv*, jclass, jint pointerId,
+                                                 jint x, jint y) {
+    touch_controls_on_touch_up_c(pointerId, x, y);
 }
 
 JNIEXPORT void JNICALL
