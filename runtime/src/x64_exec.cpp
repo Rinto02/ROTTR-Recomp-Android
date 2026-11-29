@@ -3685,6 +3685,84 @@ Executor::Flow Executor::execX87() {
             default: return softfloat_round_near_even;
         }
     };
+    auto ext80Exponent = [&](const extFloat80_t& value) -> int {
+        const uint16_t exponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
+        if (exponent == 0x7FFFU) return 16384;
+        if (exponent != 0) return static_cast<int>(exponent) - 16383;
+        if (value.significand == 0) return -20000;
+        uint64_t significand = value.significand;
+        int shift = 0;
+        while ((significand & 0x8000000000000000ULL) == 0) {
+            significand <<= 1U;
+            ++shift;
+        }
+        return -16382 - shift;
+    };
+    auto ext80ScalePowerOfTwo = [&](const extFloat80_t& value, int amount) -> extFloat80_t {
+        extFloat80_t result = value;
+        const uint16_t sign = static_cast<uint16_t>(value.signExp & 0x8000U);
+        const uint16_t exponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
+        if (exponent == 0x7FFFU || (exponent == 0 && value.significand == 0)) return result;
+        uint64_t significand = value.significand;
+        int unbiased = 0;
+        if (exponent == 0) {
+            int shift = 0;
+            while ((significand & 0x8000000000000000ULL) == 0) {
+                significand <<= 1U;
+                ++shift;
+            }
+            unbiased = -16382 - shift;
+        } else {
+            unbiased = static_cast<int>(exponent) - 16383;
+        }
+        const int scaledExponent = unbiased + amount;
+        result.significand = significand;
+        if (scaledExponent > 16383) {
+            result.signExp = static_cast<uint16_t>(sign | 0x7FFFU);
+            result.significand = 0x8000000000000000ULL;
+        } else if (scaledExponent >= -16382) {
+            result.signExp = static_cast<uint16_t>(sign | (scaledExponent + 16383));
+        } else {
+            const unsigned shift = static_cast<unsigned>(-16382 - scaledExponent);
+            result.signExp = sign;
+            result.significand = shift >= 64U ? 0 : (significand >> shift);
+        }
+        return result;
+    };
+    auto ext80IntegerLow3 = [&](const extFloat80_t& value) -> uint8_t {
+        const int exponent = ext80Exponent(value);
+        if ((value.signExp & 0x7FFFU) == 0x7FFFU ||
+            exponent < 0 || exponent == -20000 || value.significand == 0) return 0;
+        uint8_t bits = 0;
+        if (exponent < 63)
+            bits = static_cast<uint8_t>((value.significand >> (63 - exponent)) & 7U);
+        else if (exponent == 63)
+            bits = static_cast<uint8_t>(value.significand & 7U);
+        else
+            bits = static_cast<uint8_t>((value.significand << (exponent - 63)) & 7U);
+        if ((value.signExp & 0x8000U) != 0) bits = static_cast<uint8_t>((0U - bits) & 7U);
+        return bits;
+    };
+    auto ext80TruncateScale = [&](const extFloat80_t& value) -> int {
+        const int exponent = ext80Exponent(value);
+        if (exponent < 0 || exponent == -20000) return 0;
+        if (exponent > 15) return (value.signExp & 0x8000U) != 0 ? -20000 : 20000;
+        const uint64_t magnitude = value.significand >> (63 - exponent);
+        const int bounded = magnitude > 20000U ? 20000 : static_cast<int>(magnitude);
+        return (value.signExp & 0x8000U) != 0 ? -bounded : bounded;
+    };
+    auto ext80RemainderTowardZero = [&](const extFloat80_t& dividend,
+                                         const extFloat80_t& divisor,
+                                         const extFloat80_t& quotientTowardZero) -> extFloat80_t {
+        const extFloat80_t quotientNearest = extF80_roundToInt(
+            extF80_div(dividend, divisor), softfloat_round_near_even, false);
+        extFloat80_t remainder = extF80_rem(dividend, divisor);
+        if (extF80_lt(quotientTowardZero, quotientNearest))
+            remainder = extF80_add(remainder, divisor);
+        else if (extF80_lt(quotientNearest, quotientTowardZero))
+            remainder = extF80_sub(remainder, divisor);
+        return remainder;
+    };
 
     auto isX87 = [&]() -> bool {
         switch (m) {
@@ -3963,10 +4041,106 @@ Executor::Flow Executor::execX87() {
         return Flow::Next;
     }
     // B6.3 transcendentals via host libm on the double value.
+    if (m == ZYDIS_MNEMONIC_FXTRACT) {
+        extFloat80_t source;
+        loadExt(stIdx(0), source);
+        extFloat80_t significand = source;
+        extFloat80_t exponentValue{};
+        const uint16_t exponentField = static_cast<uint16_t>(source.signExp & 0x7FFFU);
+        if (exponentField == 0 && source.significand == 0) {
+            exponentValue.signExp = 0xFFFFU;
+            exponentValue.significand = 0x8000000000000000ULL;
+        } else if (exponentField == 0x7FFFU) {
+            if (source.significand == 0x8000000000000000ULL) {
+                exponentValue.signExp = 0x7FFFU;
+                exponentValue.significand = 0x8000000000000000ULL;
+                significand.signExp = static_cast<uint16_t>((source.signExp & 0x8000U) | 0x3FFFU);
+                significand.significand = 0x8000000000000000ULL;
+            } else {
+                exponentValue = source;
+            }
+        } else {
+            const int exponent = ext80Exponent(source);
+            exponentValue = i64_to_extF80(exponent);
+            significand = ext80ScalePowerOfTwo(source, -exponent);
+        }
+        storeExt(stIdx(0), exponentValue);
+        push(significand);
+        cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 9U));
+        return Flow::Next;
+    }
+
+    if (m == ZYDIS_MNEMONIC_FPREM || m == ZYDIS_MNEMONIC_FPREM1) {
+        extFloat80_t dividend, divisor;
+        loadExt(stIdx(0), dividend);
+        loadExt(stIdx(1), divisor);
+        const int exponentDifference = ext80Exponent(dividend) - ext80Exponent(divisor);
+        const bool special = (dividend.signExp & 0x7FFFU) == 0x7FFFU ||
+                             (divisor.signExp & 0x7FFFU) == 0x7FFFU ||
+                             divisor.significand == 0;
+        extFloat80_t quotient{};
+        extFloat80_t remainder{};
+        const bool partial = !special && exponentDifference >= 64;
+        if (partial) {
+            // N=32 is a permitted implementation choice; the scaled quotient fits 34 bits.
+            const extFloat80_t scaledDivisor = ext80ScalePowerOfTwo(divisor, exponentDifference - 32);
+            quotient = extF80_roundToInt(extF80_div(dividend, scaledDivisor),
+                                         softfloat_round_minMag, false);
+            remainder = ext80RemainderTowardZero(dividend, scaledDivisor, quotient);
+            cpu_.fsw = static_cast<uint16_t>((cpu_.fsw & ~(1U << 10U)) | (1U << 10U));
+        } else {
+            const bool ieeeRemainder = (m == ZYDIS_MNEMONIC_FPREM1);
+            quotient = extF80_roundToInt(extF80_div(dividend, divisor),
+                ieeeRemainder ? softfloat_round_near_even : softfloat_round_minMag, false);
+            remainder = ieeeRemainder
+                ? extF80_rem(dividend, divisor)
+                : ext80RemainderTowardZero(dividend, divisor, quotient);
+            const uint8_t quotientBits = ext80IntegerLow3(quotient);
+            cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~((1U << 8U) | (1U << 9U) | (1U << 10U) | (1U << 14U)));
+            if ((quotientBits & 4U) != 0) cpu_.fsw |= (1U << 8U);
+            if ((quotientBits & 1U) != 0) cpu_.fsw |= (1U << 9U);
+            if ((quotientBits & 2U) != 0) cpu_.fsw |= (1U << 14U);
+        }
+        if (remainder.significand == 0)
+            remainder.signExp = static_cast<uint16_t>(remainder.signExp | (dividend.signExp & 0x8000U));
+        storeExt(stIdx(0), remainder);
+        return Flow::Next;
+    }
+
+    if (m == ZYDIS_MNEMONIC_FSCALE) {
+        extFloat80_t value, scale;
+        loadExt(stIdx(0), value);
+        loadExt(stIdx(1), scale);
+        const uint16_t scaleExponent = static_cast<uint16_t>(scale.signExp & 0x7FFFU);
+        const uint16_t valueExponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
+        if (scaleExponent == 0x7FFFU && scale.significand != 0x8000000000000000ULL) {
+            value = scale;
+            value.significand |= 0xC000000000000000ULL;
+        } else if (scaleExponent == 0x7FFFU) {
+            const bool scaleNegative = (scale.signExp & 0x8000U) != 0;
+            const bool valueZero = valueExponent == 0 && value.significand == 0;
+            const bool valueInfinity = valueExponent == 0x7FFFU &&
+                                       value.significand == 0x8000000000000000ULL;
+            const bool valueNaN = valueExponent == 0x7FFFU && !valueInfinity;
+            if (valueNaN || (scaleNegative && valueInfinity) || (!scaleNegative && valueZero)) {
+                value.signExp = static_cast<uint16_t>((value.signExp & 0x8000U) | 0x7FFFU);
+                value.significand = 0xC000000000000000ULL;
+            } else if (scaleNegative) {
+                value.signExp = static_cast<uint16_t>(value.signExp & 0x8000U);
+                value.significand = 0;
+            } else {
+                value.signExp = static_cast<uint16_t>((value.signExp & 0x8000U) | 0x7FFFU);
+                value.significand = 0x8000000000000000ULL;
+            }
+        } else {
+            value = ext80ScalePowerOfTwo(value, ext80TruncateScale(scale));
+        }
+        storeExt(stIdx(0), value);
+        return Flow::Next;
+    }
+
     if (m == ZYDIS_MNEMONIC_F2XM1 || m == ZYDIS_MNEMONIC_FYL2X ||
-        m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN ||
-        m == ZYDIS_MNEMONIC_FXTRACT || m == ZYDIS_MNEMONIC_FPREM ||
-        m == ZYDIS_MNEMONIC_FPREM1 || m == ZYDIS_MNEMONIC_FSCALE) {
+        m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN) {
         extFloat80_t a;
         loadExt(stIdx(0), a);
         const double da = extF80_to_f64(a);
@@ -3990,28 +4164,8 @@ Executor::Flow Executor::execX87() {
                 popAfter = true;
                 break;
             }
-            case ZYDIS_MNEMONIC_FXTRACT: {
-                const double ip = std::trunc(std::log2(std::fabs(da)));
-                storeExt(stIdx(0), f64_to_extF80(ip));
-                push(f64_to_extF80(da - ip));
-                return Flow::Next;
-            }
-            case ZYDIS_MNEMONIC_FPREM:
-            case ZYDIS_MNEMONIC_FPREM1: {
-                extFloat80_t b;
-                loadExt(stIdx(1), b);
-                const double db = extF80_to_f64(b);
-                const double q = (m == ZYDIS_MNEMONIC_FPREM) ? std::trunc(da / db)
-                                                             : std::nearbyint(da / db);
-                r = da - q * db;
+            default:
                 break;
-            }
-            default: {  // FSCALE
-                extFloat80_t b;
-                loadExt(stIdx(1), b);
-                r = da * std::exp2(std::trunc(extF80_to_f64(b)));
-                break;
-            }
         }
         storeExt(stIdx(0), f64_to_extF80(r));
         if (pushOne) push(f64_to_extF80(1.0));

@@ -192,7 +192,7 @@ Done when: FXSAVE/FXRSTOR round-trip x87 stack, tags, pointers, MXCSR, and all X
 
 ### B6.3.2 SoftFloat extF80 transcendental/remainder operations — PARTIAL (micro-steps below)
 
-### B6.3.2.1 FPREM/FPREM1/FSCALE/FXTRACT in extF80 — TODO
+### B6.3.2.1 FPREM/FPREM1/FSCALE/FXTRACT in extF80 — DONE-CODE
 Goal: replace double conversions in FPREM, FPREM1, FSCALE, and FXTRACT with extF80 operations/bit decomposition and update C0-C3/TOP correctly.
 Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
 Done when: remainder/scaling/extract retain extF80 precision, implement partial-remainder C2 behavior, and do not use host double.
