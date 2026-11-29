@@ -263,7 +263,38 @@ extern "C" uint64_t host_D3DPreprocess(uint64_t, uint64_t, uint64_t, uint64_t,
     return kE_FAIL;
 }
 extern "C" uint64_t host_D3DReflect(uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kE_FAIL;
+}
+
+// D3D11On12CreateDevice is not supported (the game must use D3D11 directly).
+extern "C" uint64_t host_D3D11On12CreateDevice(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    host_SetLastError(0x80004001, 0, 0, 0, 0, 0, 0, 0);  // E_NOTIMPL
+    return 0x80004001;
+}
+
+// DXGI debug interface is not available in the shipped configuration.
+extern "C" uint64_t host_DXGIGetDebugInterface1(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    host_SetLastError(0x80004001, 0, 0, 0, 0, 0, 0, 0);
+    return 0x80004001;
+}
+
+// D3D12 is refused so the game falls back to D3D11 (DXVK).
+extern "C" uint64_t host_D3D12CreateDevice(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    host_SetLastError(0x887A0004, 0, 0, 0, 0, 0, 0, 0);  // DXGI_ERROR_UNSUPPORTED
+    return 0x887A0004;
+}
+
+// d3dcompiler_47: compilation is not provided standalone; DXVK's DXBC parser
+// handles reflection/disassembly in the renderer pipeline.
+extern "C" uint64_t host_D3DDisassemble(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
     return kE_FAIL;
 }
 
@@ -298,6 +329,7 @@ void registerD3dHostModules() {
         {"D3DCompile2", reinterpret_cast<uint64_t>(&host_D3DCompile2)},
         {"D3DPreprocess", reinterpret_cast<uint64_t>(&host_D3DPreprocess)},
         {"D3DReflect", reinterpret_cast<uint64_t>(&host_D3DReflect)},
+        {"D3D11On12CreateDevice", reinterpret_cast<uint64_t>(&host_D3D11On12CreateDevice)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
@@ -310,10 +342,36 @@ void registerD3dHostModules() {
         {"CreateDXGIFactory", reinterpret_cast<uint64_t>(&host_CreateDXGIFactory)},
         {"CreateDXGIFactory1", reinterpret_cast<uint64_t>(&host_CreateDXGIFactory1)},
         {"CreateDXGIFactory2", reinterpret_cast<uint64_t>(&host_CreateDXGIFactory2)},
+        {"DXGIGetDebugInterface1", reinterpret_cast<uint64_t>(&host_DXGIGetDebugInterface1)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(dxgi));
+    }
+
+    // D3D12 is refused so the game uses D3D11.
+    HostModule d3d12;
+    d3d12.name = "d3d12.dll";
+    d3d12.exportsByName = {
+        {"D3D12CreateDevice", reinterpret_cast<uint64_t>(&host_D3D12CreateDevice)},
+    };
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(d3d12));
+    }
+
+    // d3dcompiler_47: standalone compilation fails; the renderer uses DXBC.
+    HostModule d3dcompiler;
+    d3dcompiler.name = "d3dcompiler_47.dll";
+    d3dcompiler.exportsByName = {
+        {"D3DCompile", reinterpret_cast<uint64_t>(&host_D3DCompile)},
+        {"D3DCompile2", reinterpret_cast<uint64_t>(&host_D3DCompile2)},
+        {"D3DReflect", reinterpret_cast<uint64_t>(&host_D3DReflect)},
+        {"D3DDisassemble", reinterpret_cast<uint64_t>(&host_D3DDisassemble)},
+    };
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(d3dcompiler));
     }
 }
 
