@@ -37,14 +37,16 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         surfaceView.setOnTouchListener((view, event) -> {
             int action = event.getActionMasked();
             int index = event.getActionIndex();
+            float scaleX = 1280.0f / Math.max(1, view.getWidth());
+            float scaleY = 720.0f / Math.max(1, view.getHeight());
             if (action == android.view.MotionEvent.ACTION_DOWN
                     || action == android.view.MotionEvent.ACTION_POINTER_DOWN) {
                 NativeBridge.touchDown(event.getPointerId(index),
-                        (int) event.getX(index), (int) event.getY(index));
+                        (int) (event.getX(index) * scaleX), (int) (event.getY(index) * scaleY));
             } else if (action == android.view.MotionEvent.ACTION_MOVE) {
                 for (int i = 0; i < event.getPointerCount(); ++i) {
                     NativeBridge.touchMove(event.getPointerId(i),
-                            (int) event.getX(i), (int) event.getY(i));
+                            (int) (event.getX(i) * scaleX), (int) (event.getY(i) * scaleY));
                 }
             } else if (action == android.view.MotionEvent.ACTION_UP
                     || action == android.view.MotionEvent.ACTION_POINTER_UP) {
