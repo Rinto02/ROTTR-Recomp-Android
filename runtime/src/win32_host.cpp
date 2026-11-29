@@ -3051,6 +3051,7 @@ void registerSystemHostModule();
 __attribute__((weak)) void registerD3dHostModules();
 __attribute__((weak)) void registerXInputHostModule();
 __attribute__((weak)) void registerXAudioHostModule();
+__attribute__((weak)) void registerWASAPIHostModules();
 #endif
 void registerHostModules() {
     HostModule k32;
@@ -3188,6 +3189,7 @@ void registerHostModules() {
     if (registerD3dHostModules != nullptr) registerD3dHostModules();
     if (registerXInputHostModule != nullptr) registerXInputHostModule();
     if (registerXAudioHostModule != nullptr) registerXAudioHostModule();
+    if (registerWASAPIHostModules != nullptr) registerWASAPIHostModules();
 #endif
     registerComHostModule();
     registerNetHostModule();

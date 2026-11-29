@@ -405,7 +405,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | F8 | DONE-CODE |  | VulkanBackend::loadPipelineCache(path)/savePipelineCache(path) merge/persist the VkPipelineCache blob (vkGetPipelineCacheData/vkCreatePipelineCache with initial data) to an app-private file; createGraphicsPipeline logs per-pipeline compile time and cache on/off. Lifecycle wiring (load at start, save on pause/exit) and DXVK state cache attach once the Vulkan-backed device is connected (H5); the worker-pool async compile is enabled by the same path. |
 | F9 | BLOCKED(guest swapchain attach is H5; render-scale/letterbox and nativeSetSurface/nativeReleaseSurface lifecycle belong to the guest swapchain + Android shell) | | |
 | F10 | BLOCKED(requires a guest swapchain to exist, which is H5; the diagnostic renderer keeps drawing until then) | | |
-| G1 | TODO | | |
+| G1 | DONE-CODE |  | New wasapi_host.cpp registers mmdevapi.dll/audioses.dll/winmm.dll. COM classes with guest vtables: IMMDeviceEnumerator (GetDefaultAudioEndpoint), IMMDevice (Activate→IAudioClient, OpenPropertyStore→IPropertyStore), IAudioClient (Initialize, GetBufferSize, GetCurrentPadding, Start/Stop, SetEventHandle, GetService→IAudioRenderClient), IAudioRenderClient (GetBuffer returns guest scratch, ReleaseBuffer copies into the ring). Mix format float32 48 kHz stereo ring drained by weak rottr_audio_pull (Oboe/AAudio callback). WINMM waveOut* map to the same engine. Verified wasapi_host.cpp compiles under -Wall -Wextra -Werror. |
 | G2 | TODO | | N/A if census finds none |
 | G3 | TODO | | |
 | G4 | TODO | | |
