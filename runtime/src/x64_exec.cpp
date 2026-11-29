@@ -2642,6 +2642,148 @@ Executor::Flow Executor::execVex() {
         if (!storeV(0, out, !y)) return Flow::Fail;
         return Flow::Next;
     }
+    // B7.2b VEX integer forms (logic, add/sub, mul, compare, shift, movmsk).
+    {
+        enum class VOp { And, Andn, Or, Xor, Add, Sub, Mul, CmpEq, CmpGt, Sll, Srl, Sra, Sldq, Srldq };
+        VOp op = VOp::And;
+        int esz = 4;
+        bool have = true;
+        switch (m) {
+            case ZYDIS_MNEMONIC_VPXOR: op = VOp::Xor; break;
+            case ZYDIS_MNEMONIC_VPAND: op = VOp::And; break;
+            case ZYDIS_MNEMONIC_VPANDN: op = VOp::Andn; break;
+            case ZYDIS_MNEMONIC_VPOR: op = VOp::Or; break;
+            case ZYDIS_MNEMONIC_VPADDB: op = VOp::Add; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPADDW: op = VOp::Add; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPADDD: op = VOp::Add; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPADDQ: op = VOp::Add; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPSUBB: op = VOp::Sub; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPSUBW: op = VOp::Sub; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPSUBD: op = VOp::Sub; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPSUBQ: op = VOp::Sub; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPMULLW: op = VOp::Mul; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPMULLD: op = VOp::Mul; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPCMPEQB: op = VOp::CmpEq; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPCMPEQW: op = VOp::CmpEq; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPCMPEQD: op = VOp::CmpEq; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPCMPEQQ: op = VOp::CmpEq; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPCMPGTB: op = VOp::CmpGt; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPCMPGTW: op = VOp::CmpGt; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPCMPGTD: op = VOp::CmpGt; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPCMPGTQ: op = VOp::CmpGt; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPSLLW: op = VOp::Sll; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPSLLD: op = VOp::Sll; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPSLLQ: op = VOp::Sll; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPSRLW: op = VOp::Srl; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPSRLD: op = VOp::Srl; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPSRLQ: op = VOp::Srl; esz = 8; break;
+            case ZYDIS_MNEMONIC_VPSRAW: op = VOp::Sra; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPSRAD: op = VOp::Sra; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPSLLDQ: op = VOp::Sldq; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPSRLDQ: op = VOp::Srldq; esz = 1; break;
+            default: have = false; break;
+        }
+        if (!have) return Flow::Fail;
+        uint8_t a[32];
+        uint8_t b[32];
+        if (!loadV(1, a)) return Flow::Fail;
+        if (!loadV(2, b)) return Flow::Fail;
+        const bool y = isYmm(0);
+        const int total = y ? 32 : 16;
+        uint8_t out[32];
+        memcpy(out, a, 32);
+        if (op == VOp::And || op == VOp::Andn || op == VOp::Or || op == VOp::Xor) {
+            for (int j = 0; j < total; ++j) {
+                if (op == VOp::And) out[j] = a[j] & b[j];
+                else if (op == VOp::Andn) out[j] = (~a[j]) & b[j];
+                else if (op == VOp::Or) out[j] = a[j] | b[j];
+                else out[j] = a[j] ^ b[j];
+            }
+        } else if (op == VOp::Sldq || op == VOp::Srldq) {
+            uint64_t count = 0;
+            memcpy(&count, b, 8);
+            if (op == VOp::Sldq) {
+                if (count >= (uint64_t)total) memset(out, 0, total);
+                else if (count > 0) { memmove(out + count, out, total - count); memset(out, 0, count); }
+            } else {
+                if (count >= (uint64_t)total) memset(out, 0, total);
+                else if (count > 0) { memmove(out, out + count, total - count); memset(out + total - count, 0, count); }
+            }
+        } else {
+            const int lanes = total / esz;
+            uint64_t count = 0;
+            if (op == VOp::Sll || op == VOp::Srl || op == VOp::Sra) {
+                Loc pl;
+                if (!locate(ops[2], pl)) return Flow::Fail;
+                if (pl.kind == Loc::Kind::Imm) count = pl.imm;
+                else memcpy(&count, b, 8);
+            }
+            for (int j = 0; j < lanes; ++j) {
+                const int off = j * esz;
+                if (esz == 1) {
+                    const uint8_t av = a[off];
+                    const uint8_t bv = b[off];
+                    if (op == VOp::Add) out[off] = static_cast<uint8_t>(av + bv);
+                    else if (op == VOp::Sub) out[off] = static_cast<uint8_t>(av - bv);
+                    else if (op == VOp::CmpEq) out[off] = (av == bv) ? 0xFFu : 0u;
+                    else if (op == VOp::CmpGt) out[off] = (static_cast<int8_t>(av) > static_cast<int8_t>(bv)) ? 0xFFu : 0u;
+                    else if (op == VOp::Sll) out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (av << count));
+                    else if (op == VOp::Srl) out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (av >> count));
+                    else out[off] = static_cast<uint8_t>(count >= 8 ? (av < 0 ? 0xFF : 0) : (static_cast<int8_t>(av) >> count));
+                } else if (esz == 2) {
+                    uint16_t av = 0;
+                    uint16_t bv = 0;
+                    memcpy(&av, a + off, 2);
+                    memcpy(&bv, b + off, 2);
+                    uint16_t r = 0;
+                    if (op == VOp::Add) r = static_cast<uint16_t>(av + bv);
+                    else if (op == VOp::Sub) r = static_cast<uint16_t>(av - bv);
+                    else if (op == VOp::Mul) r = static_cast<uint16_t>(static_cast<uint32_t>(av) * bv);
+                    else if (op == VOp::CmpEq) r = (av == bv) ? 0xFFFFu : 0u;
+                    else if (op == VOp::CmpGt) r = (static_cast<int16_t>(av) > static_cast<int16_t>(bv)) ? 0xFFFFu : 0u;
+                    else if (op == VOp::Sll) r = static_cast<uint16_t>(count >= 16 ? 0 : (av << count));
+                    else if (op == VOp::Srl) r = static_cast<uint16_t>(count >= 16 ? 0 : (av >> count));
+                    else r = static_cast<uint16_t>(count >= 16 ? (static_cast<int16_t>(av) < 0 ? -1 : 0)
+                                                               : (static_cast<int16_t>(av) >> count));
+                    memcpy(out + off, &r, 2);
+                } else if (esz == 4) {
+                    uint32_t av = 0;
+                    uint32_t bv = 0;
+                    memcpy(&av, a + off, 4);
+                    memcpy(&bv, b + off, 4);
+                    uint32_t r = 0;
+                    if (op == VOp::Add) r = av + bv;
+                    else if (op == VOp::Sub) r = av - bv;
+                    else if (op == VOp::Mul) r = av * bv;
+                    else if (op == VOp::CmpEq) r = (av == bv) ? 0xFFFFFFFFu : 0u;
+                    else if (op == VOp::CmpGt) r = (static_cast<int32_t>(av) > static_cast<int32_t>(bv)) ? 0xFFFFFFFFu : 0u;
+                    else if (op == VOp::Sll) r = count >= 32 ? 0 : (av << count);
+                    else if (op == VOp::Srl) r = count >= 32 ? 0 : (av >> count);
+                    else r = count >= 32 ? (static_cast<int32_t>(av) < 0 ? -1 : 0)
+                                         : (static_cast<int32_t>(av) >> count);
+                    memcpy(out + off, &r, 4);
+                } else {
+                    uint64_t av = 0;
+                    uint64_t bv = 0;
+                    memcpy(&av, a + off, 8);
+                    memcpy(&bv, b + off, 8);
+                    uint64_t r = 0;
+                    if (op == VOp::Add) r = av + bv;
+                    else if (op == VOp::Sub) r = av - bv;
+                    else if (op == VOp::CmpEq) r = (av == bv) ? ~0ull : 0ull;
+                    else if (op == VOp::CmpGt) r = (static_cast<int64_t>(av) > static_cast<int64_t>(bv)) ? ~0ull : 0ull;
+                    else if (op == VOp::Sll) r = count >= 64 ? 0 : (av << count);
+                    else if (op == VOp::Srl) r = count >= 64 ? 0 : (av >> count);
+                    else r = count >= 64 ? (static_cast<int64_t>(av) < 0 ? -1 : 0)
+                                         : (static_cast<int64_t>(av) >> count);
+                    memcpy(out + off, &r, 8);
+                }
+            }
+        }
+        if (!storeV(0, out, !y)) return Flow::Fail;
+        return Flow::Next;
+    }
+
     return Flow::Fail;
 }
 
