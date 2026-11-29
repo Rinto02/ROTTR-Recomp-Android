@@ -37,6 +37,22 @@ public final class NativeBridge {
         return sNativeAvailable && nativeSetSurface(surface);
     }
 
+    public static void initTouchControls(int width, int height) {
+        if (sNativeAvailable) nativeInitTouchControls(width, height);
+    }
+
+    public static void touchDown(int pointerId, int x, int y) {
+        if (sNativeAvailable) nativeTouchDown(pointerId, x, y);
+    }
+
+    public static void touchMove(int pointerId, int x, int y) {
+        if (sNativeAvailable) nativeTouchMove(pointerId, x, y);
+    }
+
+    public static void touchUp(int pointerId, int x, int y) {
+        if (sNativeAvailable) nativeTouchUp(pointerId, x, y);
+    }
+
     /** Current guest instruction rate, sampled by the boot-screen overlay. */
     public static long guestIps() {
         return sNativeAvailable ? nativeGuestIps() : 0;
@@ -102,6 +118,10 @@ public final class NativeBridge {
     private static native long nativeGuestIps();
     private static native boolean nativeGuestSwapchainActive();
     private static native void nativeSetDxvkShaderCachePath(String path);
+    private static native void nativeInitTouchControls(int width, int height);
+    private static native void nativeTouchDown(int pointerId, int x, int y);
+    private static native void nativeTouchMove(int pointerId, int x, int y);
+    private static native void nativeTouchUp(int pointerId, int x, int y);
     private static native void nativeSetStagesDone(int count);
     private static native void nativeTrimMemory(int level);
 }
