@@ -508,6 +508,7 @@ void* guest_execution_thread(void* opaque) {
         LOGE("Could not write guest boot report: %s",
              reportSession.error().c_str());
     LOGI("%s", report.c_str());
+    g_guestIps.store(0, std::memory_order_relaxed);
     return nullptr;
 }
 
