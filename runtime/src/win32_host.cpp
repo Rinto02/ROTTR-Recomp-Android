@@ -4716,6 +4716,28 @@ void registerHostModules() {
         {"SetUnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_SetUnhandledExceptionFilter)},
         {"UnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_UnhandledExceptionFilter)},
         {"RaiseFailFastException", reinterpret_cast<uint64_t>(&host_RaiseFailFastException)},
+        // K4.2: register previously-unregistered Appendix B kernel32 functions.
+        {"GetStartupInfoW", reinterpret_cast<uint64_t>(&host_GetStartupInfoW)},
+        {"TerminateProcess", reinterpret_cast<uint64_t>(&host_TerminateProcess)},
+        {"FormatMessageW", reinterpret_cast<uint64_t>(&host_FormatMessageW)},
+        {"FormatMessageA", reinterpret_cast<uint64_t>(&host_FormatMessageA)},
+        {"GetStringTypeW", reinterpret_cast<uint64_t>(&host_GetStringTypeW)},
+        {"LCMapStringW", reinterpret_cast<uint64_t>(&host_LCMapStringW)},
+        {"CompareStringW", reinterpret_cast<uint64_t>(&host_CompareStringW)},
+        {"GetEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_GetEnvironmentStringsW)},
+        {"FreeEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_FreeEnvironmentStringsW)},
+        {"SetEnvironmentVariableW", reinterpret_cast<uint64_t>(&host_SetEnvironmentVariableW)},
+        {"GetCPInfo", reinterpret_cast<uint64_t>(&host_GetCPInfo)},
+        {"GetUserDefaultLCID", reinterpret_cast<uint64_t>(&host_GetUserDefaultLCID)},
+        {"GetSystemDefaultLangID", reinterpret_cast<uint64_t>(&host_GetSystemDefaultLangID)},
+        {"EnumSystemLocalesW", reinterpret_cast<uint64_t>(&host_EnumSystemLocalesW)},
+        {"IsValidLocale", reinterpret_cast<uint64_t>(&host_IsValidLocale)},
+        {"IsValidCodePage", reinterpret_cast<uint64_t>(&host_IsValidCodePage)},
+        {"GetProductInfo", reinterpret_cast<uint64_t>(&host_GetProductInfo)},
+        {"VerifyVersionInfoW", reinterpret_cast<uint64_t>(&host_VerifyVersionInfoW)},
+        {"GetFileInformationByHandle", reinterpret_cast<uint64_t>(&host_GetFileInformationByHandle)},
+        {"GetFinalPathNameByHandleW", reinterpret_cast<uint64_t>(&host_GetFinalPathNameByHandleW)},
+        {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
