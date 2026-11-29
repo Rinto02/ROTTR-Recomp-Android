@@ -3,7 +3,7 @@
 # Configured-time helper invoked by DxvkNative.cmake. Copies the Android WSI
 # backend into the (untracked) DXVK source tree and idempotently patches DXVK's
 # meson files so the native build targets Android instead of SDL/GLFW:
-#   * meson.build          -> define DXVK_WSI_ANDROID, drop the SDL/GLFW error
+#   * meson.build          -> define DXVK_WSI_ANDROID for Android builds
 #   * src/wsi/meson.build   -> compile the android/ backend, skip SDL/GLFW deps
 #
 # All edits are guarded by marker strings so re-running CMake is a no-op.
@@ -24,10 +24,11 @@ set(MESON_TOP "${DXVK_SRC}/meson.build")
 file(READ "${MESON_TOP}" TOP)
 string(FIND "${TOP}" "DXVK_WSI_ANDROID" ANDROID_MARK)
 if(ANDROID_MARK EQUAL -1)
-  # Make the SDL/GLFW requirement conditional on a non-Android host.
+  # DXVK 3.2 has no mandatory SDL/GLFW guard. Add the Android WSI compile
+  # definition next to the optional native backend dependency declarations.
   string(REPLACE
-    "  if (not lib_sdl3.found() and not lib_sdl2.found() and not lib_glfw.found())\n    error('SDL3, SDL2, or GLFW are required to build dxvk-native')\n  endif"
-    "  if (not lib_sdl3.found() and not lib_sdl2.found() and not lib_glfw.found() and host_machine.system() != 'android')\n    error('SDL3, SDL2, or GLFW are required to build dxvk-native')\n  endif\n  if host_machine.system() == 'android'\n    compiler_args += ['-DDXVK_WSI_ANDROID']\n  endif"
+    "  lib_glfw = dependency('glfw3', required: get_option('native_glfw'))"
+    "  lib_glfw = dependency('glfw3', required: get_option('native_glfw'))\n  if host_machine.system() == 'android'\n    compiler_args += ['-DDXVK_WSI_ANDROID']\n  endif"
     TOP "${TOP}")
   file(WRITE "${MESON_TOP}" "${TOP}")
 endif()
