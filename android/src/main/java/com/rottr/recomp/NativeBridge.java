@@ -37,6 +37,11 @@ public final class NativeBridge {
         return sNativeAvailable && nativeSetSurface(surface);
     }
 
+    /** Current guest instruction rate, sampled by the boot-screen overlay. */
+    public static long guestIps() {
+        return sNativeAvailable ? nativeGuestIps() : 0;
+    }
+
     /** Stores DXVK's persistent shader cache in this app-private directory. */
     public static void setDxvkShaderCachePath(String path) {
         if (sNativeAvailable && path != null && !path.isEmpty())
@@ -90,6 +95,7 @@ public final class NativeBridge {
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();
+    private static native long nativeGuestIps();
     private static native void nativeSetDxvkShaderCachePath(String path);
     private static native void nativeSetStagesDone(int count);
     private static native void nativeTrimMemory(int level);
