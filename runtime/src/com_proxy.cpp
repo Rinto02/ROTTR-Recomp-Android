@@ -69,13 +69,11 @@ void com_proxy_init() {
     for (size_t i = 0; i < kComMethodCount; ++i) {
         const ComMethodMeta& m = kComMethodTable[i];
         std::string sym = std::string(m.iface) + "::" + m.name;
-        // The generated thunk has signature (thisPtr, r1..r8); HostProc is
-        // (rcx..a8). The ABI is identical (nine integer words), so the thunk is
-        // registered directly as the host call proc. memcpy avoids the
-        // incompatible-function-type cast warning.
-        HostProc proc = nullptr;
+        // The thunk preserves all Win64 positional arguments and XMM0-3.
+        // HostComProc carries those raw values through the host-call bridge.
+        HostComProc proc = nullptr;
         std::memcpy(&proc, &kComThunkTable[i], sizeof(proc));
-        g_thunkAddr[i] = addHostCallProc(proc, "com", sym);
+        g_thunkAddr[i] = addHostComCallProc(proc, "com", sym);
     }
     buildIfaceSlots();
 }
@@ -127,8 +125,13 @@ void* com_proxy_host_object(uint64_t guestProxy) {
 
 uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r1, uint64_t r2, uint64_t r3, uint64_t r4,
-                            uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8) {
-    (void)r8;
+                            uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8,
+                            uint64_t r9, uint64_t r10, uint64_t r11, uint64_t r12,
+                            uint64_t r13, uint64_t r14, uint64_t r15,
+                            uint64_t xmm0, uint64_t xmm1, uint64_t xmm2,
+                            uint64_t xmm3) {
+    (void)r9; (void)r10; (void)r11; (void)r12; (void)r13; (void)r14; (void)r15;
+    (void)xmm0; (void)xmm1; (void)xmm2; (void)xmm3;
     // F7: device/context interfaces are handled by the D3D11 dispatch.
     if (rottr_d3d11_is_iface(ifaceId))
         return rottr_d3d11_dispatch(ifaceId, slot, thisPtr,

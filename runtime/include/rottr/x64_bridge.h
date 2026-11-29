@@ -21,6 +21,15 @@ using HostProc = uint64_t (*)(uint64_t rcx, uint64_t rdx, uint64_t r8,
                               uint64_t r9, uint64_t a5, uint64_t a6,
                               uint64_t a7, uint64_t a8);
 
+// Generated COM thunks preserve all 16 Win64 positional arguments (This plus
+// 15 method arguments) and the four XMM registers used by the Win64 ABI.
+using HostComProc = uint64_t (*)(
+    uint64_t thisPtr, uint64_t r1, uint64_t r2, uint64_t r3,
+    uint64_t r4, uint64_t r5, uint64_t r6, uint64_t r7,
+    uint64_t r8, uint64_t r9, uint64_t r10, uint64_t r11,
+    uint64_t r12, uint64_t r13, uint64_t r14, uint64_t r15,
+    uint64_t xmm0, uint64_t xmm1, uint64_t xmm2, uint64_t xmm3);
+
 struct HostModule {
     std::string name;
     std::unordered_map<std::string, uint64_t> exportsByName;
@@ -59,6 +68,8 @@ std::vector<HostModule>& hostModules();
 // Returns the guest address that guest code should call.
 uint64_t addHostCallProc(HostProc proc, const std::string& module = {},
                          const std::string& function = {});
+uint64_t addHostComCallProc(HostComProc proc, const std::string& module = {},
+                            const std::string& function = {});
 
 // Look up a host function pointer by guest call address.
 HostProc resolveHostCallProc(uint64_t guestAddr);
@@ -106,6 +117,6 @@ uint32_t getExitCode();
 void resetExitRequest();
 void setExitCode(uint32_t code);
 
-constexpr int kHostCallStackSlots = 8;
+constexpr int kHostCallStackSlots = 12;  // Win64 positions 5 through 16
 
 }  // namespace rottr

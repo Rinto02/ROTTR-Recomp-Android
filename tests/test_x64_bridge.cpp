@@ -8,6 +8,15 @@
 #include <array>
 #include <vector>
 
+extern "C" uint64_t host_com_arg_probe(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t r15,
+        uint64_t, uint64_t, uint64_t, uint64_t xmm3) {
+    return r15 + xmm3;
+}
+
 namespace {
 bool expect(bool condition, const char* message) {
     if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
@@ -199,6 +208,26 @@ int main() {
         !expect(result.instructionsExecuted > 0, "instructions must be counted")) {
         return 1;
     }
+
+    // COM thunks preserve all 16 Win64 positional words plus XMM0-3.
+    const uint64_t comAddr = rottr::addHostComCallProc(
+            reinterpret_cast<rottr::HostComProc>(&host_com_arg_probe));
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.gpr[1] = 0x11;
+    cpu.gpr[2] = 0x22;
+    cpu.gpr[9] = 0x33;
+    cpu.gpr[10] = 0x44;
+    cpu.gpr[4] = base + 0x1800;
+    uint64_t comStack[12];
+    for (size_t i = 0; i < 12; ++i) comStack[i] = 0x50U + i;
+    rottr_guest_write(mem, cpu.gpr[4] + 0x28, comStack, sizeof(comStack));
+    const uint64_t xmm3 = 0x77;
+    std::memcpy(cpu.xmm[3], &xmm3, sizeof(xmm3));
+    uint64_t comResult = 0;
+    if (!expect(rottr::callHostProc(comAddr, cpu, guest, comResult) &&
+                comResult == comStack[11] + xmm3,
+                "COM host call must preserve the last stack argument and XMM3"))
+        return 1;
 
     rottr_cpu_reset(&cpu, base, base + 4096);
     cpu.rip = base + stackCallOffset;

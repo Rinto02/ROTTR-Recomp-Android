@@ -23,6 +23,7 @@ namespace {
 struct HostCallEntry {
     uint64_t guestAddr = 0;
     HostProc proc = nullptr;
+    HostComProc comProc = nullptr;
     std::string module;
     std::string function;
     uint32_t symbolId = 0;
@@ -255,6 +256,33 @@ uint64_t addHostCallProc(HostProc proc, const std::string& module,
     return guestAddr;
 }
 
+uint64_t addHostComCallProc(HostComProc proc, const std::string& module,
+                            const std::string& function) {
+    if (proc == nullptr) return 0;
+    std::lock_guard<std::mutex> lock(hostModulesMutex());
+    const uint64_t guestAddr = nextHostCallAddr;
+    nextHostCallAddr += 0x1000;
+    auto entry = std::make_unique<HostCallEntry>();
+    entry->guestAddr = guestAddr;
+    entry->comProc = proc;
+    entry->module = module;
+    entry->function = function;
+    entry->symbolId = static_cast<uint32_t>(g_hostCallProcs.size());
+    if (entry->symbolId < kMaxTraceSymbols) {
+        TraceSymbol& symbol = g_traceSymbols[entry->symbolId];
+        const size_t moduleLength =
+                std::min(module.size(), kTraceModuleNameSize - 1U);
+        const size_t functionLength =
+                std::min(function.size(), kTraceFunctionNameSize - 1U);
+        std::memcpy(symbol.module, module.data(), moduleLength);
+        std::memcpy(symbol.function, function.data(), functionLength);
+        g_traceSymbolCount.store(entry->symbolId + 1U,
+                                 std::memory_order_release);
+    }
+    g_hostCallProcs.push_back(std::move(entry));
+    return guestAddr;
+}
+
 HostProc resolveHostCallProc(uint64_t guestAddr) {
     HostCallEntry* entry = findHostCallEntry(guestAddr);
     return entry == nullptr ? nullptr : entry->proc;
@@ -411,7 +439,8 @@ void writeApiTraceSignalSafe(int fd) {
 bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
                   const X64GuestMemory& memory, uint64_t& result) {
     HostCallEntry* entry = findHostCallEntry(guestProcAddr);
-    if (entry == nullptr || entry->proc == nullptr) return false;
+    if (entry == nullptr || (entry->proc == nullptr && entry->comProc == nullptr))
+        return false;
 
     // Windows x64 args: RCX, RDX, R8, R9, then stack.
     uint64_t arg1 = cpu.gpr[1];  // RCX
@@ -442,9 +471,21 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
     if (entry->symbolId < kMaxTraceSymbols)
         g_traceCallCounts[entry->symbolId].fetch_add(
                 1, std::memory_order_relaxed);
-    result = entry->proc(arg1, arg2, arg3, arg4,
-                         stackArgs[0], stackArgs[1],
-                         stackArgs[2], stackArgs[3]);
+    if (entry->comProc != nullptr) {
+        uint64_t xmmArgs[4] = {};
+        for (size_t i = 0; i < 4; ++i)
+            std::memcpy(&xmmArgs[i], cpu.xmm[i], sizeof(xmmArgs[i]));
+        result = entry->comProc(
+            arg1, arg2, arg3, arg4,
+            stackArgs[0], stackArgs[1], stackArgs[2], stackArgs[3],
+            stackArgs[4], stackArgs[5], stackArgs[6], stackArgs[7],
+            stackArgs[8], stackArgs[9], stackArgs[10], stackArgs[11],
+            xmmArgs[0], xmmArgs[1], xmmArgs[2], xmmArgs[3]);
+    } else {
+        result = entry->proc(arg1, arg2, arg3, arg4,
+                             stackArgs[0], stackArgs[1],
+                             stackArgs[2], stackArgs[3]);
+    }
     recordApiCall(*entry,
                   {arg1, arg2, arg3, arg4, stackArgs[0], stackArgs[1],
                    stackArgs[2], stackArgs[3]},

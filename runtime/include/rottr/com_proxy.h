@@ -29,6 +29,10 @@ void* com_proxy_host_object(uint64_t guestProxy);
 // only when the generated tables are compiled in (ROTTR_HAVE_COM_GEN).
 uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r1, uint64_t r2, uint64_t r3, uint64_t r4,
-                            uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8);
+                            uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8,
+                            uint64_t r9, uint64_t r10, uint64_t r11, uint64_t r12,
+                            uint64_t r13, uint64_t r14, uint64_t r15,
+                            uint64_t xmm0, uint64_t xmm1, uint64_t xmm2,
+                            uint64_t xmm3);
 
 }  // namespace rottr
