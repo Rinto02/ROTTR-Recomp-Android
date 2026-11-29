@@ -7,6 +7,7 @@
 #include "rottr/x64_decode.h"
 
 #include <atomic>
+#include <cfenv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -2517,6 +2518,15 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             if (!readMem(loc.addr, &v, 4)) { memFault(loc.addr); return Flow::Fail; }
         } else return unsupported(), Flow::Fail;
         cpu_.mxcsr = v;
+        // B4.6: apply the MXCSR rounding control to the host FP environment.
+        {
+            const unsigned rc = (cpu_.mxcsr >> 13) & 3u;
+            int host = FE_TONEAREST;
+            if (rc == 1) host = FE_DOWNWARD;
+            else if (rc == 2) host = FE_UPWARD;
+            else if (rc == 3) host = FE_TOWARDZERO;
+            std::fesetround(host);
+        }
         return Flow::Next;
     }
     if (m == ZYDIS_MNEMONIC_STMXCSR) {
@@ -3652,6 +3662,78 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 memcpy(out + 8, &sum, 8);
             }
             if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
+    // B4.6 remaining moves (MOVLPS/MOVHPS/MOVLHPS/MOVHLPS/MOVNTPS/MOVNTPD/
+    // MOVNTDQ/MASKMOVDQU).
+    {
+        auto mvKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_MOVLPS: return 0;
+                case ZYDIS_MNEMONIC_MOVHPS: return 1;
+                case ZYDIS_MNEMONIC_MOVLHPS: return 2;
+                case ZYDIS_MNEMONIC_MOVHLPS: return 3;
+                case ZYDIS_MNEMONIC_MOVNTPS: return 4;
+                case ZYDIS_MNEMONIC_MOVNTPD: return 5;
+                case ZYDIS_MNEMONIC_MOVNTDQ: return 6;
+                case ZYDIS_MNEMONIC_MASKMOVDQU: return 7;
+                default: return -1;
+            }
+        };
+        const int k = mvKind(m);
+        if (k >= 0) {
+            if (k == 7) {  // MASKMOVDQU xmm1, xmm2: mask-store xmm1 to [rdi]
+                uint8_t data[16];
+                uint8_t mask[16];
+                if (!loadXmm(0, data)) return Flow::Fail;
+                if (!loadXmm(1, mask)) return Flow::Fail;
+                uint64_t rdi = 0;
+                if (!readReg(ZYDIS_REGISTER_RDI, rdi)) return Flow::Fail;
+                for (int j = 0; j < 16; ++j) {
+                    if (mask[j] & 0x80u) {
+                        if (!writeMem(rdi + j, &data[j], 1)) { memFault(rdi + j); return Flow::Fail; }
+                    }
+                }
+                return Flow::Next;
+            }
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            if (k <= 3) {
+                uint8_t out[16];
+                memcpy(out, dst, 16);
+                if (k == 0) {  // MOVLPS: low 64 = src low
+                    memcpy(out, srcb, 8);
+                } else if (k == 1) {  // MOVHPS: high 64 = src low
+                    memcpy(out + 8, srcb, 8);
+                } else if (k == 2) {  // MOVLHPS: high 64 = src low 64
+                    memcpy(out + 8, srcb, 8);
+                } else {  // MOVHLPS: low 64 = src high 64
+                    memcpy(out, srcb + 8, 8);
+                }
+                if (!storeXmm(0, out)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // MOVNTPS/MOVNTPD/MOVNTDQ: store 16 bytes to memory (hint ignored).
+            Loc dloc;
+            if (!locate(ops[0], dloc)) return Flow::Fail;
+            if (dloc.kind != Loc::Kind::Mem) return Flow::Fail;
+            if (!writeMem(dloc.addr, dst, 16)) { memFault(dloc.addr); return Flow::Fail; }
             return Flow::Next;
         }
     }
