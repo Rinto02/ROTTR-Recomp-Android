@@ -1,6 +1,6 @@
 # D3D11-to-Vulkan implementation status
 
-**Status: PARTIAL BACKEND PRIMITIVES — NOT CONNECTED TO ROTTR**
+**Status: PARTIAL DXVK GUEST BRIDGE — GAME DRAW STREAM NOT VERIFIED**
 
 ## Goal and boundary
 
@@ -10,10 +10,11 @@ This workstream does not execute Windows x86-64 instructions, load PE files, pro
 
 ## Backend direction
 
-DXVK Native is the selected D3D11-to-Vulkan implementation direction; Android
-ARM64 build, WSI, and guest COM ABI integration are not yet proven. See
-[ADR 0003](adr/0003-d3d11-vulkan-via-dxvk-native.md). Do not treat the current
-project-owned device/backend primitives as a complete replacement for DXVK.
+DXVK Native v3.2 is pinned and the repository now contains Android WSI source,
+D3D11/DXGI guest creation entry points, generated COM proxies, and an AAPCS64
+forwarding bridge. These paths are connected in source but have not passed an
+Android build or device Present test. The guest draw stream and actual ROTTR
+frame remain unverified. See [ADR 0003](adr/0003-d3d11-vulkan-via-dxvk-native.md).
 
 ## Code currently present
 
