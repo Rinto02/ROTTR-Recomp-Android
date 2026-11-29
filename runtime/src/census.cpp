@@ -264,7 +264,16 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "popfq", "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
         "test", "xchg", "xor"
     };
-    return extension == "BASE" && supported.find(mnemonic) != supported.end();
+    // B4.1 scalar float SSE/SSE2 arithmetic.
+    static const std::unordered_set<std::string> supportedSse = {
+        "addss", "addsd", "subss", "subsd", "mulss", "mulsd", "divss", "divsd",
+        "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss", "rsqrtss"
+    };
+    if (extension == "BASE")
+        return supported.find(mnemonic) != supported.end();
+    if (extension == "SSE" || extension == "SSE2")
+        return supportedSse.find(mnemonic) != supportedSse.end();
+    return false;
 }
 
 void scanCode(ImageData& image, std::map<std::pair<std::string, std::string>, InstructionCount>& counts,

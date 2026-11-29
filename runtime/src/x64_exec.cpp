@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -2661,6 +2662,114 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
     }
 
     // LDMXCSR/STMXCSR already handled.
+
+    // B4.1 scalar float SSE/SSE2 arithmetic (ADDSS/ADDSD/SUBSS/SUBSD/MULSS/MULSD/
+    // DIVSS/DIVSD/SQRTSS/SQRTSD/MINSS/MINSD/MAXSS/MAXSD/RCPSS/RSQRTSS).
+    {
+        auto scalarKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_ADDSS: case ZYDIS_MNEMONIC_ADDSD: return 0;
+                case ZYDIS_MNEMONIC_SUBSS: case ZYDIS_MNEMONIC_SUBSD: return 1;
+                case ZYDIS_MNEMONIC_MULSS: case ZYDIS_MNEMONIC_MULSD: return 2;
+                case ZYDIS_MNEMONIC_DIVSS: case ZYDIS_MNEMONIC_DIVSD: return 3;
+                case ZYDIS_MNEMONIC_SQRTSS: case ZYDIS_MNEMONIC_SQRTSD: return 4;
+                case ZYDIS_MNEMONIC_MINSS: case ZYDIS_MNEMONIC_MINSD: return 5;
+                case ZYDIS_MNEMONIC_MAXSS: case ZYDIS_MNEMONIC_MAXSD: return 6;
+                case ZYDIS_MNEMONIC_RCPSS: return 7;
+                case ZYDIS_MNEMONIC_RSQRTSS: return 8;
+                default: return -1;
+            }
+        };
+        const int skind = scalarKind(m);
+        if (skind >= 0) {
+            const bool sd = (m == ZYDIS_MNEMONIC_ADDSD || m == ZYDIS_MNEMONIC_SUBSD ||
+                             m == ZYDIS_MNEMONIC_MULSD || m == ZYDIS_MNEMONIC_DIVSD ||
+                             m == ZYDIS_MNEMONIC_SQRTSD || m == ZYDIS_MNEMONIC_MINSD ||
+                             m == ZYDIS_MNEMONIC_MAXSD);
+            const int n = sd ? 8 : 4;
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, static_cast<size_t>(n))) {
+                        memFault(loc.addr);
+                        return Flow::Fail;
+                    }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            double av = 0.0;
+            double bv = 0.0;
+            if (sd) {
+                double aa = 0.0;
+                double bb = 0.0;
+                memcpy(&aa, dst, 8);
+                memcpy(&bb, srcb, 8);
+                av = aa;
+                bv = bb;
+            } else {
+                float aa = 0.0f;
+                float bb = 0.0f;
+                memcpy(&aa, dst, 4);
+                memcpy(&bb, srcb, 4);
+                av = aa;
+                bv = bb;
+            }
+            double r = 0.0;
+            bool invalid = false;
+            bool zeroDiv = false;
+            switch (skind) {
+                case 0: r = av + bv; break;
+                case 1: r = av - bv; break;
+                case 2: r = av * bv; break;
+                case 3:
+                    r = av / bv;
+                    if (bv == 0.0) zeroDiv = true;
+                    break;
+                case 4:
+                    r = std::sqrt(av);
+                    if (av < 0.0) invalid = true;
+                    break;
+                case 5:
+                    r = (std::isnan(av) || std::isnan(bv)) ? bv : (av < bv ? av : bv);
+                    break;
+                case 6:
+                    r = (std::isnan(av) || std::isnan(bv)) ? bv : (av > bv ? av : bv);
+                    break;
+                case 7:
+                    r = 1.0 / av;
+                    if (av == 0.0) zeroDiv = true;
+                    if (std::isinf(av)) invalid = true;
+                    break;
+                default:
+                    r = 1.0 / std::sqrt(av);
+                    if (av < 0.0) invalid = true;
+                    break;
+            }
+            // MXCSR exception flags: IE bit0, ZE bit2.
+            if (invalid) cpu_.mxcsr |= 0x1u;
+            if (zeroDiv) cpu_.mxcsr |= 0x4u;
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            if (sd) {
+                const double rr = r;
+                memcpy(out, &rr, 8);
+            } else {
+                const float rr = static_cast<float>(r);
+                memcpy(out, &rr, 4);
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
 
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
