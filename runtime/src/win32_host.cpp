@@ -3761,23 +3761,34 @@ extern "C" uint64_t host_NtWaitForSingleObject(uint64_t handle,
                                                uint64_t, uint64_t,
                                                uint64_t) {
     (void)alertable;
-    int64_t timeoutMs = -1;
+    uint64_t timeoutMs = 0xffffffffULL;
     if (timeoutPtr != 0) {
-        int64_t timeout = 0;
-        std::memcpy(&timeout, reinterpret_cast<const uint8_t*>(timeoutPtr),
-                    sizeof(timeout));
-        if (timeout < 0) {
-            timeoutMs = static_cast<int64_t>(
-                static_cast<uint64_t>(-timeout) / 10000ULL);
+        int64_t timeout100ns = 0;
+        std::memcpy(&timeout100ns,
+                    reinterpret_cast<const uint8_t*>(timeoutPtr),
+                    sizeof(timeout100ns));
+        if (timeout100ns < 0) {
+            const uint64_t relative100ns =
+                    static_cast<uint64_t>(-(timeout100ns + 1)) + 1U;
+            timeoutMs = relative100ns / 10000ULL;
         } else {
-            timeoutMs = -1;
+            constexpr int64_t kWindowsEpoch100ns = 116444736000000000LL;
+            const int64_t nowUnix100ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count() / 100;
+            const int64_t remaining100ns =
+                    timeout100ns - (nowUnix100ns + kWindowsEpoch100ns);
+            timeoutMs = remaining100ns <= 0
+                    ? 0U : static_cast<uint64_t>(remaining100ns) / 10000ULL;
         }
+        timeoutMs = std::min<uint64_t>(timeoutMs, 0xfffffffeULL);
     }
-    std::lock_guard<std::mutex> lock(g_handlesMutex);
-    auto it = g_handles.find(handle);
-    if (it == g_handles.end()) return 0xC0000008;
-    if (it->second.signaled) return 0;
-    return 0x102;
+    const uint64_t waitResult = host_WaitForSingleObject(
+            handle, timeoutMs, 0, 0, 0, 0, 0, 0);
+    if (waitResult == 0) return 0;          // STATUS_SUCCESS
+    if (waitResult == 0x102) return 0x102;  // STATUS_TIMEOUT
+    return 0xC0000008;                      // STATUS_INVALID_HANDLE
 }
 extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t,
