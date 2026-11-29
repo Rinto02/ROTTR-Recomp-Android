@@ -5926,14 +5926,33 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+namespace {
+void putU16(uint8_t* p, uint16_t v) { std::memcpy(p, &v, sizeof(v)); }
+void putU32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, sizeof(v)); }
+void putU64(uint8_t* p, uint64_t v) { std::memcpy(p, &v, sizeof(v)); }
+}  // namespace
+
 extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
-    (void)lpSystemInfo;
-
+    if (lpSystemInfo == 0) return 0;
+    auto* info = reinterpret_cast<uint8_t*>(lpSystemInfo);
+    std::memset(info, 0, 48);
+    putU16(info + 0, 9);    // PROCESSOR_ARCHITECTURE_AMD64
+    putU32(info + 4, 4096); // dwPageSize
+    putU64(info + 8, 0x10000ULL);  // lpMinimumApplicationAddress
+    putU64(info + 16, 0x7ffffeffffULL);  // lpMaximumApplicationAddress
+    const long processors = sysconf(_SC_NPROCESSORS_ONLN);
+    const uint32_t count = processors > 0 ? static_cast<uint32_t>(processors) : 1;
+    putU64(info + 24, count >= 64 ? ~0ULL : ((1ULL << count) - 1ULL));  // mask
+    putU32(info + 32, count);     // dwNumberOfProcessors
+    putU32(info + 36, 8664);      // dwProcessorType = PROCESSOR_AMD_X8664
+    putU32(info + 40, 65536);     // dwAllocationGranularity
+    putU16(info + 44, 6);         // wProcessorLevel
+    putU16(info + 46, 0x3a09);    // wProcessorRevision
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
+    return 0;
 }
 extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMinorVersion,
                                          uint64_t spMajorVersion, uint64_t spMinorVersion,
@@ -5951,12 +5970,26 @@ extern "C" uint64_t host_GetVersionExW(uint64_t lpVersionInformation,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t) {
-    if (lpVersionInformation != 0) {
-        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-        return 1;
+    // Report a plausible Windows version so version-dependent behavior picks
+    // a supported code path instead of failing.
+    if (lpVersionInformation == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
     }
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    auto* info = reinterpret_cast<uint8_t*>(lpVersionInformation);
+    uint32_t size = 0;
+    std::memcpy(&size, info, sizeof(size));
+    if (size < 132) {  // minimum OSVERSIONINFOEXW without CSDVersion tail
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    putU32(info + 0, size);                        // dwOSVersionInfoSize
+    putU32(info + 4, 10);                          // dwMajorVersion (Windows 10)
+    putU32(info + 8, 0);                           // dwMinorVersion
+    putU32(info + 12, 19041);                      // dwBuildNumber
+    putU32(info + 16, 2);                          // dwPlatformId = VER_PLATFORM_WIN32_NT
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t dwType,
@@ -6000,25 +6033,51 @@ extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
     return 0;
 }
 extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)lpFileName;
-
-    // Simplified: return INVALID_FILE_ATTRIBUTES
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
-    return 0xFFFFFFFF;
+    const char* path = reinterpret_cast<const char*>(lpFileName);
+    if (path == nullptr || path[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0xFFFFFFFF;
+    }
+    struct stat status{};
+    if (stat(path, &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0xFFFFFFFF;  // INVALID_FILE_ATTRIBUTES
+    }
+    uint32_t attrs = 0;
+    if (status.st_mode & S_IFDIR) attrs |= 0x10;   // FILE_ATTRIBUTE_DIRECTORY
+    else attrs |= 0x80;                              // FILE_ATTRIBUTE_NORMAL
+    if (!(status.st_mode & S_IWUSR)) attrs |= 0x1;  // FILE_ATTRIBUTE_READONLY
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return attrs;
 }
 extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)lpFileName;
-    (void)dwFileAttributes;
-
-    // Simplified: return success
+    const char* path = reinterpret_cast<const char*>(lpFileName);
+    if (path == nullptr || path[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    struct stat status{};
+    if (stat(path, &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    mode_t mode = status.st_mode;
+    if (dwFileAttributes & 0x1)  // FILE_ATTRIBUTE_READONLY
+        mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
+    else
+        mode |= (S_IWUSR | S_IWGRP);
+    if (chmod(path, mode) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
 
 extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Simplified: return success
+    // Thread priority is cosmetic on Android: silently succeed.
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return 1;
 }
 
 extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
