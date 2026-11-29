@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <map>
+#include <malloc.h>
 #include <memory>
 #include <mutex>
 #include <limits>
@@ -110,6 +111,9 @@ extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 struct EventEntry;
+struct MutexEntry;
+struct SemEntry;
+struct SrwLockEntry;
 extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 extern std::mutex g_eventsMutex;
 extern std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
@@ -3037,7 +3041,6 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
 // =====================================================================
 // Register host modules with their exports
 // =====================================================================
-namespace rottr {
 bool isExitRequested() { return g_exitRequested.load(); }
 uint32_t getExitCode() { return g_exitCode; }
 void setExitCode(uint32_t code) {
@@ -3273,7 +3276,6 @@ void registerHostModules() {
 // =====================================================================
 // ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
-namespace rottr {
 extern "C" uint64_t host_RtlCaptureContext(uint64_t contextPtr, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t) {
@@ -3419,7 +3421,6 @@ extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
 // =====================================================================
 // More ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
-namespace rottr {
 extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
                                          uint64_t size, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
@@ -3461,7 +3462,7 @@ extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
     if (ptr == 0) return 0;
-    return static_cast<uint64_t>(std::malloc_usable_size
+    return static_cast<uint64_t>(malloc_usable_size
         ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
 }
 extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
@@ -3537,7 +3538,6 @@ extern "C" uint64_t host_RtlFlushSList(uint64_t headPtr, uint64_t, uint64_t,
 // =====================================================================
 // Nt* system call implementations (part 1)
 // =====================================================================
-namespace rottr {
 extern "C" uint64_t host_NtQueryInformationProcess(uint64_t processHandle,
                                                   uint64_t infoClass,
                                                   uint64_t infoPtr,
@@ -3603,7 +3603,6 @@ extern "C" uint64_t host_NtYieldExecution(uint64_t, uint64_t, uint64_t,
 // =====================================================================
 // Nt* system call implementations (part 2)
 // =====================================================================
-namespace rottr {
 extern "C" uint64_t host_NtContinue(uint64_t contextPtr, uint64_t alertable,
                                     uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t) {
@@ -3697,7 +3696,6 @@ extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
 // =====================================================================
 // C3: Virtual memory completeness
 // =====================================================================
-namespace rottr {
 extern "C" uint64_t host_VirtualLock(uint64_t address, uint64_t size,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
@@ -4127,18 +4125,6 @@ extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint6
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
     return 0xFFFFFFFF;
 }
-extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Simplified: return success
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-
-extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Simplified: return INVALID_FILE_ATTRIBUTES
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
-    return 0xFFFFFFFF;
-}
-
 extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // Simplified: return success
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
