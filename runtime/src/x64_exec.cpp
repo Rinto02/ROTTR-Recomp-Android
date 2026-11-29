@@ -4183,7 +4183,7 @@ Executor::Flow Executor::execVex() {
 }
 
 Executor::Flow Executor::execX87() {
-    const ZydisMnemonic m = in.mnemonic;
+    const ZydisMnemonic m = cur_.info.mnemonic;
     const ZydisDecodedOperand* ops = cur_.operands;
     auto top = [&]() -> unsigned { return (cpu_.fsw >> 11) & 7u; };
     auto setTop = [&](unsigned t) {
@@ -4195,13 +4195,13 @@ Executor::Flow Executor::execX87() {
         v.signExp = static_cast<uint16_t>(p[8] | (p[9] << 8));
         uint64_t sig = 0;
         for (int i = 7; i >= 0; --i) sig = (sig << 8) | p[i];
-        v.significand = sig;
+        v.signif = sig;
     };
     auto tagForExt = [&](const extFloat80_t& v) -> uint16_t {
         const uint16_t exponent = static_cast<uint16_t>(v.signExp & 0x7FFFU);
-        if (exponent == 0 && v.significand == 0) return 1;
+        if (exponent == 0 && v.signif == 0) return 1;
         if (exponent == 0 || exponent == 0x7FFFU ||
-            (v.significand & 0x8000000000000000ULL) == 0) return 2;
+            (v.signif & 0x8000000000000000ULL) == 0) return 2;
         return 0;
     };
     auto setTag = [&](unsigned idx, uint16_t tag) {
@@ -4211,7 +4211,7 @@ Executor::Flow Executor::execX87() {
     };
     auto storeExt = [&](unsigned idx, const extFloat80_t& v) {
         uint8_t* p = cpu_.st[idx];
-        uint64_t sig = v.significand;
+        uint64_t sig = v.signif;
         for (int i = 0; i < 8; ++i) { p[i] = static_cast<uint8_t>(sig & 0xFFu); sig >>= 8; }
         p[8] = static_cast<uint8_t>(v.signExp & 0xFFu);
         p[9] = static_cast<uint8_t>((v.signExp >> 8) & 0xFFu);
@@ -4238,8 +4238,8 @@ Executor::Flow Executor::execX87() {
         const uint16_t exponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
         if (exponent == 0x7FFFU) return 16384;
         if (exponent != 0) return static_cast<int>(exponent) - 16383;
-        if (value.significand == 0) return -20000;
-        uint64_t significand = value.significand;
+        if (value.signif == 0) return -20000;
+        uint64_t significand = value.signif;
         int shift = 0;
         while ((significand & 0x8000000000000000ULL) == 0) {
             significand <<= 1U;
@@ -4251,8 +4251,8 @@ Executor::Flow Executor::execX87() {
         extFloat80_t result = value;
         const uint16_t sign = static_cast<uint16_t>(value.signExp & 0x8000U);
         const uint16_t exponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
-        if (exponent == 0x7FFFU || (exponent == 0 && value.significand == 0)) return result;
-        uint64_t significand = value.significand;
+        if (exponent == 0x7FFFU || (exponent == 0 && value.signif == 0)) return result;
+        uint64_t significand = value.signif;
         int unbiased = 0;
         if (exponent == 0) {
             int shift = 0;
@@ -4265,30 +4265,30 @@ Executor::Flow Executor::execX87() {
             unbiased = static_cast<int>(exponent) - 16383;
         }
         const int scaledExponent = unbiased + amount;
-        result.significand = significand;
+        result.signif = significand;
         if (scaledExponent > 16383) {
             result.signExp = static_cast<uint16_t>(sign | 0x7FFFU);
-            result.significand = 0x8000000000000000ULL;
+            result.signif = 0x8000000000000000ULL;
         } else if (scaledExponent >= -16382) {
             result.signExp = static_cast<uint16_t>(sign | (scaledExponent + 16383));
         } else {
             const unsigned shift = static_cast<unsigned>(-16382 - scaledExponent);
             result.signExp = sign;
-            result.significand = shift >= 64U ? 0 : (significand >> shift);
+            result.signif = shift >= 64U ? 0 : (significand >> shift);
         }
         return result;
     };
     auto ext80IntegerLow3 = [&](const extFloat80_t& value) -> uint8_t {
         const int exponent = ext80Exponent(value);
         if ((value.signExp & 0x7FFFU) == 0x7FFFU ||
-            exponent < 0 || exponent == -20000 || value.significand == 0) return 0;
+            exponent < 0 || exponent == -20000 || value.signif == 0) return 0;
         uint8_t bits = 0;
         if (exponent < 63)
-            bits = static_cast<uint8_t>((value.significand >> (63 - exponent)) & 7U);
+            bits = static_cast<uint8_t>((value.signif >> (63 - exponent)) & 7U);
         else if (exponent == 63)
-            bits = static_cast<uint8_t>(value.significand & 7U);
+            bits = static_cast<uint8_t>(value.signif & 7U);
         else
-            bits = static_cast<uint8_t>((value.significand << (exponent - 63)) & 7U);
+            bits = static_cast<uint8_t>((value.signif << (exponent - 63)) & 7U);
         if ((value.signExp & 0x8000U) != 0) bits = static_cast<uint8_t>((0U - bits) & 7U);
         return bits;
     };
@@ -4296,7 +4296,7 @@ Executor::Flow Executor::execX87() {
         const int exponent = ext80Exponent(value);
         if (exponent < 0 || exponent == -20000) return 0;
         if (exponent > 15) return (value.signExp & 0x8000U) != 0 ? -20000 : 20000;
-        const uint64_t magnitude = value.significand >> (63 - exponent);
+        const uint64_t magnitude = value.signif >> (63 - exponent);
         const int bounded = magnitude > 20000U ? 20000 : static_cast<int>(magnitude);
         return (value.signExp & 0x8000U) != 0 ? -bounded : bounded;
     };
@@ -4367,7 +4367,7 @@ Executor::Flow Executor::execX87() {
         v.signExp = static_cast<uint16_t>(buf[8] | (buf[9] << 8));
         uint64_t sig = 0;
         for (int i = 7; i >= 0; --i) sig = (sig << 8) | buf[i];
-        v.significand = sig;
+        v.signif = sig;
         push(v);
         return Flow::Next;
     }
@@ -4391,7 +4391,7 @@ Executor::Flow Executor::execX87() {
         extFloat80_t v;
         loadExt(stIdx(0), v);
         uint8_t buf[10];
-        uint64_t sig = v.significand;
+        uint64_t sig = v.signif;
         for (int i = 0; i < 8; ++i) { buf[i] = static_cast<uint8_t>(sig & 0xFFu); sig >>= 8; }
         buf[8] = static_cast<uint8_t>(v.signExp & 0xFFu);
         buf[9] = static_cast<uint8_t>((v.signExp >> 8) & 0xFFu);
@@ -4474,7 +4474,7 @@ Executor::Flow Executor::execX87() {
                 b.signExp = static_cast<uint16_t>(buf[8] | (buf[9] << 8));
                 uint64_t sig = 0;
                 for (int i = 7; i >= 0; --i) sig = (sig << 8) | buf[i];
-                b.significand = sig;
+                b.signif = sig;
                 extFloat80_t r = fn(a, b);
                 storeExt(stIdx(0), r);
             }
@@ -4496,8 +4496,8 @@ Executor::Flow Executor::execX87() {
                                    : 0u;
             loadExt(stIdx(i ? i : 1), b);
         }
-        const bool unordered = ((a.signExp & 0x7FFFu) == 0x7FFFu && a.significand != 0) ||
-                               ((b.signExp & 0x7FFFu) == 0x7FFFu && b.significand != 0);
+        const bool unordered = ((a.signExp & 0x7FFFu) == 0x7FFFu && a.signif != 0) ||
+                               ((b.signExp & 0x7FFFu) == 0x7FFFu && b.signif != 0);
         // Condition codes C0..C3 in FSW bits 8..11.
         uint16_t cc = 0;
         if (unordered) {
@@ -4596,15 +4596,15 @@ Executor::Flow Executor::execX87() {
         extFloat80_t significand = source;
         extFloat80_t exponentValue{};
         const uint16_t exponentField = static_cast<uint16_t>(source.signExp & 0x7FFFU);
-        if (exponentField == 0 && source.significand == 0) {
+        if (exponentField == 0 && source.signif == 0) {
             exponentValue.signExp = 0xFFFFU;
-            exponentValue.significand = 0x8000000000000000ULL;
+            exponentValue.signif = 0x8000000000000000ULL;
         } else if (exponentField == 0x7FFFU) {
-            if (source.significand == 0x8000000000000000ULL) {
+            if (source.signif == 0x8000000000000000ULL) {
                 exponentValue.signExp = 0x7FFFU;
-                exponentValue.significand = 0x8000000000000000ULL;
+                exponentValue.signif = 0x8000000000000000ULL;
                 significand.signExp = static_cast<uint16_t>((source.signExp & 0x8000U) | 0x3FFFU);
-                significand.significand = 0x8000000000000000ULL;
+                significand.signif = 0x8000000000000000ULL;
             } else {
                 exponentValue = source;
             }
@@ -4626,7 +4626,7 @@ Executor::Flow Executor::execX87() {
         const int exponentDifference = ext80Exponent(dividend) - ext80Exponent(divisor);
         const bool special = (dividend.signExp & 0x7FFFU) == 0x7FFFU ||
                              (divisor.signExp & 0x7FFFU) == 0x7FFFU ||
-                             divisor.significand == 0;
+                             divisor.signif == 0;
         extFloat80_t quotient{};
         extFloat80_t remainder{};
         const bool partial = !special && exponentDifference >= 64;
@@ -4650,7 +4650,7 @@ Executor::Flow Executor::execX87() {
             if ((quotientBits & 1U) != 0) cpu_.fsw |= (1U << 9U);
             if ((quotientBits & 2U) != 0) cpu_.fsw |= (1U << 14U);
         }
-        if (remainder.significand == 0)
+        if (remainder.signif == 0)
             remainder.signExp = static_cast<uint16_t>(remainder.signExp | (dividend.signExp & 0x8000U));
         storeExt(stIdx(0), remainder);
         return Flow::Next;
@@ -4662,24 +4662,24 @@ Executor::Flow Executor::execX87() {
         loadExt(stIdx(1), scale);
         const uint16_t scaleExponent = static_cast<uint16_t>(scale.signExp & 0x7FFFU);
         const uint16_t valueExponent = static_cast<uint16_t>(value.signExp & 0x7FFFU);
-        if (scaleExponent == 0x7FFFU && scale.significand != 0x8000000000000000ULL) {
+        if (scaleExponent == 0x7FFFU && scale.signif != 0x8000000000000000ULL) {
             value = scale;
-            value.significand |= 0xC000000000000000ULL;
+            value.signif |= 0xC000000000000000ULL;
         } else if (scaleExponent == 0x7FFFU) {
             const bool scaleNegative = (scale.signExp & 0x8000U) != 0;
-            const bool valueZero = valueExponent == 0 && value.significand == 0;
+            const bool valueZero = valueExponent == 0 && value.signif == 0;
             const bool valueInfinity = valueExponent == 0x7FFFU &&
-                                       value.significand == 0x8000000000000000ULL;
+                                       value.signif == 0x8000000000000000ULL;
             const bool valueNaN = valueExponent == 0x7FFFU && !valueInfinity;
             if (valueNaN || (scaleNegative && valueInfinity) || (!scaleNegative && valueZero)) {
                 value.signExp = static_cast<uint16_t>((value.signExp & 0x8000U) | 0x7FFFU);
-                value.significand = 0xC000000000000000ULL;
+                value.signif = 0xC000000000000000ULL;
             } else if (scaleNegative) {
                 value.signExp = static_cast<uint16_t>(value.signExp & 0x8000U);
-                value.significand = 0;
+                value.signif = 0;
             } else {
                 value.signExp = static_cast<uint16_t>((value.signExp & 0x8000U) | 0x7FFFU);
-                value.significand = 0x8000000000000000ULL;
+                value.signif = 0x8000000000000000ULL;
             }
         } else {
             value = ext80ScalePowerOfTwo(value, ext80TruncateScale(scale));
@@ -4700,7 +4700,7 @@ Executor::Flow Executor::execX87() {
         cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 10U));
         extFloat80_t ln2{};
         ln2.signExp = 0x3FFEU;
-        ln2.significand = 0xB17217F7D1CF79ACULL;
+        ln2.signif = 0xB17217F7D1CF79ACULL;
         const extFloat80_t y = extF80_mul(x, ln2);
         extFloat80_t term = y;
         extFloat80_t sum = y;
@@ -4720,20 +4720,20 @@ Executor::Flow Executor::execX87() {
         const bool negative = (x.signExp & 0x8000U) != 0;
         extFloat80_t log2x{};
         if (exponentField == 0x7FFFU) {
-            if (x.significand == 0x8000000000000000ULL && !negative) {
+            if (x.signif == 0x8000000000000000ULL && !negative) {
                 log2x.signExp = 0x7FFFU;
-                log2x.significand = 0x8000000000000000ULL;
+                log2x.signif = 0x8000000000000000ULL;
             } else {
                 log2x = x;
-                log2x.significand |= 0xC000000000000000ULL;
+                log2x.signif |= 0xC000000000000000ULL;
             }
-        } else if (exponentField == 0 && x.significand == 0) {
+        } else if (exponentField == 0 && x.signif == 0) {
             log2x.signExp = 0xFFFFU;
-            log2x.significand = 0x8000000000000000ULL;
+            log2x.signif = 0x8000000000000000ULL;
             cpu_.fsw |= (1U << 2U);
         } else if (negative) {
             log2x.signExp = 0x7FFFU;
-            log2x.significand = 0xC000000000000000ULL;
+            log2x.signif = 0xC000000000000000ULL;
             cpu_.fsw |= 1U;
         } else {
             const int exponent = ext80Exponent(x);
@@ -4750,7 +4750,7 @@ Executor::Flow Executor::execX87() {
             }
             extFloat80_t ln2{};
             ln2.signExp = 0x3FFEU;
-            ln2.significand = 0xB17217F7D1CF79ACULL;
+            ln2.signif = 0xB17217F7D1CF79ACULL;
             const extFloat80_t lnMantissa = extF80_mul(i64_to_extF80(2), sum);
             const extFloat80_t logMantissa = extF80_div(lnMantissa, ln2);
             log2x = extF80_add(i64_to_extF80(exponent), logMantissa);
@@ -4767,10 +4767,10 @@ Executor::Flow Executor::execX87() {
         const uint16_t exponentField = static_cast<uint16_t>(input.signExp & 0x7FFFU);
         if (exponentField == 0x7FFFU) {
             extFloat80_t result = input;
-            if (input.significand == 0x8000000000000000ULL ||
-                (input.significand & 0x4000000000000000ULL) == 0)
+            if (input.signif == 0x8000000000000000ULL ||
+                (input.signif & 0x4000000000000000ULL) == 0)
                 cpu_.fsw |= 1U;
-            result.significand |= 0xC000000000000000ULL;
+            result.signif |= 0xC000000000000000ULL;
             cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 10U));
             storeExt(stIdx(0), result);
             push(one);
@@ -4786,7 +4786,7 @@ Executor::Flow Executor::execX87() {
 
         extFloat80_t halfPi{};
         halfPi.signExp = 0x3FFFU;
-        halfPi.significand = 0xC90FDAA22168C235ULL;
+        halfPi.signif = 0xC90FDAA22168C235ULL;
         extFloat80_t remainder = extF80_rem(input, halfPi);
 
         // Recover the parity of the nearest reduction quotient without converting
@@ -4796,8 +4796,8 @@ Executor::Flow Executor::execX87() {
             extFloat80_t magnitude = input;
             magnitude.signExp = static_cast<uint16_t>(magnitude.signExp & 0x7FFFU);
             const extFloat80_t normalized = ext80ScalePowerOfTwo(magnitude, -inputExponent);
-            const uint64_t numerator = normalized.significand;
-            const uint64_t denominator = halfPi.significand;
+            const uint64_t numerator = normalized.signif;
+            const uint64_t denominator = halfPi.signif;
             if (inputExponent == -1) {
                 const unsigned __int128 divisor =
                     static_cast<unsigned __int128>(denominator) << 1U;
@@ -4860,31 +4860,31 @@ Executor::Flow Executor::execX87() {
         const bool yNegative = (y.signExp & 0x8000U) != 0;
         const uint16_t xExponent = static_cast<uint16_t>(x.signExp & 0x7FFFU);
         const uint16_t yExponent = static_cast<uint16_t>(y.signExp & 0x7FFFU);
-        const bool xZero = xExponent == 0 && x.significand == 0;
-        const bool yZero = yExponent == 0 && y.significand == 0;
+        const bool xZero = xExponent == 0 && x.signif == 0;
+        const bool yZero = yExponent == 0 && y.signif == 0;
         const bool xInfinity = xExponent == 0x7FFFU &&
-                               x.significand == 0x8000000000000000ULL;
+                               x.signif == 0x8000000000000000ULL;
         const bool yInfinity = yExponent == 0x7FFFU &&
-                               y.significand == 0x8000000000000000ULL;
+                               y.signif == 0x8000000000000000ULL;
         const bool xNaN = xExponent == 0x7FFFU && !xInfinity;
         const bool yNaN = yExponent == 0x7FFFU && !yInfinity;
 
         extFloat80_t pi{};
         pi.signExp = 0x4000U;
-        pi.significand = 0xC90FDAA22168C235ULL;
+        pi.signif = 0xC90FDAA22168C235ULL;
         extFloat80_t halfPi{};
         halfPi.signExp = 0x3FFFU;
-        halfPi.significand = 0xC90FDAA22168C235ULL;
+        halfPi.signif = 0xC90FDAA22168C235ULL;
         extFloat80_t quarterPi{};
         quarterPi.signExp = 0x3FFEU;
-        quarterPi.significand = 0xC90FDAA22168C235ULL;
+        quarterPi.signif = 0xC90FDAA22168C235ULL;
         const extFloat80_t one = i64_to_extF80(1);
         extFloat80_t result{};
 
         if (xNaN || yNaN) {
             result = yNaN ? y : x;
-            if ((result.significand & 0x4000000000000000ULL) == 0) cpu_.fsw |= 1U;
-            result.significand |= 0xC000000000000000ULL;
+            if ((result.signif & 0x4000000000000000ULL) == 0) cpu_.fsw |= 1U;
+            result.signif |= 0xC000000000000000ULL;
         } else if (xInfinity && yInfinity) {
             result = xNegative ? extF80_add(halfPi, quarterPi) : quarterPi;
             if (yNegative) result.signExp ^= 0x8000U;
@@ -6658,12 +6658,12 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 case ZYDIS_MNEMONIC_PMINSD: return 12;
                 case ZYDIS_MNEMONIC_PMAXSB: return 13;
                 case ZYDIS_MNEMONIC_PMAXSD: return 14;
-                case ZYDIS_MNEMONIC_PMPSADBW: return 15;
+                case ZYDIS_MNEMONIC_MPSADBW: return 15;
                 case ZYDIS_MNEMONIC_PHMINPOSUW: return 16;
-                case ZYDIS_MNEMONIC_PROTB: return 17;
-                case ZYDIS_MNEMONIC_PROTW: return 18;
-                case ZYDIS_MNEMONIC_PROTD: return 19;
-                case ZYDIS_MNEMONIC_PROTQ: return 20;
+                case ZYDIS_MNEMONIC_VPROTB: return 17;
+                case ZYDIS_MNEMONIC_VPROTW: return 18;
+                case ZYDIS_MNEMONIC_VPROTD: return 19;
+                case ZYDIS_MNEMONIC_VPROTQ: return 20;
                 default: return -1;
             }
         };
@@ -6895,9 +6895,9 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             }
             if (!store(dl, c)) return Flow::Fail;
         } else {
-            uint32_t crc = 0;
-            if (!load(dl, crc)) return Flow::Fail;
-            crc = static_cast<uint32_t>(crc & 0xFFFFFFFFu);
+            uint64_t crcValue = 0;
+            if (!load(dl, crcValue)) return Flow::Fail;
+            uint32_t crc = static_cast<uint32_t>(crcValue);
             for (int i = 0; i < esz; ++i)
                 crc = crc8(crc, static_cast<uint8_t>(src >> (i * 8)));
             if (!store(dl, static_cast<uint64_t>(crc))) return Flow::Fail;
