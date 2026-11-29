@@ -3348,6 +3348,314 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B4.5 packed integer arithmetic, compare, shift (PADDB/W/D/Q, PSUBB/W/D/Q,
+    // PMULLW/PMULLD, PMINUB/PMINUW/PMINUD/PMAXUB/PMAXUW/PMAXUD, PAVGB/PAVGW,
+    // PCMPEQB/W/D/Q, PCMPGTB/W/D/Q, PSLLW/D/Q, PSRLW/D/Q, PSRAW/D, PSLLDQ/PSRLDQ,
+    // PMADDWD, PSADBW, PMOVMSKB, MOVMSKPS/MOVMSKPD).
+    {
+        auto intKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_PADDB: return 0;
+                case ZYDIS_MNEMONIC_PADDW: return 1;
+                case ZYDIS_MNEMONIC_PADDD: return 2;
+                case ZYDIS_MNEMONIC_PADDQ: return 3;
+                case ZYDIS_MNEMONIC_PSUBB: return 4;
+                case ZYDIS_MNEMONIC_PSUBW: return 5;
+                case ZYDIS_MNEMONIC_PSUBD: return 6;
+                case ZYDIS_MNEMONIC_PSUBQ: return 7;
+                case ZYDIS_MNEMONIC_PMULLW: return 8;
+                case ZYDIS_MNEMONIC_PMULLD: return 9;
+                case ZYDIS_MNEMONIC_PMINUB: return 10;
+                case ZYDIS_MNEMONIC_PMINUW: return 11;
+                case ZYDIS_MNEMONIC_PMINUD: return 12;
+                case ZYDIS_MNEMONIC_PMAXUB: return 13;
+                case ZYDIS_MNEMONIC_PMAXUW: return 14;
+                case ZYDIS_MNEMONIC_PMAXUD: return 15;
+                case ZYDIS_MNEMONIC_PAVGB: return 16;
+                case ZYDIS_MNEMONIC_PAVGW: return 17;
+                case ZYDIS_MNEMONIC_PCMPEQB: return 18;
+                case ZYDIS_MNEMONIC_PCMPEQW: return 19;
+                case ZYDIS_MNEMONIC_PCMPEQD: return 20;
+                case ZYDIS_MNEMONIC_PCMPEQQ: return 21;
+                case ZYDIS_MNEMONIC_PCMPGTB: return 22;
+                case ZYDIS_MNEMONIC_PCMPGTW: return 23;
+                case ZYDIS_MNEMONIC_PCMPGTD: return 24;
+                case ZYDIS_MNEMONIC_PCMPGTQ: return 25;
+                case ZYDIS_MNEMONIC_PSLLW: return 26;
+                case ZYDIS_MNEMONIC_PSLLD: return 27;
+                case ZYDIS_MNEMONIC_PSLLQ: return 28;
+                case ZYDIS_MNEMONIC_PSRLW: return 29;
+                case ZYDIS_MNEMONIC_PSRLD: return 30;
+                case ZYDIS_MNEMONIC_PSRLQ: return 31;
+                case ZYDIS_MNEMONIC_PSRAW: return 32;
+                case ZYDIS_MNEMONIC_PSRAD: return 33;
+                case ZYDIS_MNEMONIC_PSLLDQ: return 34;
+                case ZYDIS_MNEMONIC_PSRLDQ: return 35;
+                case ZYDIS_MNEMONIC_PMADDWD: return 36;
+                case ZYDIS_MNEMONIC_PSADBW: return 37;
+                case ZYDIS_MNEMONIC_PMOVMSKB: return 38;
+                case ZYDIS_MNEMONIC_MOVMSKPS: return 39;
+                case ZYDIS_MNEMONIC_MOVMSKPD: return 40;
+                default: return -1;
+            }
+        };
+        const int k = intKind(m);
+        if (k >= 0) {
+            // MOVMSKPS/MOVMSKPD/PMOVMSKB write a GPR.
+            if (k >= 38) {
+                uint8_t srcb[16];
+                if (!loadXmm(0, srcb)) return Flow::Fail;
+                uint64_t r = 0;
+                if (k == 38) {
+                    for (int j = 0; j < 16; ++j)
+                        if (srcb[j] & 0x80u) r |= (1ull << j);
+                } else {
+                    const int n = (k == 39) ? 4 : 2;
+                    const int esz = (k == 39) ? 4 : 8;
+                    for (int j = 0; j < n; ++j) {
+                        uint8_t tmp[8];
+                        memcpy(tmp, srcb + j * esz, esz);
+                        if (tmp[esz - 1] & 0x80u) r |= (1ull << j);
+                    }
+                }
+                Loc dloc;
+                if (!locate(ops[0], dloc)) return Flow::Fail;
+                if (!store(dloc, r)) return Flow::Fail;
+                return Flow::Next;
+            }
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            // Shift-by-xmm count is in the low 64 bits of srcb.
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            auto laneOp = [&](int esz, int lanes, auto fn) {
+                for (int j = 0; j < lanes; ++j) {
+                    const int off = j * esz;
+                    if (esz == 1) {
+                        const uint8_t av = dst[off];
+                        const uint8_t bv = srcb[off];
+                        out[off] = fn(av, bv);
+                    } else if (esz == 2) {
+                        uint16_t av = 0;
+                        uint16_t bv = 0;
+                        memcpy(&av, dst + off, 2);
+                        memcpy(&bv, srcb + off, 2);
+                        const uint16_t r = fn(av, bv);
+                        memcpy(out + off, &r, 2);
+                    } else if (esz == 4) {
+                        uint32_t av = 0;
+                        uint32_t bv = 0;
+                        memcpy(&av, dst + off, 4);
+                        memcpy(&bv, srcb + off, 4);
+                        const uint32_t r = fn(av, bv);
+                        memcpy(out + off, &r, 4);
+                    } else {
+                        uint64_t av = 0;
+                        uint64_t bv = 0;
+                        memcpy(&av, dst + off, 8);
+                        memcpy(&bv, srcb + off, 8);
+                        const uint64_t r = fn(av, bv);
+                        memcpy(out + off, &r, 8);
+                    }
+                }
+            };
+            if (k >= 0 && k <= 3) {
+                laneOp(1 << (k & 3), 16 >> (k & 3),
+                       [](uint64_t av, uint64_t bv) { return static_cast<uint8_t>(av + bv); });
+            } else if (k >= 4 && k <= 7) {
+                const int e = k - 4;
+                laneOp(1 << e, 16 >> e,
+                       [](uint64_t av, uint64_t bv) { return static_cast<uint8_t>(av - bv); });
+            } else if (k == 8) {
+                laneOp(2, 8, [](uint64_t av, uint64_t bv) {
+                    return static_cast<uint16_t>(static_cast<uint32_t>(av) * static_cast<uint32_t>(bv));
+                });
+            } else if (k == 9) {
+                laneOp(4, 4, [](uint64_t av, uint64_t bv) {
+                    return static_cast<uint32_t>(av * bv);
+                });
+            } else if (k >= 10 && k <= 15) {
+                const bool isMax = (k >= 13);
+                int esz;
+                if (k == 10 || k == 13)
+                    esz = 1;
+                else if (k == 11 || k == 14)
+                    esz = 2;
+                else
+                    esz = 4;
+                const int lanes = 16 / esz;
+                if (esz == 4) {
+                    laneOp(4, lanes, [isMax](uint64_t av, uint64_t bv) {
+                        return isMax ? static_cast<uint32_t>(av > bv ? av : bv)
+                                     : static_cast<uint32_t>(av < bv ? av : bv);
+                    });
+                } else if (esz == 2) {
+                    laneOp(2, lanes, [isMax](uint64_t av, uint64_t bv) {
+                        return isMax ? static_cast<uint16_t>(av > bv ? av : bv)
+                                     : static_cast<uint16_t>(av < bv ? av : bv);
+                    });
+                } else {
+                    laneOp(1, lanes, [isMax](uint64_t av, uint64_t bv) {
+                        return isMax ? static_cast<uint8_t>(av > bv ? av : bv)
+                                     : static_cast<uint8_t>(av < bv ? av : bv);
+                    });
+                }
+            } else if (k == 16 || k == 17) {
+                const bool word = (k == 17);
+                laneOp(word ? 2 : 1, word ? 8 : 16, [](uint64_t av, uint64_t bv) {
+                    return static_cast<uint8_t>((av + bv + 1) >> 1);
+                });
+            } else if (k >= 18 && k <= 25) {
+                const int e = (k - 18) & 3;  // for EQ: 18..21; GT: 22..25
+                const bool gt = (k >= 22);
+                const int esz = 1 << (e & 3);
+                const int lanes = 16 / esz;
+                const bool dword = (esz == 4);
+                const bool qword = (esz == 8);
+                if (qword) {
+                    laneOp(8, lanes, [gt](uint64_t av, uint64_t bv) {
+                        const bool eq = av == bv;
+                        const bool res = gt ? (static_cast<int64_t>(av) > static_cast<int64_t>(bv)) : eq;
+                        return res ? ~0ull : 0ull;
+                    });
+                } else if (dword) {
+                    laneOp(4, lanes, [gt](uint64_t av, uint64_t bv) {
+                        const bool res = gt ? (static_cast<int32_t>(av) > static_cast<int32_t>(bv))
+                                            : (av == bv);
+                        return res ? ~0u : 0u;
+                    });
+                } else if (esz == 2) {
+                    laneOp(2, lanes, [gt](uint64_t av, uint64_t bv) {
+                        const bool res = gt ? (static_cast<int16_t>(av) > static_cast<int16_t>(bv))
+                                            : (av == bv);
+                        return res ? static_cast<uint16_t>(~0u) : 0u;
+                    });
+                } else {
+                    laneOp(1, lanes, [gt](uint64_t av, uint64_t bv) {
+                        const bool res = gt ? (static_cast<int8_t>(av) > static_cast<int8_t>(bv))
+                                            : (av == bv);
+                        return res ? static_cast<uint8_t>(~0u) : 0u;
+                    });
+                }
+            } else if (k >= 26 && k <= 33) {
+                uint64_t count = 0;
+                memcpy(&count, srcb, 8);
+                if (k <= 28) {  // PSLLW/D/Q
+                    const int e = k - 26;
+                    const int esz = 1 << e;
+                    const int lanes = 16 / esz;
+                    for (int j = 0; j < lanes; ++j) {
+                        const int off = j * esz;
+                        if (esz == 1) {
+                            out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (dst[off] << count));
+                        } else if (esz == 2) {
+                            uint16_t v = 0; memcpy(&v, dst + off, 2);
+                            v = static_cast<uint16_t>(count >= 16 ? 0 : (v << count));
+                            memcpy(out + off, &v, 2);
+                        } else if (esz == 4) {
+                            uint32_t v = 0; memcpy(&v, dst + off, 4);
+                            v = count >= 32 ? 0 : (v << count);
+                            memcpy(out + off, &v, 4);
+                        } else {
+                            uint64_t v = 0; memcpy(&v, dst + off, 8);
+                            v = count >= 64 ? 0 : (v << count);
+                            memcpy(out + off, &v, 8);
+                        }
+                    }
+                } else if (k <= 31) {  // PSRLW/D/Q
+                    const int e = k - 29;
+                    const int esz = 1 << e;
+                    const int lanes = 16 / esz;
+                    for (int j = 0; j < lanes; ++j) {
+                        const int off = j * esz;
+                        if (esz == 1) {
+                            out[off] = static_cast<uint8_t>(count >= 8 ? 0 : (dst[off] >> count));
+                        } else if (esz == 2) {
+                            uint16_t v = 0; memcpy(&v, dst + off, 2);
+                            v = static_cast<uint16_t>(count >= 16 ? 0 : (v >> count));
+                            memcpy(out + off, &v, 2);
+                        } else if (esz == 4) {
+                            uint32_t v = 0; memcpy(&v, dst + off, 4);
+                            v = count >= 32 ? 0 : (v >> count);
+                            memcpy(out + off, &v, 4);
+                        } else {
+                            uint64_t v = 0; memcpy(&v, dst + off, 8);
+                            v = count >= 64 ? 0 : (v >> count);
+                            memcpy(out + off, &v, 8);
+                        }
+                    }
+                } else {  // PSRAW/PSRAD
+                    const int esz = (k == 32) ? 2 : 4;
+                    const int lanes = 16 / esz;
+                    for (int j = 0; j < lanes; ++j) {
+                        const int off = j * esz;
+                        if (esz == 2) {
+                            int16_t v = 0; memcpy(&v, dst + off, 2);
+                            v = static_cast<int16_t>(count >= 16 ? (v < 0 ? -1 : 0) : (v >> count));
+                            memcpy(out + off, &v, 2);
+                        } else {
+                            int32_t v = 0; memcpy(&v, dst + off, 4);
+                            v = count >= 32 ? (v < 0 ? -1 : 0) : (v >> count);
+                            memcpy(out + off, &v, 4);
+                        }
+                    }
+                }
+            } else if (k == 34 || k == 35) {  // PSLLDQ/PSRLDQ
+                uint64_t count = 0;
+                memcpy(&count, srcb, 8);
+                if (k == 34) {
+                    if (count >= 16) {
+                        memset(out, 0, 16);
+                    } else if (count > 0) {
+                        memmove(out + count, out, 16 - count);
+                        memset(out, 0, count);
+                    }
+                } else {
+                    if (count >= 16) {
+                        memset(out, 0, 16);
+                    } else if (count > 0) {
+                        memmove(out, out + count, 16 - count);
+                        memset(out + 16 - count, 0, count);
+                    }
+                }
+            } else if (k == 36) {  // PMADDWD
+                for (int j = 0; j < 4; ++j) {
+                    int16_t a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+                    memcpy(&a0, dst + j * 4, 2);
+                    memcpy(&a1, dst + j * 4 + 2, 2);
+                    memcpy(&b0, srcb + j * 4, 2);
+                    memcpy(&b1, srcb + j * 4 + 2, 2);
+                    const int32_t r = static_cast<int32_t>(a0) * b0 + static_cast<int32_t>(a1) * b1;
+                    memcpy(out + j * 4, &r, 4);
+                }
+            } else if (k == 37) {  // PSADBW
+                uint64_t sum = 0;
+                for (int j = 0; j < 8; ++j) {
+                    const int d = static_cast<int>(dst[j]) - static_cast<int>(srcb[j]);
+                    sum += static_cast<uint64_t>(d < 0 ? -d : d);
+                }
+                memset(out, 0, 8);
+                memcpy(out + 8, &sum, 8);
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
