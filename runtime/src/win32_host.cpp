@@ -34,10 +34,14 @@
 #include <chrono>
 #include <cerrno>
 #include <cctype>
+#include <condition_variable>
 #include <ctime>
+#include <deque>
 namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
 // C3 exports defined at the end of this translation unit. They are referenced
 // by registerHostModules() above, so declare them here.
 extern "C" uint64_t host_VirtualLock(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -195,10 +199,29 @@ struct HandleEntry {
     uint64_t safSize = 0;     // size for SAF-backed handles
     uint64_t offset = 0;      // current file offset
     std::string path;         // file path for handles backed by a file
+    uint64_t iocp = 0;        // K3.2: associated I/O completion port
+    uint64_t completionKey = 0;  // K3.2: IOCP completion key
 };
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
+// ---- K3.2: I/O completion ports and overlapped I/O ----
+struct IoCompletionPacket {
+    uint64_t overlapped = 0;   // guest OVERLAPPED*
+    uint64_t bytes = 0;
+    uint64_t status = 0;       // 0 = success, else Win32 error code
+    uint64_t key = 0;          // completion key from CreateIoCompletionPort
+    uint64_t handle = 0;
+};
+struct IoCompletionPortEntry {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<IoCompletionPacket> queue;
+    bool closed = false;
+};
+std::map<uint64_t, std::shared_ptr<IoCompletionPortEntry>> g_ioPorts;
+std::mutex g_ioPortsMutex;
+uint64_t g_nextIoPortHandle = 0x40000000;
 PeModuleRegistry* g_guestModuleRegistry = nullptr;
 std::mutex g_guestModuleRegistryMutex;
 uint64_t allocHandle(uint64_t type) {
@@ -273,6 +296,42 @@ bool callbackMemoryRange(uint64_t address, size_t length, bool write,
     if (address == 0 && length != 0) return false;
     result = reinterpret_cast<uint8_t*>(address);
     return true;
+}
+// ---- K3.2: overlapped completion helpers ----
+std::shared_ptr<IoCompletionPortEntry> findIoPort(uint64_t port) {
+    std::lock_guard<std::mutex> lock(g_ioPortsMutex);
+    auto it = g_ioPorts.find(port);
+    return it == g_ioPorts.end() ? nullptr : it->second;
+}
+// Complete a guest OVERLAPPED: write Internal/InternalHigh, signal hEvent, and
+// post a packet to the handle's completion port when it is associated. The
+// caller supplies port/key because it already holds g_handlesMutex.
+void publishOverlappedCompletion(uint64_t overlapped, uint64_t bytes,
+                                 uint64_t status, uint64_t port,
+                                 uint64_t key) {
+    if (overlapped != 0) {
+        uint8_t* ov = nullptr;
+        if (callbackMemoryRange(overlapped, 32, true, ov)) {
+            const uint64_t internal = status;      // 0 == STATUS_SUCCESS
+            const uint64_t internalHigh = bytes;
+            std::memcpy(ov + 0, &internal, sizeof(internal));
+            std::memcpy(ov + 8, &internalHigh, sizeof(internalHigh));
+            uint64_t event = 0;
+            std::memcpy(&event, ov + 24, sizeof(event));
+            if (event != 0) host_SetEvent(event, 0, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    if (port == 0) return;
+    std::shared_ptr<IoCompletionPortEntry> entry = findIoPort(port);
+    if (!entry) return;
+    {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (!entry->closed) {
+            entry->queue.push_back(IoCompletionPacket{
+                    overlapped, bytes, status, key, 0});
+        }
+    }
+    entry->cv.notify_one();
 }
 bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
     const X64GuestMemory* memory = activeGuestMemory();
@@ -1619,9 +1678,17 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
                                   uint64_t bytesToRead, uint64_t bytesRead,
                                   uint64_t overlapped, uint64_t, uint64_t,
                                   uint64_t) {
-    if (overlapped != 0 ||
-        bytesToRead > std::numeric_limits<uint32_t>::max()) {
+    if (bytesToRead > std::numeric_limits<uint32_t>::max()) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    // K3.2: overlapped requests complete inline; the completion is published
+    // through the OVERLAPPED and the handle's I/O completion port.
+    const bool isOverlapped = overlapped != 0;
+    uint8_t* overlappedView = nullptr;
+    if (isOverlapped &&
+        !callbackMemoryRange(overlapped, 32, true, overlappedView)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -1640,52 +1707,75 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
     if ((bytesToRead != 0 &&
          !callbackMemoryRange(buffer, static_cast<size_t>(bytesToRead), true,
                               destination)) ||
-        (bytesRead != 0 &&
+        (!isOverlapped && bytesRead != 0 &&
          !callbackMemoryRange(bytesRead, sizeof(uint32_t), true,
                               bytesReadOutput))) {
         host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     HandleEntry& e = it->second;
+    // Overlapped requests carry their own file position.
+    uint64_t ioOffset = e.offset;
+    if (isOverlapped) {
+        uint32_t offsetLow = 0;
+        uint32_t offsetHigh = 0;
+        std::memcpy(&offsetLow, overlappedView + 16, sizeof(offsetLow));
+        std::memcpy(&offsetHigh, overlappedView + 20, sizeof(offsetHigh));
+        ioOffset = static_cast<uint64_t>(offsetLow) |
+                   (static_cast<uint64_t>(offsetHigh) << 32);
+    }
+    const uint64_t port = e.iocp;
+    const uint64_t key = e.completionKey;
+    const auto finish = [&](uint64_t bytes, uint64_t status) {
+        if (isOverlapped)
+            publishOverlappedCompletion(overlapped, bytes, status, port, key);
+    };
     if (e.safFd >= 0) {
         long got = rottr::saf_pread(e.safFd, destination,
-                                    static_cast<size_t>(bytesToRead), e.offset);
+                                    static_cast<size_t>(bytesToRead), ioOffset);
         if (got < 0) {
             host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+            finish(0, 1);
             return 0;
         }
-        e.offset += static_cast<uint64_t>(got);
+        if (!isOverlapped) e.offset += static_cast<uint64_t>(got);
         if (bytesReadOutput != nullptr) {
             const uint32_t count = static_cast<uint32_t>(got);
             std::memcpy(bytesReadOutput, &count, sizeof(count));
         }
         if (bytesToRead != 0 && got == 0) {
             host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+            finish(0, 38);
             return 0;
         }
+        finish(static_cast<uint64_t>(got), 0);
         return 1;
     }
-    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
-        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+    if (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        finish(0, 87);
         return 0;
     }
     std::clearerr(e.file);
     const size_t got = std::fread(destination, 1,
                                   static_cast<size_t>(bytesToRead), e.file);
-    e.offset += got;
+    if (!isOverlapped) e.offset += got;
     if (bytesReadOutput != nullptr) {
         const uint32_t count = static_cast<uint32_t>(got);
         std::memcpy(bytesReadOutput, &count, sizeof(count));
     }
     if (std::ferror(e.file)) {
         host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        finish(0, 1);
         return 0;
     }
     if (bytesToRead != 0 && got == 0) {
         host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+        finish(0, 38);
         return 0;
     }
+    finish(got, 0);
     return 1;
 }
 extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
@@ -1840,9 +1930,17 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
                                    uint64_t bytesToWrite, uint64_t bytesWritten,
                                    uint64_t overlapped, uint64_t, uint64_t,
                                    uint64_t) {
-    if (overlapped != 0 ||
-        bytesToWrite > std::numeric_limits<uint32_t>::max()) {
+    if (bytesToWrite > std::numeric_limits<uint32_t>::max()) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    // K3.2: overlapped requests complete inline; the completion is published
+    // through the OVERLAPPED and the handle's I/O completion port.
+    const bool isOverlapped = overlapped != 0;
+    uint8_t* overlappedView = nullptr;
+    if (isOverlapped &&
+        !callbackMemoryRange(overlapped, 32, true, overlappedView)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
@@ -1860,28 +1958,235 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
     if ((bytesToWrite != 0 &&
          !callbackMemoryRange(buffer, static_cast<size_t>(bytesToWrite), false,
                               source)) ||
-        (bytesWritten != 0 &&
+        (!isOverlapped && bytesWritten != 0 &&
          !callbackMemoryRange(bytesWritten, sizeof(uint32_t), true,
                               bytesWrittenOutput))) {
         host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     HandleEntry& e = it->second;
-    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
-        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+    uint64_t ioOffset = e.offset;
+    if (isOverlapped) {
+        uint32_t offsetLow = 0;
+        uint32_t offsetHigh = 0;
+        std::memcpy(&offsetLow, overlappedView + 16, sizeof(offsetLow));
+        std::memcpy(&offsetHigh, overlappedView + 20, sizeof(offsetHigh));
+        ioOffset = static_cast<uint64_t>(offsetLow) |
+                   (static_cast<uint64_t>(offsetHigh) << 32);
+    }
+    const uint64_t port = e.iocp;
+    const uint64_t key = e.completionKey;
+    const auto finish = [&](uint64_t bytes, uint64_t status) {
+        if (isOverlapped)
+            publishOverlappedCompletion(overlapped, bytes, status, port, key);
+    };
+    if (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        finish(0, 87);
         return 0;
     }
     const size_t wrote = std::fwrite(source, 1,
                                       static_cast<size_t>(bytesToWrite), e.file);
-    e.offset += wrote;
+    if (!isOverlapped) e.offset += wrote;
     if (bytesWrittenOutput != nullptr) {
         const uint32_t count = static_cast<uint32_t>(wrote);
         std::memcpy(bytesWrittenOutput, &count, sizeof(count));
     }
     if (wrote != bytesToWrite) {
         host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        finish(wrote, 1);
         return 0;
+    }
+    finish(wrote, 0);
+    return 1;
+}
+// ---- K3.2: I/O completion ports ----
+extern "C" uint64_t host_CreateIoCompletionPort(uint64_t fileHandle,
+                                                uint64_t completionPort,
+                                                uint64_t completionKey,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t) {
+    // Two modes: FileHandle == INVALID_HANDLE_VALUE creates a new port;
+    // otherwise the file handle is associated with an existing port.
+    constexpr uint64_t kInvalidHandle = ~0ULL;
+    if (fileHandle == kInvalidHandle) {
+        if (completionPort != 0) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        auto entry = std::make_shared<IoCompletionPortEntry>();
+        std::lock_guard<std::mutex> lock(g_ioPortsMutex);
+        const uint64_t h = g_nextIoPortHandle += 4;
+        g_ioPorts.emplace(h, std::move(entry));
+        return h;
+    }
+    if (completionPort == 0) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!findIoPort(completionPort)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(fileHandle);
+    if (it == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    it->second.iocp = completionPort;
+    it->second.completionKey = completionKey;
+    return completionPort;
+}
+extern "C" uint64_t host_GetQueuedCompletionStatus(uint64_t portHandle,
+                                                   uint64_t bytesPtr,
+                                                   uint64_t keyPtr,
+                                                   uint64_t overlappedPtr,
+                                                   uint64_t timeoutMs,
+                                                   uint64_t, uint64_t,
+                                                   uint64_t) {
+    std::shared_ptr<IoCompletionPortEntry> entry = findIoPort(portHandle);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    constexpr uint64_t kInfinite = 0xffffffffULL;
+    IoCompletionPacket packet;
+    bool got = false;
+    {
+        std::unique_lock<std::mutex> lock(entry->mutex);
+        const auto ready = [&] {
+            return !entry->queue.empty() || entry->closed ||
+                   x64ExecutionStopRequested();
+        };
+        if (timeoutMs == 0) {
+            got = ready();
+        } else if (timeoutMs == kInfinite) {
+            while (!ready()) entry->cv.wait_for(lock, std::chrono::milliseconds(50));
+            got = !entry->queue.empty();
+        } else {
+            entry->cv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+                               ready);
+            got = !entry->queue.empty();
+        }
+        if (got) {
+            packet = entry->queue.front();
+            entry->queue.pop_front();
+        }
+    }
+    if (!got) {
+        if (overlappedPtr != 0) {
+            uint8_t* out = nullptr;
+            if (callbackMemoryRange(overlappedPtr, sizeof(uint64_t), true, out))
+                std::memset(out, 0, sizeof(uint64_t));
+        }
+        host_SetLastError(x64ExecutionStopRequested() ? 997 : 258, 0, 0, 0, 0,
+                          0, 0, 0);  // ERROR_IO_INCOMPLETE / WAIT_TIMEOUT
+        return 0;
+    }
+    if (bytesPtr != 0) {
+        uint8_t* out = nullptr;
+        if (callbackMemoryRange(bytesPtr, sizeof(uint32_t), true, out)) {
+            const uint32_t count = static_cast<uint32_t>(packet.bytes);
+            std::memcpy(out, &count, sizeof(count));
+        }
+    }
+    if (keyPtr != 0) {
+        uint8_t* out = nullptr;
+        if (callbackMemoryRange(keyPtr, sizeof(uint64_t), true, out))
+            std::memcpy(out, &packet.key, sizeof(packet.key));
+    }
+    if (overlappedPtr != 0) {
+        uint8_t* out = nullptr;
+        if (callbackMemoryRange(overlappedPtr, sizeof(uint64_t), true, out))
+            std::memcpy(out, &packet.overlapped, sizeof(packet.overlapped));
+    }
+    if (packet.status != 0) {
+        host_SetLastError(packet.status, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_PostQueuedCompletionStatus(uint64_t portHandle,
+                                                    uint64_t bytes,
+                                                    uint64_t completionKey,
+                                                    uint64_t overlapped,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t) {
+    std::shared_ptr<IoCompletionPortEntry> entry = findIoPort(portHandle);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (entry->closed) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry->queue.push_back(IoCompletionPacket{
+                overlapped, bytes, 0, completionKey, 0});
+    }
+    entry->cv.notify_one();
+    return 1;
+}
+extern "C" uint64_t host_CancelIo(uint64_t handle, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t) {
+    // Host file I/O completes inline, so no request stays pending on this
+    // handle; report success only when the handle itself is valid.
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    if (g_handles.find(handle) == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CancelIoEx(uint64_t handle, uint64_t overlapped,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    (void)overlapped;
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    if (handle != ~0ULL && g_handles.find(handle) == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_GetOverlappedResult(uint64_t handle,
+                                             uint64_t overlapped,
+                                             uint64_t bytesPtr,
+                                             uint64_t wait, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    (void)handle;
+    (void)wait;  // host I/O completes inline, nothing left to wait for
+    if (overlapped == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* ov = nullptr;
+    if (!callbackMemoryRange(overlapped, 32, false, ov)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t internal = 0;
+    uint64_t internalHigh = 0;
+    std::memcpy(&internal, ov + 0, sizeof(internal));
+    std::memcpy(&internalHigh, ov + 8, sizeof(internalHigh));
+    if (internal != 0) {
+        host_SetLastError(static_cast<uint64_t>(997), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (bytesPtr != 0) {
+        uint8_t* out = nullptr;
+        if (!callbackMemoryRange(bytesPtr, sizeof(uint32_t), true, out)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const uint32_t count = static_cast<uint32_t>(internalHigh);
+        std::memcpy(out, &count, sizeof(count));
     }
     return 1;
 }
@@ -1951,7 +2256,27 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
         auto it = g_handles.find(handle);
-        if (it == g_handles.end()) return 0; // FALSE: invalid handle
+        if (it == g_handles.end()) {
+            // K3.2: I/O completion ports live in their own table.
+            std::shared_ptr<IoCompletionPortEntry> portEntry;
+            {
+                std::lock_guard<std::mutex> plock(g_ioPortsMutex);
+                auto pit = g_ioPorts.find(handle);
+                if (pit != g_ioPorts.end()) {
+                    portEntry = pit->second;
+                    g_ioPorts.erase(pit);
+                }
+            }
+            if (portEntry) {
+                {
+                    std::lock_guard<std::mutex> qlock(portEntry->mutex);
+                    portEntry->closed = true;
+                }
+                portEntry->cv.notify_all();
+                return 1;
+            }
+            return 0; // FALSE: invalid handle
+        }
         type = it->second.type;
         if (it->second.file) std::fclose(it->second.file);
         g_handles.erase(it);
@@ -3380,6 +3705,12 @@ void registerHostModules() {
         {"GetTempPathA", reinterpret_cast<uint64_t>(&host_GetTempPathA)},
         {"GetTempPathW", reinterpret_cast<uint64_t>(&host_GetTempPathW)},
         {"CreatePipe", reinterpret_cast<uint64_t>(&host_CreatePipe)},
+        {"CreateIoCompletionPort", reinterpret_cast<uint64_t>(&host_CreateIoCompletionPort)},
+        {"GetQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_GetQueuedCompletionStatus)},
+        {"PostQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_PostQueuedCompletionStatus)},
+        {"CancelIo", reinterpret_cast<uint64_t>(&host_CancelIo)},
+        {"CancelIoEx", reinterpret_cast<uint64_t>(&host_CancelIoEx)},
+        {"GetOverlappedResult", reinterpret_cast<uint64_t>(&host_GetOverlappedResult)},
         {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
         {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
         {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
