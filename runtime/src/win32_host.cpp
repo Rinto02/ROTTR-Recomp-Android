@@ -3184,6 +3184,10 @@ void registerHostModules() {
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
         {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
         {"GetCommandLineW", reinterpret_cast<uint64_t>(&host_GetCommandLineW)},
+        {"GetModuleFileNameA", reinterpret_cast<uint64_t>(&host_GetModuleFileNameA)},
+        {"GetModuleFileNameW", reinterpret_cast<uint64_t>(&host_GetModuleFileNameW)},
+        {"GetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryA)},
+        {"GetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryW)},
         {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
         {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
         {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
@@ -3976,25 +3980,146 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uin
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
-                                              uint64_t, uint64_t, uint64_t,
-                                              uint64_t, uint64_t) {
-    (void)hModule;
-    (void)lpFilename;
-    (void)nSize;
+namespace {
 
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+constexpr char kVirtualGameDirectory[] =
+        "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rise of the Tomb Raider";
+
+bool guestModulePath(uint64_t moduleHandle, std::string& path) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    PeImage* image = moduleHandle == 0 ? registry->mainModule()
+                                       : registry->findModuleByBase(moduleHandle);
+    if (image == nullptr) {
+        host_SetLastError(126, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    const std::string name = registry->moduleName(image);
+    if (name.empty()) {
+        host_SetLastError(126, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    path = kVirtualGameDirectory;
+    path.push_back('\\');
+    path += name;
+    return true;
 }
-extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
-                                              uint64_t, uint64_t, uint64_t,
-                                              uint64_t, uint64_t) {
-    (void)hModule;
-    (void)lpFilename;
-    (void)nSize;
 
+std::vector<uint16_t> pathToWide(const std::string& path) {
+    std::vector<uint16_t> result;
+    result.reserve(path.size());
+    for (unsigned char character : path)
+        result.push_back(static_cast<uint16_t>(character));
+    return result;
+}
+
+uint64_t copyModulePathA(const std::string& path, uint64_t buffer,
+                         uint64_t capacity) {
+    if (buffer == 0 || capacity == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (path.size() >= capacity) {
+        std::memcpy(reinterpret_cast<void*>(buffer), path.data(),
+                    static_cast<size_t>(capacity));
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return capacity;
+    }
+    std::memcpy(reinterpret_cast<void*>(buffer), path.c_str(), path.size() + 1U);
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return path.size();
+}
+
+uint64_t copyModulePathW(const std::string& path, uint64_t buffer,
+                         uint64_t capacity) {
+    if (buffer == 0 || capacity == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const std::vector<uint16_t> wide = pathToWide(path);
+    if (wide.size() >= capacity) {
+        std::memcpy(reinterpret_cast<void*>(buffer), wide.data(),
+                    static_cast<size_t>(capacity) * sizeof(uint16_t));
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return capacity;
+    }
+    std::memcpy(reinterpret_cast<void*>(buffer), wide.data(),
+                wide.size() * sizeof(uint16_t));
+    const uint16_t terminator = 0;
+    std::memcpy(reinterpret_cast<void*>(buffer + wide.size() * sizeof(uint16_t)),
+                &terminator, sizeof(terminator));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return wide.size();
+}
+
+uint64_t copyCurrentDirectoryA(const std::string& path, uint64_t buffer,
+                               uint64_t capacity) {
+    if (buffer == 0 || capacity == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t required = path.size() + 1U;
+    if (capacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    std::memcpy(reinterpret_cast<void*>(buffer), path.c_str(),
+                static_cast<size_t>(required));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return path.size();
+}
+
+uint64_t copyCurrentDirectoryW(const std::string& path, uint64_t buffer,
+                               uint64_t capacity) {
+    if (buffer == 0 || capacity == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const std::vector<uint16_t> wide = pathToWide(path);
+    const uint64_t required = wide.size() + 1U;
+    if (capacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    std::memcpy(reinterpret_cast<void*>(buffer), wide.data(),
+                wide.size() * sizeof(uint16_t));
+    const uint16_t terminator = 0;
+    std::memcpy(reinterpret_cast<void*>(buffer + wide.size() * sizeof(uint16_t)),
+                &terminator, sizeof(terminator));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return wide.size();
+}
+
+}  // namespace
+
+extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename,
+                                              uint64_t nSize, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!guestModulePath(hModule, path)) return 0;
+    return copyModulePathA(path, lpFilename, nSize);
+}
+extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename,
+                                              uint64_t nSize, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!guestModulePath(hModule, path)) return 0;
+    return copyModulePathW(path, lpFilename, nSize);
+}
+extern "C" uint64_t host_GetCurrentDirectoryA(uint64_t nBufferLength,
+                                                uint64_t lpBuffer, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return copyCurrentDirectoryA(kVirtualGameDirectory, lpBuffer, nBufferLength);
+}
+extern "C" uint64_t host_GetCurrentDirectoryW(uint64_t nBufferLength,
+                                                uint64_t lpBuffer, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return copyCurrentDirectoryW(kVirtualGameDirectory, lpBuffer, nBufferLength);
 }
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,

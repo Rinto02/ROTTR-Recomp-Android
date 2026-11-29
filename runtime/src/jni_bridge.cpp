@@ -402,6 +402,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* tlsVector = allocate_guest_region(state, tlsVectorSize);
     void* processParameters = allocate_guest_region(state, kPageSize);
     void* imagePathWide = allocate_guest_region(state, kPageSize);
+    void* currentDirectoryWide = allocate_guest_region(state, kPageSize);
     void* commandLineWide = allocate_guest_region(state, kPageSize);
     void* commandLineAnsi = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
@@ -411,7 +412,8 @@ std::string attempt_guest_startup(GuestImageState& state,
             allocate_guest_region(state, loaderDataSize);
     if (stack == nullptr || teb == nullptr || peb == nullptr ||
         tlsVector == nullptr || processParameters == nullptr ||
-        imagePathWide == nullptr || commandLineWide == nullptr ||
+        imagePathWide == nullptr || currentDirectoryWide == nullptr ||
+        commandLineWide == nullptr ||
         commandLineAnsi == nullptr || environment == nullptr ||
         threadStartStub == nullptr || loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
@@ -426,6 +428,8 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t processParametersAddress =
             reinterpret_cast<uintptr_t>(processParameters);
     const uint64_t imagePathAddress = reinterpret_cast<uintptr_t>(imagePathWide);
+    const uint64_t currentDirectoryAddress =
+            reinterpret_cast<uintptr_t>(currentDirectoryWide);
     const uint64_t commandLineWideAddress =
             reinterpret_cast<uintptr_t>(commandLineWide);
     const uint64_t commandLineAnsiAddress =
@@ -444,9 +448,8 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail = "Could not initialize the guest TEB and static TLS.";
         return "Guest process startup failed: could not initialize TEB and static TLS.\n";
     }
-    // Build the minimum x64 RTL_USER_PROCESS_PARAMETERS block consumed by
-    // the CRT and Win32 startup APIs. The selected SAF folder is exposed by
-    // basename today, so keep the image path consistent with ROTTR.exe lookup.
+    // Build the x64 RTL_USER_PROCESS_PARAMETERS paths using the same virtual
+    // Steam game directory exposed by GetModuleFileName and GetCurrentDirectory.
     struct GuestUnicodeString {
         uint16_t length;
         uint16_t maximumLength;
@@ -454,7 +457,10 @@ std::string attempt_guest_startup(GuestImageState& state,
         uint64_t buffer;
     };
     static_assert(sizeof(GuestUnicodeString) == 16, "x64 UNICODE_STRING layout");
-    const std::u16string imagePath = u"ROTTR.exe";
+    const std::u16string currentDirectory =
+            u"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rise of the Tomb Raider";
+    const std::u16string imagePath =
+            currentDirectory + u"\\ROTTR.exe";
     std::u16string commandLine = u"\"ROTTR.exe\"";
     if (!commandLineArguments.empty()) {
         commandLine.push_back(u' ');
@@ -494,6 +500,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint32_t parametersFlags = 1U;  // RTL_USER_PROC_PARAMS_NORMALIZED
     const uint64_t imageBase = mainImage->base();
     if (!writeWide(imagePathAddress, imagePath, false) ||
+        !writeWide(currentDirectoryAddress, currentDirectory, false) ||
         !writeWide(commandLineWideAddress, commandLine, false) ||
         !writeWide(environmentAddress, u"", true) ||
         rottr_guest_write(state.memory.get(), commandLineAnsiAddress,
@@ -505,6 +512,8 @@ std::string attempt_guest_startup(GuestImageState& state,
                           &parametersLength, sizeof(parametersLength)) != 0 ||
         rottr_guest_write(state.memory.get(), processParametersAddress + 8U,
                           &parametersFlags, sizeof(parametersFlags)) != 0 ||
+        !writeUnicodeString(processParametersAddress + 0x38U,
+                            currentDirectoryAddress, currentDirectory) ||
         !writeUnicodeString(processParametersAddress + 0x60U,
                             imagePathAddress, imagePath) ||
         !writeUnicodeString(processParametersAddress + 0x70U,
