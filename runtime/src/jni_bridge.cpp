@@ -438,15 +438,12 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint32_t parametersLength = kProcessParametersLength;
     const uint32_t parametersFlags = 1U;  // RTL_USER_PROC_PARAMS_NORMALIZED
     const uint64_t imageBase = mainImage->base();
-    const uint64_t emptyEnvironment[1] = {0};
     const char commandLineAscii[] = "\"ROTTR.exe\"";
     if (!writeWide(imagePathAddress, imagePath) ||
         !writeWide(commandLineWideAddress, commandLine) ||
         !writeWide(environmentAddress, u"", true) ||
         rottr_guest_write(state.memory.get(), commandLineAnsiAddress,
                           commandLineAscii, sizeof(commandLineAscii)) != 0 ||
-        rottr_guest_write(state.memory.get(), environmentAddress,
-                          emptyEnvironment, sizeof(emptyEnvironment)) != 0 ||
         rottr_guest_write(state.memory.get(), processParametersAddress,
                           &parametersMaximumLength,
                           sizeof(parametersMaximumLength)) != 0 ||
@@ -467,7 +464,7 @@ std::string attempt_guest_startup(GuestImageState& state,
                           sizeof(processParametersAddress)) != 0) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail = "Could not initialize guest process parameters.";
-        return "Guest process startup failed: could not initialize process parameters.\\n";
+        return "Guest process startup failed: could not initialize process parameters.\n";
     }
     // TEB stack bounds are required by the x64 runtime and exception unwinder.
     const uint64_t stackBase = reinterpret_cast<uintptr_t>(stack) + kStackSize;
