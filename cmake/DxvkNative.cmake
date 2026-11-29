@@ -64,14 +64,14 @@ function(rottr_add_dxvk_native)
 
   set(DXVK_BUILD_DIR "${CMAKE_BINARY_DIR}/dxvk-build")
   set(DXVK_CROSS "${CMAKE_BINARY_DIR}/dxvk-android-arm64.cross")
-  set(DXVK_WSI_SRC "${CMAKE_CURRENT_LIST_DIR}/../runtime/dxvk_android/wsi/android")
+  set(DXVK_WSI_SRC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../runtime/dxvk_android/wsi/android")
 
   # Generate the meson cross file from the template using the active toolchain.
   set(C_ARGS "'-march=armv8-a'")
   set(CXX_ARGS "'-march=armv8-a'")
   set(LINK_ARGS "'-llog'")
   configure_file(
-    "${CMAKE_CURRENT_LIST_DIR}/android-arm64.meson.cross.in"
+    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/android-arm64.meson.cross.in"
     "${DXVK_CROSS}"
     @ONLY)
 
@@ -79,7 +79,11 @@ function(rottr_add_dxvk_native)
   execute_process(COMMAND ${CMAKE_COMMAND}
     -DDXVK_SRC=${DXVK_SOURCE_DIR}
     -DDXVK_ANDROID_WSI=${DXVK_WSI_SRC}
-    -P "${CMAKE_CURRENT_LIST_DIR}/patch_dxvk.cmake")
+    -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patch_dxvk.cmake"
+    RESULT_VARIABLE DXVK_PATCH_RESULT)
+  if(NOT DXVK_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "DXVK Android WSI patch failed for pinned source ${DXVK_PINNED_TAG}")
+  endif()
 
   set(DXVK_D3D11_SO "${DXVK_BUILD_DIR}/src/d3d11/libdxvk_d3d11.so")
   set(DXVK_DXGI_SO  "${DXVK_BUILD_DIR}/src/dxgi/libdxvk_dxgi.so")
