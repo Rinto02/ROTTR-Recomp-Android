@@ -123,6 +123,8 @@ bool callAapcs64Method(void* function, const ComMethodMeta& method,
         }
     }
 
+    // Guest allocations are identity-mapped (F2.2), so host writes through
+    // struct/scalar out and in-out pointers are immediately visible to guest code.
     result = rottr_call_aapcs64(function, gpArgs.data(), fpArgs.data(),
                                 stackArgs.data(), stackCount);
     return true;
@@ -312,27 +314,74 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                            host, win64Args, xmmArgs, result))
         return 0x80004005u;  // E_FAIL
 
-    if (slot == 2 && result == 0) {
-        uint32_t proxyIfaceId = kUnknownIfaceId;
-        guestRead(thisPtr + kProxyIfaceId, &proxyIfaceId,
-                  sizeof(proxyIfaceId));
+    if (slot == 1) {  // AddRef: keep the guest proxy count in step.
         std::lock_guard<std::mutex> lk(g_mu);
-        g_proxyToHost.erase(thisPtr);
-        auto hostInterfaces = g_hostIfaceToProxy.find(host);
-        if (hostInterfaces != g_hostIfaceToProxy.end()) {
-            const auto iface = hostInterfaces->second.find(proxyIfaceId);
-            if (iface != hostInterfaces->second.end() &&
-                iface->second == thisPtr)
-                hostInterfaces->second.erase(iface);
-            if (hostInterfaces->second.empty()) {
-                g_hostIfaceToProxy.erase(hostInterfaces);
+        uint32_t refs = 0;
+        if (guestRead(thisPtr + kProxyRefCount, &refs, sizeof(refs))) {
+            if (refs != UINT32_MAX) ++refs;
+            guestWrite(thisPtr + kProxyRefCount, &refs, sizeof(refs));
+        }
+        return result;
+    }
+
+    if (slot == 2) {  // Release
+        std::vector<uint64_t> proxiesToFree;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            uint32_t refs = 0;
+            const bool haveProxyRefCount =
+                guestRead(thisPtr + kProxyRefCount, &refs, sizeof(refs));
+            if (haveProxyRefCount && refs != 0) --refs;
+            if (haveProxyRefCount)
+                guestWrite(thisPtr + kProxyRefCount, &refs, sizeof(refs));
+
+            if (result == 0) {
+                const auto hostInterfaces = g_hostIfaceToProxy.find(host);
+                if (hostInterfaces != g_hostIfaceToProxy.end()) {
+                    for (const auto& entry : hostInterfaces->second) {
+                        proxiesToFree.push_back(entry.second);
+                        g_proxyToHost.erase(entry.second);
+                    }
+                    g_hostIfaceToProxy.erase(hostInterfaces);
+                }
                 g_hostToProxy.erase(host);
-            } else if (g_hostToProxy[host] == thisPtr) {
-                g_hostToProxy[host] = hostInterfaces->second.begin()->second;
+                if (proxiesToFree.empty()) {
+                    g_proxyToHost.erase(thisPtr);
+                    proxiesToFree.push_back(thisPtr);
+                }
+            } else if (haveProxyRefCount && refs == 0) {
+                uint32_t proxyIfaceId = kUnknownIfaceId;
+                guestRead(thisPtr + kProxyIfaceId, &proxyIfaceId,
+                          sizeof(proxyIfaceId));
+                g_proxyToHost.erase(thisPtr);
+                auto hostInterfaces = g_hostIfaceToProxy.find(host);
+                if (hostInterfaces != g_hostIfaceToProxy.end()) {
+                    const auto iface = hostInterfaces->second.find(proxyIfaceId);
+                    if (iface != hostInterfaces->second.end() &&
+                        iface->second == thisPtr)
+                        hostInterfaces->second.erase(iface);
+                    if (hostInterfaces->second.empty()) {
+                        g_hostIfaceToProxy.erase(hostInterfaces);
+                        g_hostToProxy.erase(host);
+                    } else if (g_hostToProxy[host] == thisPtr) {
+                        g_hostToProxy[host] =
+                            hostInterfaces->second.begin()->second;
+                    }
+                }
+                proxiesToFree.push_back(thisPtr);
             }
         }
-        rottr_VirtualFree(reinterpret_cast<void*>(thisPtr), 0,
-                          ROTTR_MEM_RELEASE);
+
+        for (uint64_t proxy : proxiesToFree) {
+            uint64_t vtable = 0;
+            if (guestRead(proxy + kProxyVtable, &vtable, sizeof(vtable)) &&
+                vtable != 0)
+                rottr_VirtualFree(reinterpret_cast<void*>(vtable), 0,
+                                  ROTTR_MEM_RELEASE);
+            rottr_VirtualFree(reinterpret_cast<void*>(proxy), 0,
+                              ROTTR_MEM_RELEASE);
+        }
+        return result;
     }
     return result;
 }
