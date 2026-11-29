@@ -43,6 +43,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(zydis)
 
+# B6: Berkeley SoftFloat for x87 80-bit (extF80) arithmetic.
+FetchContent_Declare(
+    softfloat
+    GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(softfloat)
+
 # Portable part: guest state, Remill helpers, Win32 stubs and runtime probes.
 add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/guest.c
@@ -83,7 +92,7 @@ add_library(rottr_core STATIC
 )
 target_include_directories(rottr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(rottr_core PUBLIC Zydis)
+target_link_libraries(rottr_core PUBLIC Zydis softfloat)
 # B2: run guest code through the Zydis-driven executor by default. Configure
 # with -DROTTR_X64_EXEC=OFF to fall back to the old interpreter/translator.
 option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
