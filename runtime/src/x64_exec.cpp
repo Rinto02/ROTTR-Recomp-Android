@@ -2944,6 +2944,137 @@ Executor::Flow Executor::execVex() {
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
+        // B7.4a FMA3 packed single/double precision forms.
+        {
+            enum class FmaKind { Add, Sub, NegAdd, NegSub };
+            FmaKind kind = FmaKind::Add;
+            bool packedDouble = false;
+            bool isFma = true;
+            switch (m) {
+                case ZYDIS_MNEMONIC_VFMADD132PS:
+                case ZYDIS_MNEMONIC_VFMADD213PS:
+                case ZYDIS_MNEMONIC_VFMADD231PS:
+                    kind = FmaKind::Add;
+                    break;
+                case ZYDIS_MNEMONIC_VFMADD132PD:
+                case ZYDIS_MNEMONIC_VFMADD213PD:
+                case ZYDIS_MNEMONIC_VFMADD231PD:
+                    kind = FmaKind::Add;
+                    packedDouble = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFMSUB132PS:
+                case ZYDIS_MNEMONIC_VFMSUB213PS:
+                case ZYDIS_MNEMONIC_VFMSUB231PS:
+                    kind = FmaKind::Sub;
+                    break;
+                case ZYDIS_MNEMONIC_VFMSUB132PD:
+                case ZYDIS_MNEMONIC_VFMSUB213PD:
+                case ZYDIS_MNEMONIC_VFMSUB231PD:
+                    kind = FmaKind::Sub;
+                    packedDouble = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMADD132PS:
+                case ZYDIS_MNEMONIC_VFNMADD213PS:
+                case ZYDIS_MNEMONIC_VFNMADD231PS:
+                    kind = FmaKind::NegAdd;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMADD132PD:
+                case ZYDIS_MNEMONIC_VFNMADD213PD:
+                case ZYDIS_MNEMONIC_VFNMADD231PD:
+                    kind = FmaKind::NegAdd;
+                    packedDouble = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMSUB132PS:
+                case ZYDIS_MNEMONIC_VFNMSUB213PS:
+                case ZYDIS_MNEMONIC_VFNMSUB231PS:
+                    kind = FmaKind::NegSub;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMSUB132PD:
+                case ZYDIS_MNEMONIC_VFNMSUB213PD:
+                case ZYDIS_MNEMONIC_VFNMSUB231PD:
+                    kind = FmaKind::NegSub;
+                    packedDouble = true;
+                    break;
+                default:
+                    isFma = false;
+                    break;
+            }
+            if (isFma) {
+                const bool y = isYmm(0);
+                const size_t vectorBytes = y ? 32U : 16U;
+                const size_t elementBytes = packedDouble ? 8U : 4U;
+                const size_t lanes = vectorBytes / elementBytes;
+                uint8_t dest[32] = {};
+                uint8_t src1[32] = {};
+                uint8_t src2[32] = {};
+                uint8_t out[32] = {};
+                auto loadFmaOperand = [&](int index, uint8_t* value) -> bool {
+                    memset(value, 0, 32);
+                    const int xi = regIdx(index);
+                    if (xi >= 0) {
+                        memcpy(value, cpu_.xmm[xi], 16);
+                        if (vectorBytes == 32U) memcpy(value + 16, cpu_.ymmHi[xi], 16);
+                        return true;
+                    }
+                    Loc location;
+                    if (!locate(ops[index], location) || location.kind != Loc::Kind::Mem)
+                        return false;
+                    if (!readMem(location.addr, value, vectorBytes)) {
+                        memFault(location.addr);
+                        return false;
+                    }
+                    return true;
+                };
+                if (!loadFmaOperand(0, dest) ||
+                    !loadFmaOperand(1, src1) ||
+                    !loadFmaOperand(2, src2))
+                    return Flow::Fail;
+
+                const bool form132 =
+                    m == ZYDIS_MNEMONIC_VFMADD132PS || m == ZYDIS_MNEMONIC_VFMADD132PD ||
+                    m == ZYDIS_MNEMONIC_VFMSUB132PS || m == ZYDIS_MNEMONIC_VFMSUB132PD ||
+                    m == ZYDIS_MNEMONIC_VFNMADD132PS || m == ZYDIS_MNEMONIC_VFNMADD132PD ||
+                    m == ZYDIS_MNEMONIC_VFNMSUB132PS || m == ZYDIS_MNEMONIC_VFNMSUB132PD;
+                const bool form213 =
+                    m == ZYDIS_MNEMONIC_VFMADD213PS || m == ZYDIS_MNEMONIC_VFMADD213PD ||
+                    m == ZYDIS_MNEMONIC_VFMSUB213PS || m == ZYDIS_MNEMONIC_VFMSUB213PD ||
+                    m == ZYDIS_MNEMONIC_VFNMADD213PS || m == ZYDIS_MNEMONIC_VFNMADD213PD ||
+                    m == ZYDIS_MNEMONIC_VFNMSUB213PS || m == ZYDIS_MNEMONIC_VFNMSUB213PD;
+
+                for (size_t lane = 0; lane < lanes; ++lane) {
+                    const size_t offset = lane * elementBytes;
+                    if (packedDouble) {
+                        double d = 0.0, s1 = 0.0, s2 = 0.0;
+                        memcpy(&d, dest + offset, sizeof(d));
+                        memcpy(&s1, src1 + offset, sizeof(s1));
+                        memcpy(&s2, src2 + offset, sizeof(s2));
+                        double a = 0.0, b = 0.0, c = 0.0;
+                        if (form132) { a = d; b = s2; c = s1; }
+                        else if (form213) { a = s1; b = d; c = s2; }
+                        else { a = s1; b = s2; c = d; }
+                        if (kind == FmaKind::NegAdd || kind == FmaKind::NegSub) a = -a;
+                        if (kind == FmaKind::Sub || kind == FmaKind::NegSub) c = -c;
+                        const double result = std::fma(a, b, c);
+                        memcpy(out + offset, &result, sizeof(result));
+                    } else {
+                        float d = 0.0f, s1 = 0.0f, s2 = 0.0f;
+                        memcpy(&d, dest + offset, sizeof(d));
+                        memcpy(&s1, src1 + offset, sizeof(s1));
+                        memcpy(&s2, src2 + offset, sizeof(s2));
+                        float a = 0.0f, b = 0.0f, c = 0.0f;
+                        if (form132) { a = d; b = s2; c = s1; }
+                        else if (form213) { a = s1; b = d; c = s2; }
+                        else { a = s1; b = s2; c = d; }
+                        if (kind == FmaKind::NegAdd || kind == FmaKind::NegSub) a = -a;
+                        if (kind == FmaKind::Sub || kind == FmaKind::NegSub) c = -c;
+                        const float result = std::fma(a, b, c);
+                        memcpy(out + offset, &result, sizeof(result));
+                    }
+                }
+                if (!storeV(0, out, !y)) return Flow::Fail;
+                return Flow::Next;
+            }
+        }
         // VPSHUFB: shuffle bytes from src1 using indices in src2.
         if (m == ZYDIS_MNEMONIC_VPSHUFB) {
             uint8_t a[32];

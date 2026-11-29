@@ -331,6 +331,18 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
     };
     if (extension == "AVX" || extension == "AVX2")
         return supportedAvx.find(mnemonic) != supportedAvx.end();
+    static const std::unordered_set<std::string> supportedFma = {
+        "vfmadd132ps", "vfmadd213ps", "vfmadd231ps",
+        "vfmadd132pd", "vfmadd213pd", "vfmadd231pd",
+        "vfmsub132ps", "vfmsub213ps", "vfmsub231ps",
+        "vfmsub132pd", "vfmsub213pd", "vfmsub231pd",
+        "vfnmadd132ps", "vfnmadd213ps", "vfnmadd231ps",
+        "vfnmadd132pd", "vfnmadd213pd", "vfnmadd231pd",
+        "vfnmsub132ps", "vfnmsub213ps", "vfnmsub231ps",
+        "vfnmsub132pd", "vfnmsub213pd", "vfnmsub231pd"
+    };
+    if (extension == "FMA")
+        return supportedFma.find(mnemonic) != supportedFma.end();
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")
