@@ -411,14 +411,29 @@ private:
 
     // ---- failure bookkeeping ----
     bool memFault(uint64_t address) {
-        const uint64_t accessType = lastMemoryAccessWrite_ ? 1U : 0U;
-        if (raiseGuestException(cpu_, mem_, 0xC0000005U, 0, start_,
-                               accessType, address)) {
+        const bool accessViolation = lastMemoryFaultCode_ == 0xC0000005U;
+        const uint64_t accessType = accessViolation
+            ? (lastMemoryAccessWrite_ ? 1U : 0U) : 0U;
+        const uint64_t infoAddress = accessViolation ? address : 0U;
+        if (raiseGuestException(cpu_, mem_, lastMemoryFaultCode_, 0, start_,
+                               accessType, infoAddress,
+                               lastMemoryFaultParameterCount_)) {
             exceptionHandled_ = true;
             return false;
         }
         stop_ = X64StopReason::InvalidMemory;
         faultAddress_ = address;
+        return false;
+    }
+    bool alignmentCheckFault(uint64_t address, size_t size) {
+        // The guest executes at user privilege with CR0.AM enabled in this model.
+        if ((cpu_.rflags & (1ULL << 18U)) != 0 &&
+            (size == 2U || size == 4U || size == 8U) &&
+            (address & (size - 1U)) != 0) {
+            lastMemoryFaultCode_ = 0x80000002U;  // STATUS_DATATYPE_MISALIGNMENT
+            lastMemoryFaultParameterCount_ = 0;
+            return true;
+        }
         return false;
     }
     bool unsupported() {
@@ -535,6 +550,8 @@ private:
     uint64_t faultAddress_ = 0;
     bool lastMemoryAccessWrite_ = false;
     bool exceptionHandled_ = false;
+    uint32_t lastMemoryFaultCode_ = 0xC0000005U;
+    uint32_t lastMemoryFaultParameterCount_ = 2;
 
     LazyKind lazyKind_ = LazyKind::None;
     size_t lazySize_ = 8;
@@ -551,7 +568,10 @@ private:
 
 bool Executor::readMem(uint64_t addr, void* out, size_t len) {
     lastMemoryAccessWrite_ = false;
+    lastMemoryFaultCode_ = 0xC0000005U;
+    lastMemoryFaultParameterCount_ = 2;
     if (len == 0 || !inRange(addr, len)) return false;
+    if (alignmentCheckFault(addr, len)) return false;
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
         (reinterpret_cast<uintptr_t>(p) % len) == 0) {
@@ -584,7 +604,10 @@ bool Executor::readMem(uint64_t addr, void* out, size_t len) {
 
 bool Executor::writeMem(uint64_t addr, const void* in, size_t len) {
     lastMemoryAccessWrite_ = true;
+    lastMemoryFaultCode_ = 0xC0000005U;
+    lastMemoryFaultParameterCount_ = 2;
     if (!mem_.writable || len == 0 || !inRange(addr, len)) return false;
+    if (alignmentCheckFault(addr, len)) return false;
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
         (reinterpret_cast<uintptr_t>(p) % len) == 0) {
@@ -622,8 +645,11 @@ bool Executor::writeMem(uint64_t addr, const void* in, size_t len) {
 bool Executor::atomicRmw(uint64_t addr, size_t size, AtomicOp op, uint64_t value,
                          uint64_t& old) {
     lastMemoryAccessWrite_ = true;
+    lastMemoryFaultCode_ = 0xC0000005U;
+    lastMemoryFaultParameterCount_ = 2;
     if (!(size == 1 || size == 2 || size == 4 || size == 8)) return unsupported();
     if (!mem_.writable || !inRange(addr, size)) return memFault(addr);
+    if (alignmentCheckFault(addr, size)) return memFault(addr);
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((reinterpret_cast<uintptr_t>(p) % size) != 0) {
         std::lock_guard<std::mutex> lock(g_unalignedAtomicMutex);
@@ -644,8 +670,12 @@ bool Executor::atomicRmw(uint64_t addr, size_t size, AtomicOp op, uint64_t value
 
 bool Executor::atomicCmpxchg(uint64_t addr, size_t size, uint64_t expected,
                              uint64_t desired, uint64_t& old, bool& matched) {
+    lastMemoryAccessWrite_ = true;
+    lastMemoryFaultCode_ = 0xC0000005U;
+    lastMemoryFaultParameterCount_ = 2;
     if (!(size == 1 || size == 2 || size == 4 || size == 8)) return unsupported();
     if (!mem_.writable || !inRange(addr, size)) return memFault(addr);
+    if (alignmentCheckFault(addr, size)) return memFault(addr);
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((reinterpret_cast<uintptr_t>(p) % size) != 0) {
         std::lock_guard<std::mutex> lock(g_unalignedAtomicMutex);
@@ -2722,6 +2752,8 @@ X64RunResult Executor::run(uint64_t budget) {
         faultAddress_ = start_;
         lastMemoryAccessWrite_ = false;
         exceptionHandled_ = false;
+        lastMemoryFaultCode_ = 0xC0000005U;
+        lastMemoryFaultParameterCount_ = 2;
 
         const Flow flow = execute();
         if (flow == Flow::Fail) {
