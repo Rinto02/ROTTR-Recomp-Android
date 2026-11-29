@@ -1,0 +1,146 @@
+# ROTTR Android: Coding Completion Plan
+
+Repo: `Rinto02/ROTTR-Recomp-Android`, based on `main` at `4bc01b0` (29 Nov 2026).
+Goal of this phase: **write and connect all the code. Debugging comes after.**
+
+## Rules for the coding agent
+
+1. Work from K0 to K11 in order. Within a phase, follow the task numbers.
+2. Don't stop between tasks or ask about routine choices. If something is blocked, record `BLOCKED(reason)`, continue with work that doesn't depend on it, and come back to it.
+3. No test runs, builds or debugging sessions in this phase. Don't delete or weaken existing tests.
+4. A task is `CODE-WRITTEN` only when the real logic exists, it is reachable from the Play button, and you have traced that path by reading the code. Never mark it "working".
+5. No fake success. Don't leave a function that reports success without doing the work. If a Windows feature can't exist on Android, return its documented failure code and log `UNIMPL dll!function`.
+6. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
+7. Keep Steam, EOS, ownership, signature and DRM checks intact. Don't patch game files, emulate `steamclient`, or fake license, ownership or trust results.
+8. Keep game files out of git. Work on `main`. Make one commit per task, with the task ID in the message. Push only if the owner has allowed it.
+9. After each task, update this checklist and continue.
+
+**Trade-off:** with no builds, compile and link errors will pile up unseen. `main` already fails to build on x86-64 Linux, so expect a long debugging phase.
+
+---
+
+## K0. Set up the coding phase
+- [ ] **K0.1** In `AGENTS.md`, add a "coding phase" section with the rules above. It must override the build, test, push and reply-format rules that conflict with them.
+- [ ] **K0.2** Make this file the only task list. Mark `ROTTR_BOOT_PLAN.md`, `docs/REMAINING_WORK.md` and `ROTTR_REMAINING_WORK_PROMPTS.md` as reference only. Their status counts disagree.
+
+## K1. Connect the foundation (do this before adding features)
+- [ ] **K1.1 Fix known compile and link defects.** Declare `createKeyAndParents` before use in `win32_registry.cpp`. Keep one definition of each duplicated function (Appendix C). Investigate the missing `extF80_*` link symbols (likely C/C++ linkage around the SoftFloat headers; not confirmed). Fix the function cast in `tests/test_x64_bridge.cpp`. The last three were seen only with a temporary local declaration fix; more errors may exist.
+- [ ] **K1.2 One export registry.** Every Windows function has one real implementation and is registered under each DLL name that exports it. Reject duplicate (DLL, name) entries. Today the first match wins, so entries in `win32_extra.cpp` hide the later ones for `d3d12!D3D12CreateDevice` and `winmm!waveOutOpen`.
+- [ ] **K1.3 Explicit module registration.** Replace the weak `register*` references in `win32_host.cpp` (D3D, XInput, XAudio, WASAPI, DirectSound) with an explicit Android registration call into `rottr_runtime`. A weak reference alone may not pull a module out of a static library. Keep the host build separate.
+- [ ] **K1.4 One Play path.** The app launches `MainActivity` and `jni_bridge.cpp`. `graphics_init`, `audio_init`, `input_init` and `video_init` are called from `android_main.cpp`, and I found no call to them from `jni_bridge.cpp`. Create one session object in the JNI path that starts and stops files, settings, registry, loader, CPU, window, graphics, audio, input and video in a defined order. Then remove the unused `android_main.cpp` entry and the leftover `android.app.lib_name` metadata.
+- [ ] **K1.5 One graphics route.** Use DXVK for D3D11/DXGI, as the project's locked decision says. Move anything still needed out of `graphics.cpp`, update its JNI callers (frame pacing, adapter info, stats), then remove its TODO Vulkan layer. Remove unused paths in `d3d11_dispatch.cpp`, `d3d11_device.cpp` and `vulkan_backend.cpp` only after checking their callers. Keep the diagnostic renderer until DXVK owns the surface.
+- [ ] **K1.6 Build wiring (I4).** Include every needed source in CMake, including the generated COM thunks and DXVK Android WSI files (check how `cmake/DxvkNative.cmake` and `patches/` consume them). Pin SoftFloat to a commit instead of `master`. Make missing D3D headers an explicit blocker for the Android graphics build.
+
+**Owner input for K1.6:** the mingw-w64 D3D11/DXGI headers must be in `bin_input/`. Without them, CMake turns off the COM thunks.
+
+## K2. Loader and process startup
+- [ ] **K2.1 (E1)** Load the game's DLLs as guest code, including dependencies, TLS, `DllMain` and dynamic loading. Handle optional hardware DLLs. Load Steam and EOS DLLs unmodified. *The project notes name E1.1 as the next task.*
+- [ ] **K2.2 (D1, C14)** Finish process startup: full process parameters, current directory, PEB and TEB fields, loader lists refreshed on load and unload, and `KUSER_SHARED_DATA` with its updater.
+- [ ] **K2.3 (D3, D4)** Connect the command line, image path, `GetModuleFileNameA/W`, path mapping and registry to the same session settings.
+- [ ] **K2.4 (D2)** Finish shutdown: stop threads, run detach callbacks, then release audio, graphics, handles and memory in order.
+
+## K3. Files, threads and CPU concurrency
+- [ ] **K3.1 (C5)** Paths and attributes (A and W forms), file information, find, temp and current directory, move, copy, handles, pipes and console. Route all file access through `saf_fs.cpp` and the save overlay.
+- [ ] **K3.2 (C5)** Overlapped I/O, cancellation and I/O completion ports, using the shared handle table.
+- [ ] **K3.3 (B10)** Per-thread CPU state, safe points, stop-the-world, and atomics for every `LOCK` instruction and implicit atomic `XCHG`. Audit the locked handling that already exists in `x64_exec.cpp` and extend it.
+- [ ] **K3.4 (C6)** Real suspend, resume and thread context (needs K3.3); exit codes; multi-object and address waits; one-time init; lock-free lists; thread pools, timers and APCs; fibers and FLS; processor topology and affinity.
+- [ ] **K3.5 (E2, E3)** Named pipes and any missing named objects. Make `CreateProcess` fail explicitly with a report entry. Make missing optional hardware report "no device".
+
+## K4. Remaining Windows APIs
+- [ ] **K4.1** Replace the placeholders in Appendix A for kernel32, locale, user32, GDI, shell and path functions. Start with those that must fill an output buffer or change state.
+- [ ] **K4.2** Connect or delete every function in Appendix B. Implement it first, then register it. Don't register a placeholder.
+- [ ] **K4.3 (C12)** Finish ADVAPI32, DBGHELP, OLE, HID, MSACM32, IPHLPAPI and WINMM. In `win32_extra.cpp`, replace false success in BCrypt, NCrypt, certificate and `WinVerifyTrust` functions with real operations or documented errors. For example, `BCryptGenRandom` must fill the buffer or fail, and `WinVerifyTrust` must never report trust without verifying it.
+- [ ] **K4.4 (C13)** Finish WS2_32. Implement WinHTTP through a JNI `HttpURLConnection` bridge and remove competing stubs. Give WinINet and MSWSock calls real behavior or explicit failure.
+- [ ] **K4.5** Take the list of imports and instructions from the game's `census.json` and add every missing one to this plan.
+
+**Owner input for K4.5:** run Analyze on your own game copy and supply `census.json`. Until then, nobody can say the API and instruction lists are complete. This doesn't block K4.1–K4.4. Running Analyze needs a working APK, so it may have to wait for debugging.
+
+## K5. Finish the CPU executor
+- [ ] **K5.1 (B6)** Audit x87 instructions, including remaining transcendental behavior, precision, rounding, exceptions and environment save/restore.
+- [ ] **K5.2 (B7)** Audit every VEX form against the CPUID bits reported. Add missing ones or stop advertising them.
+- [ ] **K5.3 (B11)** Add page-translation cache, compare-and-branch fusion, hot-path shortcuts and an instructions-per-second counter. Invalidate caches when code or memory protection changes.
+
+## K6. Graphics
+- [ ] **K6.1 (F1)** Finish the DXVK Android build wiring and window-system integration.
+- [ ] **K6.2 (F3)** Full COM bridging: guest-implemented callbacks, interface identity, reference counts, nested pointers and every D3D11/DXGI interface the game requests.
+- [ ] **K6.3 (F5, F7)** Cover device, context and factory creation and every method. Connect `rottr_register_host_window` (I found no caller) to mapped resources, including unmap and cleanup. Check this even though F4 is marked done.
+- [ ] **K6.4 (F7)** Connect `rottr_bc_decode` (I found no caller) to the DXVK texture path for devices without BC support, covering every format the game uses.
+- [ ] **K6.5** Replace the Appendix A graphics placeholders (shader reflection, preprocessing and disassembly) if the game needs them. Keep explicit unsupported results for D3D12 and other unused APIs.
+- [ ] **K6.6 (F6, F8, F9)** Present, surface loss and recreation, resize, render scale, letterbox and shader cache, all owned by the K1.4 session.
+
+## K7. Audio
+- [ ] **K7.1 (G1)** Link Oboe and make one engine that calls `rottr_audio_pull` (I found no caller) and signals WASAPI buffer events. Replace the separate AAudio/OpenSL path.
+- [ ] **K7.2 (G2)** XAudio2: real buffer queue, voices, mixing, callbacks, state and volume. DirectSound: real ring buffer for Lock/Unlock. Connect both to K7.1.
+- [ ] **K7.3** Connect `waveOut*` and X3DAudio to the same engine, or fail them explicitly.
+
+## K8. Input, video and saves
+- [ ] **K8.1 (G3)** Touch, physical gamepad and keyboard events go from Java through JNI into one state used by XInput, user32 and raw input. Connect vibration back to Android.
+- [ ] **K8.2 (G4)** Connect the game's own Bink DLL: the file, thread, timing, graphics and audio APIs it imports. Remove the separate video placeholder if nothing uses it.
+- [ ] **K8.3 (G5)** Documents and AppData save overlay, persistence between launches, and export.
+
+## K9. ARM64 translator (after the executor and thread model)
+- [ ] **K9.1 (H1)** Fixed register mapping and state synchronization at every fallback and callback.
+- [ ] **K9.2 (H5)** Per-thread translator context, safe points, callbacks, atomics and memory fences.
+- [ ] **K9.3 (H2)** NEON translation for common SSE instructions, with executor fallback for the rest.
+- [ ] **K9.4 (H4)** Block chaining, indirect-branch cache, invalidation on code writes, fault-to-guest-address mapping and cache eviction.
+- [ ] **K9.5** Connect translator selection to the K1.4 session. Check which backend runs when `ROTTR_X64_EXEC` is on (the default), so translated code isn't silently bypassed.
+
+## K10. App and build
+- [ ] **K10.1 (I1)** Foreground service, and automatic indexing and analysis before Play when no census exists.
+- [ ] **K10.2 (J1)** Write the census check as a CTest. Don't run it in this phase.
+- [ ] **K10.3 (J2)** Update README, roadmap and status documents to match the code.
+
+## K11. Final connection audit (by reading the code)
+- [ ] **K11.1** Trace each chain from Play: files → loader → CPU → imports → host functions; D3D calls → COM → DXVK → Android surface; audio APIs → Oboe; Android input → guest input; saves → storage. Fix every broken link.
+- [ ] **K11.2** Scan again for placeholders, TODOs, unregistered exports, duplicates and functions with no callers. Classify every remaining result as real, cosmetic, explicitly unsupported or `BLOCKED`.
+- [ ] **K11.3** Confirm every K task is `CODE-WRITTEN` or `BLOCKED(reason)`, then report **"coding phase finished; build and debugging not started."** If anything is blocked, say coding is not complete.
+
+---
+
+## Appendix A. Short-body functions to review (226)
+
+These came from an automated text scan: each body is empty or just returns a simple value. **They are candidates, not 226 confirmed placeholders.** Some are correct as written (for example `GetLastError`). For each one: keep it if correct, implement it, make it fail explicitly, or delete it.
+
+- [ ] `runtime/src/win32_window.cpp` (2): `host_TranslateMessage`, `host_DefWindowProcA`
+- [ ] `runtime/src/win32_net.cpp` (2): `host_WSACleanup`, `host_WSAGetLastError`
+- [ ] `runtime/src/win32_system.cpp` (3): `host_GetDriveTypeA`, `host_IsProcessorFeaturePresent`, `host_SetThreadAffinityMask`
+- [ ] `runtime/src/win32_host.cpp` (45): `host_IsProcessorFeaturePresent`, `host_GetLastError`, `host_IsDebuggerPresent`, `host_DisableThreadLibraryCalls`, `host_AddDllDirectory`, `host_SetDllDirectoryW`, `host_SetDefaultDllDirectories`, `host_UnhandledExceptionFilter`, `host_RtlAddFunctionTable`, `host_RtlDeleteFunctionTable`, `host_RtlCaptureStackBackTrace`, `host_VirtualLock`, `host_VirtualUnlock`, `host_SetProcessWorkingSetSize`, `host_GetLargePageMinimum`, `host_GetEnvironmentStringsW`, `host_FreeEnvironmentStringsW`, `host_GetModuleFileNameA`, `host_GetModuleFileNameW`, `host_GetStartupInfoW`, `host_TerminateProcess`, `host_FlsAlloc`, `host_FlsFree`, `host_FlsGetValue`, `host_FlsSetValue`, `host_GetACP`, `host_GetOEMCP`, `host_GetStringTypeW`, `host_LCMapStringW`, `host_CompareStringW`, `host_GetUserDefaultLCID`, `host_GetSystemDefaultLangID`, `host_IsValidLocale`, `host_FormatMessageW`, `host_FormatMessageA`, `host_GetNativeSystemInfo`, `host_GetProductInfo`, `host_VerifyVersionInfoW`, `host_GetFileAttributesA`, `host_SetFileAttributesA`, `host_SetThreadPriority`, `host_SuspendThread`, `host_ResumeThread`, `host_UCRTBASE_Init`, `host_CRT_LoadDLLs`
+- [ ] `runtime/src/win32_extra.cpp` (80): `host_CoInitializeEx`, `host_CoUninitialize`, `host_CoInitialize`, `host_SysAllocString`, `host_SysFreeString`, `host_SysStringLen`, `host_VariantInit`, `host_VariantClear`, `host_SafeArrayCreate`, `host_SafeArrayDestroy`, `host_BCryptOpenAlgorithmProvider`, `host_BCryptCloseAlgorithmProvider`, `host_BCryptGenRandom`, `host_BCryptCreateHash`, `host_BCryptHashData`, `host_BCryptFinishHash`, `host_BCryptDestroyHash`, `host_BCryptGenerateSymmetricKey`, `host_BCryptEncrypt`, `host_BCryptDecrypt`, `host_NCryptOpenStorageProvider`, `host_NCryptCloseStorageProvider`, `host_NCryptCreatePersistedKey`, `host_CertOpenStore`, `host_CertCloseStore`, `host_WinVerifyTrust`, `host_DeleteSecurityContext`, `host_FreeCredentialsHandle`, `host_ldap_init`, `host_ldap_sslinit`, `host_ldap_unbind`, `host_NormalizeString`, `host_GetProcessMemoryInfo`, `host_EnumProcessModules`, `host_GetModuleFileNameExW`, `host_MiniDumpWriteDump`, `host_StackWalk64`, `host_SymInitialize`, `host_Direct3DCreate9`, `host_D3DPERF_SetOptions`, `host_X3DAudioInitialize`, `host_X3DAudioCalculate`, `host_DWIN7Start`, `host_mono_get_root_domain`, `host_mono_thread_attach`, `host_SetupDiGetClassDevsW`, `host_SetupDiEnumDeviceInterfaces`, `host_SetupDiGetDeviceInterfaceDetailW`, `host_SetupDiDestroyDeviceInfoList`, `host_CallNtPowerInformation`, `host_ReportFault`, `host_GetFileVersionInfoSizeW`, `host_GetFileVersionInfoW`, `host_VerQueryValueW`, `host_timeGetTime`, `host_timeBeginPeriod`, `host_timeEndPeriod`, `host_PlaySoundW`, `host_waveOutOpen`, `host_ImmGetContext`, `host_ImmReleaseContext`, `host_ImmGetOpenStatus`, `host_ImmSetOpenStatus`, `host_DwmIsCompositionEnabled`, `host_DwmSetWindowAttribute`, `host_DwmGetWindowAttribute`, `host_WSARecvEx`, `host_TransmitFile`, `host_WinHttpOpen`, `host_WinHttpConnect`, `host_WinHttpOpenRequest`, `host_WinHttpSendRequest`, `host_WinHttpReceiveResponse`, `host_WinHttpCloseHandle`, `host_InternetOpenW`, `host_InternetConnectW`, `host_InternetOpenUrlW`, `host_HttpOpenRequestW`, `host_HttpSendRequestW`, `host_InternetCloseHandle`
+- [ ] `runtime/src/d3d11_dispatch.cpp` (2): `rottr_d3d11_create_device`, `rottr_d3d11_create_device_and_swap_chain`
+- [ ] `runtime/src/win32_user.cpp` (66): `host_SystemParametersInfoW`, `host_SystemParametersInfoA`, `host_SetCursorPos`, `host_SetCursor`, `host_ShowCursor`, `host_ClipCursor`, `host_GetKeyState`, `host_GetAsyncKeyState`, `host_GetKeyboardState`, `host_MapVirtualKeyW`, `host_MapVirtualKeyA`, `host_ToUnicode`, `host_GetKeyboardLayout`, `host_RegisterRawInputDevices`, `host_GetRawInputData`, `host_KillTimer`, `host_MsgWaitForMultipleObjects`, `host_SendMessageW`, `host_SendMessageA`, `host_SetWindowLongPtrW`, `host_SetWindowLongPtrA`, `host_GetWindowLongPtrW`, `host_GetWindowLongPtrA`, `host_AdjustWindowRect`, `host_ClientToScreen`, `host_ScreenToClient`, `host_SetForegroundWindow`, `host_GetForegroundWindow`, `host_IsIconic`, `host_IsZoomed`, `host_wsprintfW`, `host_wsprintfA`, `host_CharUpperW`, `host_CharLowerW`, `host_CharUpperA`, `host_CharLowerA`, `host_EnumDisplayMonitors`, `host_MonitorFromWindow`, `host_MonitorFromPoint`, `host_EnumDisplaySettingsW`, `host_EnumDisplaySettingsA`, `host_EnumDisplayDevicesW`, `host_EnumDisplayDevicesA`, `host_GetDpiForSystem`, `host_SetProcessDPIAware`, `host_ReleaseDC`, `host_GetDesktopWindow`, `host_CreateDIBSection`, `host_SelectObject`, `host_DeleteObject`, `host_GetDeviceGammaRamp`, `host_SetDeviceGammaRamp`, `host_GetOpenFileNameW`, `host_GetSaveFileNameW`, `host_ShellExecuteW`, `host_ShellExecuteA`, `host_PathFindOnPathW`, `host_PathIsDirectoryW`, `host_PathFileExistsW`, `host_PathAppendW`, `host_PathCombineW`, `host_PathStripPathW`, `host_PathRemoveFileSpecW`, `host_CloseThemeData`, `host_IsThemeActive`, `host_SetWindowTheme`
+- [ ] `runtime/src/graphics/d3d11_host.cpp` (6): `host_D3D12CreateDevice`, `host_D3DPreprocess`, `host_D3DReflect`, `host_D3D11On12CreateDevice`, `host_DXGIGetDebugInterface1`, `host_D3DDisassemble`
+- [ ] `runtime/src/win32_locale.cpp` (10): `host_GetUserDefaultUILanguage`, `host_GetSystemDefaultUILanguage`, `host_GetUserDefaultLangID`, `host_GetSystemDefaultLCID`, `host_GetStringTypeExW`, `host_GetStringTypeExA`, `host_GetThreadLocale`, `host_SetThreadLocale`, `host_SetThreadUILanguage`, `host_SetLocaleInfoW`
+- [ ] `runtime/src/audio/dsound_host.cpp` (1): `ds_SetCooperativeLevel`
+- [ ] `runtime/src/audio/xaudio_host.cpp` (2): `xa_StartEngine`, `xa_StopEngine`
+- [ ] `runtime/src/audio/wasapi_host.cpp` (4): `host_MmDeviceIoControl`, `host_waveOutClose`, `host_waveOutWrite`, `host_waveOutSetVolume`
+- [ ] `runtime/src/audio/audio.cpp` (1): `audio_get_underruns`
+- [ ] `runtime/src/input/xinput_host.cpp` (1): `host_XInputEnable`
+- [ ] `runtime/src/graphics/dxgi_behavior.cpp` (1): `dxgi_stub`
+
+The scan misses longer placeholders. These are known extras:
+- [ ] `xa_SubmitSourceBuffer`: queues no audio (K7.2)
+- [ ] `host_GetFileInformationByHandle`: can report success without filling data (K3.1)
+- [ ] DirectSound Lock: uses scratch memory not connected to playback (K7.2)
+- [ ] `graphics/graphics.cpp`: TODO Vulkan setup, drawing and presentation (K1.5)
+- [ ] `android_main.cpp` resize TODO and `audio/audio.cpp` underrun TODO (K1.4, K7.1)
+- [ ] `win32_stubs.cpp`, `com_dispatch_stub.cpp`, `remill_intrinsics.cpp`: review by hand
+
+## Appendix B. `host_` functions with no reference found beyond their definition
+
+The `host_` prefix is omitted. `memcpy` and `memset` may not need to be Windows exports. A text search can miss macro-built references, so check before deleting.
+
+- [ ] `runtime/src/win32_host.cpp` (40): `GetEnvironmentStringsW`, `FreeEnvironmentStringsW`, `SetEnvironmentVariableW`, `GetModuleFileNameA`, `GetModuleFileNameW`, `GetStartupInfoW`, `TerminateProcess`, `FlsAlloc`, `FlsFree`, `FlsGetValue`, `FlsSetValue`, `GetACP`, `GetOEMCP`, `GetCPInfo`, `GetStringTypeW`, `LCMapStringW`, `CompareStringW`, `GetUserDefaultLCID`, `GetSystemDefaultLangID`, `EnumSystemLocalesW`, `IsValidLocale`, `IsValidCodePage`, `FormatMessageW`, `FormatMessageA`, `GetNativeSystemInfo`, `GetProductInfo`, `GetVersionExW`, `VerifyVersionInfoW`, `GetFileInformationByHandle`, `GetFinalPathNameByHandleW`, `GetFileAttributesA`, `SetFileAttributesA`, `SetThreadPriority`, `GetThreadId`, `SuspendThread`, `ResumeThread`, `UCRTBASE_Init`, `CRT_LoadDLLs`, `memcpy`, `memset`
+
+## Appendix C. Functions defined more than once
+
+The `rottr_d3d11_*` pairs may be separate `#if` branches, which is valid. Check before changing them.
+
+- [ ] `host_IsProcessorFeaturePresent`: runtime/src/win32_system.cpp:216, runtime/src/win32_host.cpp:4233
+- [ ] `host_CoInitializeEx`: runtime/src/win32_com.cpp:106, runtime/src/win32_extra.cpp:29
+- [ ] `host_CoUninitialize`: runtime/src/win32_com.cpp:116, runtime/src/win32_extra.cpp:33
+- [ ] `host_CoTaskMemAlloc`: runtime/src/win32_com.cpp:151, runtime/src/win32_extra.cpp:37
+- [ ] `host_CoTaskMemFree`: runtime/src/win32_com.cpp:156, runtime/src/win32_extra.cpp:42
+- [ ] `rottr_d3d11_create_device`: runtime/src/d3d11_dispatch.cpp:91, runtime/src/d3d11_dispatch.cpp:250
+- [ ] `rottr_d3d11_create_device_and_swap_chain`: runtime/src/d3d11_dispatch.cpp:161, runtime/src/d3d11_dispatch.cpp:251
+- [ ] `host_D3D12CreateDevice`: runtime/src/win32_extra.cpp:266, runtime/src/graphics/d3d11_host.cpp:349
+- [ ] `host_waveOutOpen`: runtime/src/win32_extra.cpp:371, runtime/src/audio/wasapi_host.cpp:378
