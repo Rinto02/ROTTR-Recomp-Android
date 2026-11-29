@@ -3,6 +3,7 @@
 // Provides virtual joystick and button overlays
 
 #include "input/input_types.h"
+#include "rottr/xinput.h"
 #include <android/log.h>
 #include <cstdint>
 #include <cmath>
@@ -336,6 +337,35 @@ void touch_controls_update_gamepad(GamepadState* gamepad) {
     gamepad->right_trigger = g_layout.buttons[5].pressed ? 1.0f : 0.0f;
 }
 
+// Publish virtual touch state through the same XInput state read by the guest.
+static void touch_controls_publish_xinput() {
+    GamepadState state{};
+    touch_controls_update_gamepad(&state);
+    uint16_t buttons = 0;
+    if (state.up) buttons |= static_cast<uint16_t>(XInputButton::UP);
+    if (state.down) buttons |= static_cast<uint16_t>(XInputButton::DOWN);
+    if (state.left) buttons |= static_cast<uint16_t>(XInputButton::LEFT);
+    if (state.right) buttons |= static_cast<uint16_t>(XInputButton::RIGHT);
+    if (state.start) buttons |= static_cast<uint16_t>(XInputButton::START);
+    if (state.back) buttons |= static_cast<uint16_t>(XInputButton::BACK);
+    if (state.left_shoulder) buttons |= static_cast<uint16_t>(XInputButton::LEFT_SHOULDER);
+    if (state.right_shoulder) buttons |= static_cast<uint16_t>(XInputButton::RIGHT_SHOULDER);
+    if (state.a) buttons |= static_cast<uint16_t>(XInputButton::A);
+    if (state.b) buttons |= static_cast<uint16_t>(XInputButton::B);
+    if (state.x) buttons |= static_cast<uint16_t>(XInputButton::X);
+    if (state.y) buttons |= static_cast<uint16_t>(XInputButton::Y);
+    const auto axis = [](float value) {
+        return static_cast<int16_t>(std::lround(std::clamp(value, -1.0f, 1.0f) * 32767.0f));
+    };
+    const auto trigger = [](float value) {
+        return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+    };
+    rottr::rottr_xinput_set_state(buttons, trigger(state.left_trigger),
+            trigger(state.right_trigger), axis(state.left_stick_x),
+            axis(state.left_stick_y), axis(state.right_stick_x),
+            axis(state.right_stick_y));
+}
+
 // Get render data for drawing touch control overlays
 void touch_controls_get_render_data(TouchControlRenderData* out_data) {
     if (!g_layout_initialized || !out_data) return;
@@ -403,18 +433,23 @@ void touch_controls_get_render_data(TouchControlRenderData* out_data) {
 // Public API
 extern "C" void touch_controls_init(int width, int height) {
     touch_controls_init_layout(width, height);
+    rottr::rottr_xinput_set_connected(true);
+    touch_controls_publish_xinput();
 }
 
 extern "C" void touch_controls_on_touch_down_c(int pointer_id, int x, int y) {
     touch_controls_on_touch_down(pointer_id, x, y);
+    touch_controls_publish_xinput();
 }
 
 extern "C" void touch_controls_on_touch_move_c(int pointer_id, int x, int y) {
     touch_controls_on_touch_move(pointer_id, x, y);
+    touch_controls_publish_xinput();
 }
 
 extern "C" void touch_controls_on_touch_up_c(int pointer_id, int x, int y) {
     touch_controls_on_touch_up(pointer_id, x, y);
+    touch_controls_publish_xinput();
 }
 
 extern "C" void touch_controls_update_gamepad_c(GamepadState* gamepad) {
