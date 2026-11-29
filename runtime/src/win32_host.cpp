@@ -4011,8 +4011,54 @@ bool guestModulePath(uint64_t moduleHandle, std::string& path) {
 std::vector<uint16_t> pathToWide(const std::string& path) {
     std::vector<uint16_t> result;
     result.reserve(path.size());
-    for (unsigned char character : path)
-        result.push_back(static_cast<uint16_t>(character));
+    for (size_t i = 0; i < path.size();) {
+        const uint8_t first = static_cast<uint8_t>(path[i]);
+        uint32_t codePoint = 0xFFFDU;
+        size_t consumed = 1;
+        if (first <= 0x7FU) {
+            codePoint = first;
+        } else if (first >= 0xC2U && first <= 0xDFU && i + 1 < path.size()) {
+            const uint8_t second = static_cast<uint8_t>(path[i + 1]);
+            if ((second & 0xC0U) == 0x80U) {
+                codePoint = ((first & 0x1FU) << 6U) | (second & 0x3FU);
+                consumed = 2;
+            }
+        } else if (first >= 0xE0U && first <= 0xEFU && i + 2 < path.size()) {
+            const uint8_t second = static_cast<uint8_t>(path[i + 1]);
+            const uint8_t third = static_cast<uint8_t>(path[i + 2]);
+            if ((second & 0xC0U) == 0x80U && (third & 0xC0U) == 0x80U) {
+                const uint32_t candidate = ((first & 0x0FU) << 12U) |
+                        ((second & 0x3FU) << 6U) | (third & 0x3FU);
+                if (candidate >= 0x800U &&
+                    !(candidate >= 0xD800U && candidate <= 0xDFFFU)) {
+                    codePoint = candidate;
+                    consumed = 3;
+                }
+            }
+        } else if (first >= 0xF0U && first <= 0xF4U && i + 3 < path.size()) {
+            const uint8_t second = static_cast<uint8_t>(path[i + 1]);
+            const uint8_t third = static_cast<uint8_t>(path[i + 2]);
+            const uint8_t fourth = static_cast<uint8_t>(path[i + 3]);
+            if ((second & 0xC0U) == 0x80U && (third & 0xC0U) == 0x80U &&
+                (fourth & 0xC0U) == 0x80U) {
+                const uint32_t candidate = ((first & 0x07U) << 18U) |
+                        ((second & 0x3FU) << 12U) |
+                        ((third & 0x3FU) << 6U) | (fourth & 0x3FU);
+                if (candidate >= 0x10000U && candidate <= 0x10FFFFU) {
+                    codePoint = candidate;
+                    consumed = 4;
+                }
+            }
+        }
+        if (codePoint <= 0xFFFFU) {
+            result.push_back(static_cast<uint16_t>(codePoint));
+        } else {
+            codePoint -= 0x10000U;
+            result.push_back(static_cast<uint16_t>(0xD800U + (codePoint >> 10U)));
+            result.push_back(static_cast<uint16_t>(0xDC00U + (codePoint & 0x3FFU)));
+        }
+        i += consumed;
+    }
     return result;
 }
 
