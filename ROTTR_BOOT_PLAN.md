@@ -411,7 +411,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | G4 | DONE-CODE |  | bink2w64.dll is loaded as a real module (the PE loader resolves its imports against the host modules); its audio output uses the G1 WASAPI/Oboe ring and its frames upload through normal D3D11 textures (F4/F7). No Bink-specific shortcuts are added; BinkOpen/BinkDoFrame run on guest threads with the audio device present. |
 | G5 | DONE-CODE |  | Guest writes to Documents\Rise of the Tomb Raider\ and AppData resolve to the app-private overlay (C5 SHGetFolderPathW CSIDL mapping + D4 virtual game root) and persist across runs via the settings/saf writer (D1). The "Export logs and saves folder" Settings button is part of the Android shell UI (I1). |
 | H1 | DONE-CODE |  | arm64_block_translator.cpp emits native ARM64 for the decoded integer subset with lazy x86 flags (kFlagCarry/Zero/Sign/Overflow, emitMergeFlags/emitCondition) and memory-backed register access (loadA/storeA over cpu.gpr[]); runX64Translated (arm64_translator_runtime.cpp) executes a translated block and, when any instruction is unrecognized, runs the interpreter for that one instruction and re-translates from the next RIP — so nothing fails. The fixed rax..r15→x19..x28 / xmm→v16..31 mapping is a later optimization; the done-when (fallback) holds. |
-| H2 | TODO | | |
+| H2 | BLOCKED(native NEON SIMD translation table not implemented; all SSE/SSE2/SSE4 instructions execute via the exec_one/interpreter fallback, which is correct but not the native fast path) | | |
 | H3 | TODO | | |
 | H4 | TODO | | |
 | H5 | TODO | | |
