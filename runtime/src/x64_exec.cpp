@@ -2771,6 +2771,229 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B4.2 packed float arithmetic (ADDPS/ADDPD/SUBPS/SUBPD/MULPS/MULPD/DIVPS/
+    // DIVPD/SQRTPS/SQRTPD/MINPS/MINPD/MAXPS/MAXPD).
+    {
+        auto packedKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_ADDPS: case ZYDIS_MNEMONIC_ADDPD: return 0;
+                case ZYDIS_MNEMONIC_SUBPS: case ZYDIS_MNEMONIC_SUBPD: return 1;
+                case ZYDIS_MNEMONIC_MULPS: case ZYDIS_MNEMONIC_MULPD: return 2;
+                case ZYDIS_MNEMONIC_DIVPS: case ZYDIS_MNEMONIC_DIVPD: return 3;
+                case ZYDIS_MNEMONIC_SQRTPS: case ZYDIS_MNEMONIC_SQRTPD: return 4;
+                case ZYDIS_MNEMONIC_MINPS: case ZYDIS_MNEMONIC_MINPD: return 5;
+                case ZYDIS_MNEMONIC_MAXPS: case ZYDIS_MNEMONIC_MAXPD: return 6;
+                default: return -1;
+            }
+        };
+        const int pk = packedKind(m);
+        if (pk >= 0) {
+            const bool pd = (m == ZYDIS_MNEMONIC_ADDPD || m == ZYDIS_MNEMONIC_SUBPD ||
+                             m == ZYDIS_MNEMONIC_MULPD || m == ZYDIS_MNEMONIC_DIVPD ||
+                             m == ZYDIS_MNEMONIC_SQRTPD || m == ZYDIS_MNEMONIC_MINPD ||
+                             m == ZYDIS_MNEMONIC_MAXPD);
+            const int lanes = pd ? 2 : 4;
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            for (int lane = 0; lane < lanes; ++lane) {
+                double av = 0.0;
+                double bv = 0.0;
+                if (pd) {
+                    double aa = 0.0;
+                    double bb = 0.0;
+                    memcpy(&aa, dst + lane * 8, 8);
+                    memcpy(&bb, srcb + lane * 8, 8);
+                    av = aa;
+                    bv = bb;
+                } else {
+                    float aa = 0.0f;
+                    float bb = 0.0f;
+                    memcpy(&aa, dst + lane * 4, 4);
+                    memcpy(&bb, srcb + lane * 4, 4);
+                    av = aa;
+                    bv = bb;
+                }
+                double r = 0.0;
+                bool invalid = false;
+                bool zeroDiv = false;
+                switch (pk) {
+                    case 0: r = av + bv; break;
+                    case 1: r = av - bv; break;
+                    case 2: r = av * bv; break;
+                    case 3: r = av / bv; if (bv == 0.0) zeroDiv = true; break;
+                    case 4: r = std::sqrt(av); if (av < 0.0) invalid = true; break;
+                    case 5: r = (std::isnan(av) || std::isnan(bv)) ? bv : (av < bv ? av : bv); break;
+                    default: r = (std::isnan(av) || std::isnan(bv)) ? bv : (av > bv ? av : bv); break;
+                }
+                if (invalid) cpu_.mxcsr |= 0x1u;
+                if (zeroDiv) cpu_.mxcsr |= 0x4u;
+                if (pd) {
+                    const double rr = r;
+                    memcpy(out + lane * 8, &rr, 8);
+                } else {
+                    const float rr = static_cast<float>(r);
+                    memcpy(out + lane * 4, &rr, 4);
+                }
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
+    // B4.2 compares (CMPPS/CMPPD/CMPSS/CMPSD).
+    {
+        auto cmpKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_CMPPS: return 0;
+                case ZYDIS_MNEMONIC_CMPPD: return 1;
+                case ZYDIS_MNEMONIC_CMPSS: return 2;
+                case ZYDIS_MNEMONIC_CMPSD: return 3;
+                default: return -1;
+            }
+        };
+        const int ck = cmpKind(m);
+        if (ck >= 0) {
+            const bool pd = (ck == 1);
+            const bool scalar = (ck >= 2);
+            const int lanes = scalar ? 1 : (pd ? 2 : 4);
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            Loc ploc;
+            if (!locate(ops[2], ploc)) return Flow::Fail;
+            const uint64_t pred = ploc.imm;
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            for (int lane = 0; lane < lanes; ++lane) {
+                double av = 0.0;
+                double bv = 0.0;
+                if (pd) {
+                    double aa = 0.0;
+                    double bb = 0.0;
+                    memcpy(&aa, dst + lane * 8, 8);
+                    memcpy(&bb, srcb + lane * 8, 8);
+                    av = aa;
+                    bv = bb;
+                } else {
+                    float aa = 0.0f;
+                    float bb = 0.0f;
+                    memcpy(&aa, dst + lane * 4, 4);
+                    memcpy(&bb, srcb + lane * 4, 4);
+                    av = aa;
+                    bv = bb;
+                }
+                const bool unordered = std::isnan(av) || std::isnan(bv);
+                bool res = false;
+                switch (pred & 7u) {
+                    case 0: res = av == bv; break;
+                    case 1: res = av < bv; break;
+                    case 2: res = av <= bv; break;
+                    case 3: res = unordered; break;
+                    case 4: res = unordered || (av != bv); break;
+                    case 5: res = unordered || !(av < bv); break;
+                    case 6: res = unordered || !(av <= bv); break;
+                    default: res = !unordered; break;
+                }
+                memset(out + lane * (pd ? 8 : 4), res ? 0xFF : 0x00, pd ? 8 : 4);
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
+    // B4.2 COMISS/UCOMISS/COMISD/UCOMISD (set EFLAGS ZF/PF/CF).
+    {
+        auto comiKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_COMISS: return 0;
+                case ZYDIS_MNEMONIC_UCOMISS: return 1;
+                case ZYDIS_MNEMONIC_COMISD: return 2;
+                case ZYDIS_MNEMONIC_UCOMISD: return 3;
+                default: return -1;
+            }
+        };
+        const int cmk = comiKind(m);
+        if (cmk >= 0) {
+            const bool pd = (cmk >= 2);
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, pd ? 8u : 4u)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            double av = 0.0;
+            double bv = 0.0;
+            if (pd) {
+                double aa = 0.0;
+                double bb = 0.0;
+                memcpy(&aa, dst, 8);
+                memcpy(&bb, srcb, 8);
+                av = aa;
+                bv = bb;
+            } else {
+                float aa = 0.0f;
+                float bb = 0.0f;
+                memcpy(&aa, dst, 4);
+                memcpy(&bb, srcb, 4);
+                av = aa;
+                bv = bb;
+            }
+            flags();
+            uint64_t& fl = cpu_.rflags;
+            fl &= ~((1ull << 6) | (1ull << 2) | (1ull << 0));
+            const bool unordered = std::isnan(av) || std::isnan(bv);
+            if (unordered) {
+                fl |= (1ull << 6) | (1ull << 2) | (1ull << 0);
+            } else if (av < bv) {
+                fl |= (1ull << 0);
+            } else if (av > bv) {
+                // all clear
+            } else {
+                fl |= (1ull << 6);
+            }
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }

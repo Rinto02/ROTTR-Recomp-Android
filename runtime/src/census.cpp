@@ -264,10 +264,13 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "popfq", "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
         "test", "xchg", "xor"
     };
-    // B4.1 scalar float SSE/SSE2 arithmetic.
+    // B4.1 scalar float SSE/SSE2 arithmetic; B4.2 packed arithmetic + compares.
     static const std::unordered_set<std::string> supportedSse = {
         "addss", "addsd", "subss", "subsd", "mulss", "mulsd", "divss", "divsd",
-        "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss", "rsqrtss"
+        "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss", "rsqrtss",
+        "addps", "addpd", "subps", "subpd", "mulps", "mulpd", "divps", "divpd",
+        "sqrtps", "sqrtpd", "minps", "minpd", "maxps", "maxpd",
+        "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd", "ucomisd"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();
