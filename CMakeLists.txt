@@ -429,6 +429,11 @@ target_include_directories(test_d3d11_device PRIVATE runtime/src)
 target_compile_options(test_d3d11_device PRIVATE -Wall -Wextra -Werror)
 add_test(NAME d3d11_device COMMAND test_d3d11_device)
 
+add_executable(test_bc_decode tests/test_bc_decode.cpp runtime/src/graphics/bc_decode.cpp)
+target_include_directories(test_bc_decode PRIVATE runtime/include runtime/src)
+target_compile_options(test_bc_decode PRIVATE -Wall -Wextra -Werror)
+add_test(NAME bc_decode COMMAND test_bc_decode)
+
 find_package(Vulkan)
 if(Vulkan_FOUND)
   add_executable(test_vulkan tests/test_vulkan.cpp runtime/src/vk/vulkan_renderer.cpp)
