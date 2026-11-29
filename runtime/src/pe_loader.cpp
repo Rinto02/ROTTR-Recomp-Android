@@ -657,6 +657,15 @@ std::string PeModuleRegistry::normalize(const std::string& name) {
     return result;
 }
 
+bool PeModuleRegistry::isOptionalHardwareModule(const std::string& name) {
+    const std::string key = normalize(name);
+    return key == "openvr_api.dll" || key == "vrclient.dll" ||
+           key == "stream_engine.dll" || key == "tobiigst.dll" ||
+           key == "tobii_gameintegration.dll" ||
+           key == "tobii_research.dll" || key == "leapd.dll" ||
+           key == "leap.dll";
+}
+
 PeModuleRegistry::Module* PeModuleRegistry::findModuleEntry(const std::string& name) {
     const std::string key = normalize(name);
     for (Module& module : modules_) {
@@ -906,7 +915,11 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
         failedModule.name = key;
         failedModule.failed = true;
         modules_.push_back(std::move(failedModule));
-        if (error) *error = "module not found: " + name;
+        if (error) {
+            *error = isOptionalHardwareModule(key)
+                         ? "optional hardware module unavailable: " + name
+                         : "module not found: " + name;
+        }
         return nullptr;
     }
 
@@ -930,7 +943,12 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
     modules_[myIndex].loading = false;
     if (status != PeLoadError::None) {
         modules_[myIndex].failed = true;
-        if (error) *error = std::string(describePeLoadError(status)) + ": " + name;
+        if (error) {
+            *error = (isOptionalHardwareModule(key)
+                          ? std::string("optional hardware module failed to load: ")
+                          : std::string(describePeLoadError(status)) + ": ") +
+                     name;
+        }
         return nullptr;
     }
     // Record dependencies from this module's imports (for initialization

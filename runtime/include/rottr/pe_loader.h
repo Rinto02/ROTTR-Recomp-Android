@@ -272,6 +272,12 @@ public:
     size_t moduleCount() const { return modules_.size(); }
     std::string describe() const;
 
+    // E3: true for optional-hardware DLLs (OpenVR, Tobii, ...). These are
+    // loaded dynamically by the game; when they cannot load or their entry
+    // point reports no hardware, the failure must propagate as the DLL's own
+    // result and never abort the process.
+    static bool isOptionalHardwareModule(const std::string& name);
+
 private:
     struct Module {
         std::string name;
