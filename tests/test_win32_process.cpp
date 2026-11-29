@@ -1,4 +1,5 @@
 #include "rottr/win32_host.h"
+#include "rottr/x64_bridge.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +33,22 @@ int main() {
         std::fprintf(stderr, "GetCommandLineA/W retained stale process buffers\n");
         return 1;
     }
+    rottr::ensureHostModulesRegistered();
+    const uint64_t exitProcessAddress = rottr::resolveHostExport(
+            "kernel32.dll", "ExitProcess", 0, false);
+    const rottr::HostProc exitProcess =
+            rottr::resolveHostCallProc(exitProcessAddress);
+    if (exitProcessAddress == 0 || exitProcess == nullptr) {
+        std::fprintf(stderr, "ExitProcess host bridge was not registered\\n");
+        return 1;
+    }
+    rottr::resetExitRequest();
+    exitProcess(37, 0, 0, 0, 0, 0, 0, 0);
+    if (!rottr::isExitRequested() || rottr::getExitCode() != 37) {
+        std::fprintf(stderr, "ExitProcess did not publish its exit code\\n");
+        return 1;
+    }
+    rottr::resetExitRequest();
     std::puts("PASS: GetCommandLineA/W expose and clear guest process command lines");
     return 0;
 }
