@@ -345,7 +345,15 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "vfnmadd132ps", "vfnmadd213ps", "vfnmadd231ps",
         "vfnmadd132pd", "vfnmadd213pd", "vfnmadd231pd",
         "vfnmsub132ps", "vfnmsub213ps", "vfnmsub231ps",
-        "vfnmsub132pd", "vfnmsub213pd", "vfnmsub231pd"
+        "vfnmsub132pd", "vfnmsub213pd", "vfnmsub231pd",
+        "vfmadd132ss", "vfmadd213ss", "vfmadd231ss",
+        "vfmadd132sd", "vfmadd213sd", "vfmadd231sd",
+        "vfmsub132ss", "vfmsub213ss", "vfmsub231ss",
+        "vfmsub132sd", "vfmsub213sd", "vfmsub231sd",
+        "vfnmadd132ss", "vfnmadd213ss", "vfnmadd231ss",
+        "vfnmadd132sd", "vfnmadd213sd", "vfnmadd231sd",
+        "vfnmsub132ss", "vfnmsub213ss", "vfnmsub231ss",
+        "vfnmsub132sd", "vfnmsub213sd", "vfnmsub231sd"
     };
     if (extension == "FMA")
         return supportedFma.find(mnemonic) != supportedFma.end();

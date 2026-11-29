@@ -3370,6 +3370,8 @@ Executor::Flow Executor::execVex() {
             enum class FmaKind { Add, Sub, NegAdd, NegSub };
             FmaKind kind = FmaKind::Add;
             bool packedDouble = false;
+            bool scalar = false;
+            bool scalarDouble = false;
             bool isFma = true;
             switch (m) {
                 case ZYDIS_MNEMONIC_VFMADD132PS:
@@ -3383,6 +3385,20 @@ Executor::Flow Executor::execVex() {
                     kind = FmaKind::Add;
                     packedDouble = true;
                     break;
+                case ZYDIS_MNEMONIC_VFMADD132SS:
+                case ZYDIS_MNEMONIC_VFMADD213SS:
+                case ZYDIS_MNEMONIC_VFMADD231SS:
+                    kind = FmaKind::Add;
+                    scalar = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFMADD132SD:
+                case ZYDIS_MNEMONIC_VFMADD213SD:
+                case ZYDIS_MNEMONIC_VFMADD231SD:
+                    kind = FmaKind::Add;
+                    scalar = true;
+                    scalarDouble = true;
+                    break;
+
                 case ZYDIS_MNEMONIC_VFMSUB132PS:
                 case ZYDIS_MNEMONIC_VFMSUB213PS:
                 case ZYDIS_MNEMONIC_VFMSUB231PS:
@@ -3393,6 +3409,19 @@ Executor::Flow Executor::execVex() {
                 case ZYDIS_MNEMONIC_VFMSUB231PD:
                     kind = FmaKind::Sub;
                     packedDouble = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFMSUB132SS:
+                case ZYDIS_MNEMONIC_VFMSUB213SS:
+                case ZYDIS_MNEMONIC_VFMSUB231SS:
+                    kind = FmaKind::Sub;
+                    scalar = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFMSUB132SD:
+                case ZYDIS_MNEMONIC_VFMSUB213SD:
+                case ZYDIS_MNEMONIC_VFMSUB231SD:
+                    kind = FmaKind::Sub;
+                    scalar = true;
+                    scalarDouble = true;
                     break;
                 case ZYDIS_MNEMONIC_VFNMADD132PS:
                 case ZYDIS_MNEMONIC_VFNMADD213PS:
@@ -3405,6 +3434,19 @@ Executor::Flow Executor::execVex() {
                     kind = FmaKind::NegAdd;
                     packedDouble = true;
                     break;
+                case ZYDIS_MNEMONIC_VFNMADD132SS:
+                case ZYDIS_MNEMONIC_VFNMADD213SS:
+                case ZYDIS_MNEMONIC_VFNMADD231SS:
+                    kind = FmaKind::NegAdd;
+                    scalar = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMADD132SD:
+                case ZYDIS_MNEMONIC_VFNMADD213SD:
+                case ZYDIS_MNEMONIC_VFNMADD231SD:
+                    kind = FmaKind::NegAdd;
+                    scalar = true;
+                    scalarDouble = true;
+                    break;
                 case ZYDIS_MNEMONIC_VFNMSUB132PS:
                 case ZYDIS_MNEMONIC_VFNMSUB213PS:
                 case ZYDIS_MNEMONIC_VFNMSUB231PS:
@@ -3416,20 +3458,33 @@ Executor::Flow Executor::execVex() {
                     kind = FmaKind::NegSub;
                     packedDouble = true;
                     break;
+                case ZYDIS_MNEMONIC_VFNMSUB132SS:
+                case ZYDIS_MNEMONIC_VFNMSUB213SS:
+                case ZYDIS_MNEMONIC_VFNMSUB231SS:
+                    kind = FmaKind::NegSub;
+                    scalar = true;
+                    break;
+                case ZYDIS_MNEMONIC_VFNMSUB132SD:
+                case ZYDIS_MNEMONIC_VFNMSUB213SD:
+                case ZYDIS_MNEMONIC_VFNMSUB231SD:
+                    kind = FmaKind::NegSub;
+                    scalar = true;
+                    scalarDouble = true;
+                    break;
                 default:
                     isFma = false;
                     break;
             }
             if (isFma) {
                 const bool y = isYmm(0);
-                const size_t vectorBytes = y ? 32U : 16U;
-                const size_t elementBytes = packedDouble ? 8U : 4U;
-                const size_t lanes = vectorBytes / elementBytes;
+                const size_t vectorBytes = scalar ? 16U : (y ? 32U : 16U);
+                const size_t elementBytes = (packedDouble || scalarDouble) ? 8U : 4U;
+                const size_t lanes = scalar ? 1U : vectorBytes / elementBytes;
                 uint8_t dest[32] = {};
                 uint8_t src1[32] = {};
                 uint8_t src2[32] = {};
                 uint8_t out[32] = {};
-                auto loadFmaOperand = [&](int index, uint8_t* value) -> bool {
+                auto loadFmaOperand = [&](int index, uint8_t* value, size_t readBytes) -> bool {
                     memset(value, 0, 32);
                     const int xi = regIdx(index);
                     if (xi >= 0) {
@@ -3440,31 +3495,40 @@ Executor::Flow Executor::execVex() {
                     Loc location;
                     if (!locate(ops[index], location) || location.kind != Loc::Kind::Mem)
                         return false;
-                    if (!readMem(location.addr, value, vectorBytes)) {
+                    if (!readMem(location.addr, value, readBytes)) {
                         memFault(location.addr);
                         return false;
                     }
                     return true;
                 };
-                if (!loadFmaOperand(0, dest) ||
-                    !loadFmaOperand(1, src1) ||
-                    !loadFmaOperand(2, src2))
+                if (!loadFmaOperand(0, dest, vectorBytes) ||
+                    !loadFmaOperand(1, src1, vectorBytes) ||
+                    !loadFmaOperand(2, src2, scalar ? elementBytes : vectorBytes))
                     return Flow::Fail;
+                if (scalar) memcpy(out, src1, 16);
 
                 const bool form132 =
                     m == ZYDIS_MNEMONIC_VFMADD132PS || m == ZYDIS_MNEMONIC_VFMADD132PD ||
                     m == ZYDIS_MNEMONIC_VFMSUB132PS || m == ZYDIS_MNEMONIC_VFMSUB132PD ||
                     m == ZYDIS_MNEMONIC_VFNMADD132PS || m == ZYDIS_MNEMONIC_VFNMADD132PD ||
-                    m == ZYDIS_MNEMONIC_VFNMSUB132PS || m == ZYDIS_MNEMONIC_VFNMSUB132PD;
+                    m == ZYDIS_MNEMONIC_VFNMSUB132PS || m == ZYDIS_MNEMONIC_VFNMSUB132PD ||
+                    m == ZYDIS_MNEMONIC_VFMADD132SS || m == ZYDIS_MNEMONIC_VFMADD132SD ||
+                    m == ZYDIS_MNEMONIC_VFMSUB132SS || m == ZYDIS_MNEMONIC_VFMSUB132SD ||
+                    m == ZYDIS_MNEMONIC_VFNMADD132SS || m == ZYDIS_MNEMONIC_VFNMADD132SD ||
+                    m == ZYDIS_MNEMONIC_VFNMSUB132SS || m == ZYDIS_MNEMONIC_VFNMSUB132SD;
                 const bool form213 =
                     m == ZYDIS_MNEMONIC_VFMADD213PS || m == ZYDIS_MNEMONIC_VFMADD213PD ||
                     m == ZYDIS_MNEMONIC_VFMSUB213PS || m == ZYDIS_MNEMONIC_VFMSUB213PD ||
                     m == ZYDIS_MNEMONIC_VFNMADD213PS || m == ZYDIS_MNEMONIC_VFNMADD213PD ||
-                    m == ZYDIS_MNEMONIC_VFNMSUB213PS || m == ZYDIS_MNEMONIC_VFNMSUB213PD;
+                    m == ZYDIS_MNEMONIC_VFNMSUB213PS || m == ZYDIS_MNEMONIC_VFNMSUB213PD ||
+                    m == ZYDIS_MNEMONIC_VFMADD213SS || m == ZYDIS_MNEMONIC_VFMADD213SD ||
+                    m == ZYDIS_MNEMONIC_VFMSUB213SS || m == ZYDIS_MNEMONIC_VFMSUB213SD ||
+                    m == ZYDIS_MNEMONIC_VFNMADD213SS || m == ZYDIS_MNEMONIC_VFNMADD213SD ||
+                    m == ZYDIS_MNEMONIC_VFNMSUB213SS || m == ZYDIS_MNEMONIC_VFNMSUB213SD;
 
                 for (size_t lane = 0; lane < lanes; ++lane) {
                     const size_t offset = lane * elementBytes;
-                    if (packedDouble) {
+                    if (packedDouble || scalarDouble) {
                         double d = 0.0, s1 = 0.0, s2 = 0.0;
                         memcpy(&d, dest + offset, sizeof(d));
                         memcpy(&s1, src1 + offset, sizeof(s1));
