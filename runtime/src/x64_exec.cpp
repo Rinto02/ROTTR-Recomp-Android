@@ -2183,6 +2183,9 @@ Executor::Flow Executor::execute() {
             cpu_.rip = next_;
             return Flow::Halt;
         case ZYDIS_MNEMONIC_INT3:
+            if (raiseGuestException(cpu_, mem_, 0x80000003U, 0, start_,
+                                    0, 0, 0))
+                return Flow::Jumped;
             stop_ = X64StopReason::InvalidCpuState;
             faultAddress_ = start_;
             return Flow::Fail;
@@ -2271,7 +2274,7 @@ Executor::Flow Executor::execute() {
         }
         case ZYDIS_MNEMONIC_XGETBV: {
             if (static_cast<uint32_t>(cpu_.gpr[1]) != 0) {
-                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_, 0, 0, 0))
                     return Flow::Jumped;
                 stop_ = X64StopReason::InvalidCpuState;
                 faultAddress_ = start_;
@@ -2289,7 +2292,7 @@ Executor::Flow Executor::execute() {
                                  (value & 0x1ULL) == 0 ||
                                  ((value & 0x4ULL) != 0 && (value & 0x2ULL) == 0);
             if (invalid) {
-                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_, 0, 0, 0))
                     return Flow::Jumped;
                 stop_ = X64StopReason::InvalidCpuState;
                 faultAddress_ = start_;
@@ -2306,7 +2309,7 @@ Executor::Flow Executor::execute() {
                 !locate(cur_.operands[0], area) || area.kind != Loc::Kind::Mem)
                 return Flow::Fail;
             if ((area.addr & 63U) != 0) {
-                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_, 0, 0, 0))
                     return Flow::Jumped;
                 stop_ = X64StopReason::InvalidCpuState;
                 faultAddress_ = start_;
@@ -2407,7 +2410,7 @@ Executor::Flow Executor::execute() {
                 return Flow::Next;
             }
             if (compactBv != 0 || (stateBv & ~cpu_.xcr0) != 0) {
-                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_))
+                if (raiseGuestException(cpu_, mem_, 0xC0000096ULL, 0, start_, 0, 0, 0))
                     return Flow::Jumped;
                 stop_ = X64StopReason::InvalidCpuState;
                 faultAddress_ = start_;

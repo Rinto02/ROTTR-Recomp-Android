@@ -29,7 +29,7 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | B6 | PARTIAL | SoftFloat extF80, core x87 loads/stores/arithmetic/compare, FXSAVE64/FXRSTOR64 legacy state, extF80 FPREM/FPREM1/FSCALE/FXTRACT, extF80-series F2XM1/FYL2X, and FPTAN range reduction/series and FPATAN quadrant/series are implemented. |
 | B7 | PARTIAL | YMM/VEX and B7.1-B7.3 AVX/AVX2 families, packed and scalar FMA3 PS/PD/SS/SD, all four F16C conversions, AES-NI, PCLMULQDQ, XCR0/XGETBV/XSETBV, and standard-format XSAVE/XRSTOR/XSAVEOPT for x87/SSE/AVX are implemented. MISSING: a complete VEX capability audit. |
 | B8 | DONE-CODE | capability table and CPUID feature bits match implemented families; leaves 0/1/4/7/0xD/0x1F and 0x80000000-0x80000006 provide vendor, brand, cache, topology and xstate data. XGETBV reports XCR0=0x7. |
-| B9 | PARTIAL | XGETBV/XSETBV invalid XCR operations now dispatch STATUS_PRIVILEGED_INSTRUCTION through raiseGuestException. MISSING: #GP/#AC/#BP still need executor exception dispatch; #PF/#UD/#DE faults now route through the guest exception dispatcher. |
+| B9 | PARTIAL | XGETBV/XSETBV invalid XCR operations now dispatch STATUS_PRIVILEGED_INSTRUCTION through raiseGuestException. MISSING: #AC alignment-check faults remain; #PF/#UD/#DE/#GP/#BP now route through the guest exception dispatcher. |
 | B10 | TODO | No per-thread CPU state object, no stop-the-world, no LOCK/atomic granule ops in x64_exec. |
 | B11 | PARTIAL | Decode cache exists. MISSING: page-translation cache, fused cmp+branch, hot-op fast paths, IPS counter in executor. |
 | C1 | DONE-CODE | API-set resolver (api-ms-win-* -> real modules) + alias retry. |
