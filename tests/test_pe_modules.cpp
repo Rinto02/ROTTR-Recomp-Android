@@ -451,6 +451,114 @@ int main() {
     if (!expect(baseIdx < depIdx, "base.dll must initialize before dep.dll"))
         return 1;
 
+    // ---- PEB loader data: all three circular module lists ----
+    const std::vector<rottr::PeImage*> loadedModules = registry.loadedModules();
+    if (!expect(!loadedModules.empty() && loadedModules.front() == mainImage,
+                "PEB load order must put the main EXE first"))
+        return 1;
+    const size_t loaderDataSize = registry.pebLoaderDataSize();
+    void* pebRegion = rottr_guest_reserve_region(memory, nullptr,
+                                                  ROTTR_GUEST_PAGE_SIZE);
+    void* loaderRegion = rottr_guest_reserve_region(memory, nullptr,
+                                                     loaderDataSize);
+    if (!expect(loaderDataSize >= 0x60U && pebRegion != nullptr &&
+                        loaderRegion != nullptr,
+                "reserve PEB and loader-data guest regions"))
+        return 1;
+    const auto commitRegion = [&](void* region, size_t size) {
+        const size_t committed = (size + ROTTR_GUEST_PAGE_SIZE - 1U) &
+                ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
+        return rottr_guest_commit_pages(
+                       memory, reinterpret_cast<uintptr_t>(region),
+                       committed) == 0;
+    };
+    if (!expect(commitRegion(pebRegion, ROTTR_GUEST_PAGE_SIZE) &&
+                        commitRegion(loaderRegion, loaderDataSize),
+                "commit PEB and loader-data guest regions"))
+        return 1;
+    const uint64_t pebAddress = reinterpret_cast<uintptr_t>(pebRegion);
+    const uint64_t loaderAddress = reinterpret_cast<uintptr_t>(loaderRegion);
+    if (!expect(registry.initializePebLoaderData(
+                        pebAddress, loaderAddress, loaderDataSize),
+                "initialize PEB loader data"))
+        return 1;
+    uint64_t pebLdrAddress = 0;
+    uint32_t ldrLength = 0;
+    uint8_t ldrInitialized = 0;
+    if (!expect(rottr_guest_read(memory, pebAddress + 0x18U,
+                                 &pebLdrAddress, sizeof(pebLdrAddress)) == 0 &&
+                        pebLdrAddress == loaderAddress &&
+                        rottr_guest_read(memory, loaderAddress,
+                                         &ldrLength, sizeof(ldrLength)) == 0 &&
+                        ldrLength == 0x58U &&
+                        rottr_guest_read(memory, loaderAddress + 4U,
+                                         &ldrInitialized,
+                                         sizeof(ldrInitialized)) == 0 &&
+                        ldrInitialized == 1U,
+                "PEB.Ldr must reference initialized x64 PEB_LDR_DATA"))
+        return 1;
+    struct TestListEntry {
+        uint64_t flink;
+        uint64_t blink;
+    };
+    const auto readModuleList = [&](uint64_t headAddress, size_t linkOffset,
+                                    std::vector<uint64_t>& bases) {
+        TestListEntry head{};
+        if (rottr_guest_read(memory, headAddress, &head, sizeof(head)) != 0)
+            return false;
+        uint64_t node = head.flink;
+        uint64_t previous = headAddress;
+        size_t count = 0;
+        while (node != headAddress && count <= loadedModules.size()) {
+            TestListEntry links{};
+            if (node < linkOffset ||
+                rottr_guest_read(memory, node, &links, sizeof(links)) != 0 ||
+                links.blink != previous)
+                return false;
+            const uint64_t entryAddress = node - linkOffset;
+            uint64_t imageBase = 0;
+            uint32_t imageSize = 0;
+            if (rottr_guest_read(memory, entryAddress + 0x30U,
+                                 &imageBase, sizeof(imageBase)) != 0 ||
+                rottr_guest_read(memory, entryAddress + 0x40U,
+                                 &imageSize, sizeof(imageSize)) != 0 ||
+                imageBase == 0 || imageSize == 0)
+                return false;
+            bases.push_back(imageBase);
+            previous = node;
+            node = links.flink;
+            ++count;
+        }
+        return node == headAddress && count == loadedModules.size() &&
+               head.blink == previous;
+    };
+    std::vector<uint64_t> loadBases;
+    std::vector<uint64_t> memoryBases;
+    std::vector<uint64_t> initializationBases;
+    if (!expect(readModuleList(loaderAddress + 0x10U, 0x00U, loadBases) &&
+                        readModuleList(loaderAddress + 0x20U, 0x10U, memoryBases) &&
+                        readModuleList(loaderAddress + 0x30U, 0x20U,
+                                       initializationBases),
+                "PEB loader lists must be circular and contain every loaded module") ||
+        !expect(!loadBases.empty() && loadBases.front() == mainImage->base(),
+                "InLoadOrderModuleList must begin with the main EXE"))
+        return 1;
+    if (!expect(std::is_sorted(memoryBases.begin(), memoryBases.end()),
+                "InMemoryOrderModuleList must be sorted by image base"))
+        return 1;
+    const auto baseInit = std::find(initializationBases.begin(),
+                                    initializationBases.end(), base->base());
+    const auto depInit = std::find(initializationBases.begin(),
+                                   initializationBases.end(), dep->base());
+    if (!expect(baseInit != initializationBases.end() &&
+                        depInit != initializationBases.end() &&
+                        baseInit < depInit &&
+                        initializationBases.back() == mainImage->base(),
+                "InInitializationOrderModuleList must follow dependency order and finish with the EXE"))
+        return 1;
+    rottr_guest_release_region(memory, loaderRegion, 0);
+    rottr_guest_release_region(memory, pebRegion, 0);
+
     std::printf("OK (modules=%zu base_refs=%d dep_refs=%d)\\n",
                 registry.moduleCount(), registry.refCount("base.dll"),
                 registry.refCount("dep.dll"));
