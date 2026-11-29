@@ -15,7 +15,7 @@ else()
 endif()
 option(ROTTR_BUILD_DXVK "Build pinned DXVK Native for Android arm64 and link it in" ${_ROTTR_BUILD_DXVK_DEFAULT})
 unset(_ROTTR_BUILD_DXVK_DEFAULT)
-set(DXVK_SOURCE_DIR "" CACHE PATH "Optional local DXVK v2.7.1 checkout override; empty fetches the pinned source")
+set(DXVK_SOURCE_DIR "" CACHE PATH "Optional local DXVK v3.2 checkout override; empty fetches the pinned source")
 
 # F2: generate COM thunks from the mingw-w64 D3D11/DXGI headers at configure
 # time. Missing headers are explicit: the runtime builds without COM thunks and
