@@ -941,17 +941,23 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
                                       uint64_t flags, uint64_t threadIdPtr,
                                       uint64_t, uint64_t) {
     (void)sa; (void)stackSize; (void)flags; (void)threadIdPtr;
+    std::lock_guard<std::mutex> lock(g_threadsMutex);
     if (isExitRequested() || x64ExecutionStopRequested()) return 0;
-    uint64_t h = allocHandle(5); // thread handle
-    ThreadInfo* info = new ThreadInfo{startAddr, param};
-    pthread_t t;
-    if (pthread_create(&t, nullptr, threadTrampoline, info) != 0) {
+
+    const uint64_t handle = allocHandle(5); // thread handle
+    std::unique_ptr<ThreadInfo> ownedInfo(new ThreadInfo{startAddr, param});
+    auto threadEntry = g_threads.emplace(handle, pthread_t{});
+    if (!threadEntry.second) return static_cast<uint64_t>(-1);
+
+    ThreadInfo* info = ownedInfo.release();
+    pthread_t thread{};
+    if (pthread_create(&thread, nullptr, threadTrampoline, info) != 0) {
         delete info;
+        g_threads.erase(threadEntry.first);
         return static_cast<uint64_t>(-1);
     }
-    std::lock_guard<std::mutex> lock(g_threadsMutex);
-    g_threads.emplace(h, t);
-    return h;
+    threadEntry.first->second = thread;
+    return handle;
 }
 bool joinGuestThreads() {
     std::map<uint64_t, pthread_t> pending;
@@ -3120,11 +3126,11 @@ extern "C" uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
 // (defined near top of file)
 // ---- Process exit ----
 std::atomic<bool> g_exitRequested{false};
-uint32_t g_exitCode = 0;
+std::atomic<uint32_t> g_exitCode{0};
 extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
-    g_exitCode = static_cast<uint32_t>(exitCode);
+    g_exitCode.store(static_cast<uint32_t>(exitCode), std::memory_order_release);
     g_exitRequested.store(true);
     requestX64ExecutionStop();
     return 0;
@@ -3133,13 +3139,13 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
 // Register host modules with their exports
 // =====================================================================
 bool isExitRequested() { return g_exitRequested.load(); }
-uint32_t getExitCode() { return g_exitCode; }
+uint32_t getExitCode() { return g_exitCode.load(std::memory_order_acquire); }
 void setExitCode(uint32_t code) {
-    g_exitCode = code;
+    g_exitCode.store(code, std::memory_order_release);
     g_exitRequested = true;
 }
 void resetExitRequest() {
-    g_exitCode = 0;
+    g_exitCode.store(0, std::memory_order_release);
     g_exitRequested.store(false);
 }
 void registerRegistryHostModule();
