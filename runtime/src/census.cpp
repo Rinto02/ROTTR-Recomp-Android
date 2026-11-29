@@ -270,7 +270,10 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss", "rsqrtss",
         "addps", "addpd", "subps", "subpd", "mulps", "mulpd", "divps", "divpd",
         "sqrtps", "sqrtpd", "minps", "minpd", "maxps", "maxpd",
-        "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd", "ucomisd"
+        "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd", "ucomisd",
+        "cvtsi2ss", "cvtsi2sd", "cvtss2si", "cvttss2si", "cvtsd2si", "cvttsd2si",
+        "cvtps2dq", "cvttps2dq", "cvtdq2ps", "cvtss2sd", "cvtsd2ss",
+        "cvtpd2ps", "cvtps2pd", "cvtdq2pd", "cvtpd2dq"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();

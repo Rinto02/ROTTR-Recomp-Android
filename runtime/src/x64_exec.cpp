@@ -2994,6 +2994,220 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B4.3 conversions (CVTSI2SS/SD, CVT*2SI, CVTPS2DQ, CVTDQ2PS, CVTSS2SD,
+    // CVTSD2SS, CVTPD2PS, CVTPS2PD, CVTDQ2PD, CVTPD2DQ).
+    {
+        auto convKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_CVTSI2SS: return 0;
+                case ZYDIS_MNEMONIC_CVTSI2SD: return 1;
+                case ZYDIS_MNEMONIC_CVTSS2SI: return 2;
+                case ZYDIS_MNEMONIC_CVTTSS2SI: return 3;
+                case ZYDIS_MNEMONIC_CVTSD2SI: return 4;
+                case ZYDIS_MNEMONIC_CVTTSD2SI: return 5;
+                case ZYDIS_MNEMONIC_CVTPS2DQ: return 6;
+                case ZYDIS_MNEMONIC_CVTTPS2DQ: return 7;
+                case ZYDIS_MNEMONIC_CVTDQ2PS: return 8;
+                case ZYDIS_MNEMONIC_CVTSS2SD: return 9;
+                case ZYDIS_MNEMONIC_CVTSD2SS: return 10;
+                case ZYDIS_MNEMONIC_CVTPD2PS: return 11;
+                case ZYDIS_MNEMONIC_CVTPS2PD: return 12;
+                case ZYDIS_MNEMONIC_CVTDQ2PD: return 13;
+                case ZYDIS_MNEMONIC_CVTPD2DQ: return 14;
+                default: return -1;
+            }
+        };
+        const int ck = convKind(m);
+        if (ck >= 0) {
+            // int -> float (dest xmm, src GPR/mem)
+            if (ck == 0 || ck == 1) {
+                const bool toDouble = (ck == 1);
+                Loc sloc;
+                if (!locate(ops[1], sloc)) return Flow::Fail;
+                uint64_t g = 0;
+                if (!load(sloc, g)) return Flow::Fail;
+                int64_t sv;
+                if (sloc.size >= 8) {
+                    sv = static_cast<int64_t>(g);
+                } else {
+                    sv = static_cast<int32_t>(static_cast<uint32_t>(g));
+                }
+                uint8_t dst[16];
+                if (!loadXmm(0, dst)) return Flow::Fail;
+                if (toDouble) {
+                    const double r = static_cast<double>(sv);
+                    memcpy(dst, &r, 8);
+                } else {
+                    const float r = static_cast<float>(sv);
+                    memcpy(dst, &r, 4);
+                }
+                if (!storeXmm(0, dst)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // float -> int (dest GPR, src xmm/m)
+            if (ck >= 2 && ck <= 5) {
+                const bool toDouble = (ck == 4 || ck == 5);
+                const bool truncate = (ck == 3 || ck == 5);
+                uint8_t srcb[16];
+                memset(srcb, 0, 16);
+                const int si = xmmIdx(1);
+                if (si >= 0) {
+                    if (!loadXmm(1, srcb)) return Flow::Fail;
+                } else {
+                    Loc loc;
+                    if (!locate(ops[1], loc)) return Flow::Fail;
+                    if (loc.kind == Loc::Kind::Mem) {
+                        if (!readMem(loc.addr, srcb, toDouble ? 8u : 4u)) { memFault(loc.addr); return Flow::Fail; }
+                    } else {
+                        return Flow::Fail;
+                    }
+                }
+                uint64_t result = 0;
+                Loc dloc;
+                if (!locate(ops[0], dloc)) return Flow::Fail;
+                if (toDouble) {
+                    double v = 0.0;
+                    memcpy(&v, srcb, 8);
+                    if (dloc.size >= 8)
+                        result = static_cast<uint64_t>(truncate ? static_cast<int64_t>(v)
+                                                                  : static_cast<int64_t>(std::llrint(v)));
+                    else
+                        result = static_cast<uint32_t>(truncate ? static_cast<int32_t>(v)
+                                                                  : static_cast<int32_t>(std::lrint(v)));
+                } else {
+                    float v = 0.0f;
+                    memcpy(&v, srcb, 4);
+                    if (dloc.size >= 8)
+                        result = static_cast<uint64_t>(truncate ? static_cast<int64_t>(v)
+                                                                  : static_cast<int64_t>(std::llrintf(v)));
+                    else
+                        result = static_cast<uint32_t>(truncate ? static_cast<int32_t>(v)
+                                                                  : static_cast<int32_t>(std::lrintf(v)));
+                }
+                if (!store(dloc, result)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // packed float <-> int (dest xmm, src xmm/m128)
+            if (ck >= 6 && ck <= 8) {
+                uint8_t srcb[16];
+                memset(srcb, 0, 16);
+                const int si = xmmIdx(1);
+                if (si >= 0) {
+                    if (!loadXmm(1, srcb)) return Flow::Fail;
+                } else {
+                    Loc loc;
+                    if (!locate(ops[1], loc)) return Flow::Fail;
+                    if (loc.kind == Loc::Kind::Mem) {
+                        if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                    } else {
+                        return Flow::Fail;
+                    }
+                }
+                uint8_t dst[16];
+                if (!loadXmm(0, dst)) return Flow::Fail;
+                const bool truncate = (ck == 7);
+                for (int lane = 0; lane < 4; ++lane) {
+                    if (ck == 8) {
+                        int32_t iv = 0;
+                        memcpy(&iv, srcb + lane * 4, 4);
+                        const float f = static_cast<float>(iv);
+                        memcpy(dst + lane * 4, &f, 4);
+                    } else {
+                        float fv = 0.0f;
+                        memcpy(&fv, srcb + lane * 4, 4);
+                        int32_t iv = truncate ? static_cast<int32_t>(fv)
+                                              : static_cast<int32_t>(std::lrintf(fv));
+                        memcpy(dst + lane * 4, &iv, 4);
+                    }
+                }
+                if (!storeXmm(0, dst)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // scalar float<->double (dest xmm)
+            if (ck == 9 || ck == 10) {
+                uint8_t srcb[16];
+                memset(srcb, 0, 16);
+                const int si = xmmIdx(1);
+                if (si >= 0) {
+                    if (!loadXmm(1, srcb)) return Flow::Fail;
+                } else {
+                    Loc loc;
+                    if (!locate(ops[1], loc)) return Flow::Fail;
+                    if (loc.kind == Loc::Kind::Mem) {
+                        if (!readMem(loc.addr, srcb, ck == 9 ? 4u : 8u)) { memFault(loc.addr); return Flow::Fail; }
+                    } else {
+                        return Flow::Fail;
+                    }
+                }
+                uint8_t dst[16];
+                if (!loadXmm(0, dst)) return Flow::Fail;
+                if (ck == 9) {
+                    float f = 0.0f;
+                    memcpy(&f, srcb, 4);
+                    const double d = static_cast<double>(f);
+                    memcpy(dst, &d, 8);
+                } else {
+                    double d = 0.0;
+                    memcpy(&d, srcb, 8);
+                    const float f = static_cast<float>(d);
+                    memcpy(dst, &f, 4);
+                }
+                if (!storeXmm(0, dst)) return Flow::Fail;
+                return Flow::Next;
+            }
+            // packed double<->float / int<->double
+            if (ck >= 11 && ck <= 14) {
+                uint8_t srcb[16];
+                memset(srcb, 0, 16);
+                const int si = xmmIdx(1);
+                if (si >= 0) {
+                    if (!loadXmm(1, srcb)) return Flow::Fail;
+                } else {
+                    Loc loc;
+                    if (!locate(ops[1], loc)) return Flow::Fail;
+                    if (loc.kind == Loc::Kind::Mem) {
+                        if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                    } else {
+                        return Flow::Fail;
+                    }
+                }
+                uint8_t dst[16];
+                memset(dst, 0, 16);
+                if (ck == 11) {  // CVTPD2PS: 2 double -> 2 float (low 8)
+                    for (int lane = 0; lane < 2; ++lane) {
+                        double d = 0.0;
+                        memcpy(&d, srcb + lane * 8, 8);
+                        const float f = static_cast<float>(d);
+                        memcpy(dst + lane * 4, &f, 4);
+                    }
+                } else if (ck == 12) {  // CVTPS2PD: 2 float -> 2 double
+                    for (int lane = 0; lane < 2; ++lane) {
+                        float f = 0.0f;
+                        memcpy(&f, srcb + lane * 4, 4);
+                        const double d = static_cast<double>(f);
+                        memcpy(dst + lane * 8, &d, 8);
+                    }
+                } else if (ck == 13) {  // CVTDQ2PD: 2 int32 -> 2 double
+                    for (int lane = 0; lane < 2; ++lane) {
+                        int32_t iv = 0;
+                        memcpy(&iv, srcb + lane * 4, 4);
+                        const double d = static_cast<double>(iv);
+                        memcpy(dst + lane * 8, &d, 8);
+                    }
+                } else {  // CVTPD2DQ: 2 double -> 2 int32 (low 8)
+                    for (int lane = 0; lane < 2; ++lane) {
+                        double d = 0.0;
+                        memcpy(&d, srcb + lane * 8, 8);
+                        const int32_t iv = static_cast<int32_t>(std::lrint(d));
+                        memcpy(dst + lane * 4, &iv, 4);
+                    }
+                }
+                if (!storeXmm(0, dst)) return Flow::Fail;
+                return Flow::Next;
+            }
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
