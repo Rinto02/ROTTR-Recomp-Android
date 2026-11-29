@@ -53,7 +53,7 @@ bool cpuidLeaf0() {
                 "CPUID leaf 0 must execute"))
         return false;
     uint32_t maxLeaf = static_cast<uint32_t>(run.cpu.gpr[0]);
-    if (!expect(maxLeaf >= 1, "CPUID leaf 0 must report a usable max leaf"))
+    if (!expect(maxLeaf == 0xDU, "CPUID leaf 0 must report basic leaf 0xD"))
         return false;
     if (!expect(vendorString(run.cpu) == "ROTTR-RECOMP",
                 "CPUID must report the runtime's own vendor string"))
@@ -61,7 +61,7 @@ bool cpuidLeaf0() {
     return true;
 }
 
-bool cpuidLeaf1AdvertisesNothingUnimplemented() {
+bool cpuidLeaf1AdvertisesImplementedFeatures() {
     const std::vector<uint8_t> code = {0x0f, 0xa2, 0xf4};
     Run run = runWith(1, 0, code);
     if (!expect(run.result.reason == rottr::X64StopReason::Halted,
@@ -69,15 +69,60 @@ bool cpuidLeaf1AdvertisesNothingUnimplemented() {
         return false;
     uint32_t ecx = static_cast<uint32_t>(run.cpu.gpr[1]);
     uint32_t edx = static_cast<uint32_t>(run.cpu.gpr[2]);
-    // No SSE/SSE2/SSE3/SSSE3/SSE4.x/AVX/FMA/XSAVE/POPCNT are implemented yet.
-    if (!expect(ecx == 0, "CPUID leaf 1 ECX must not advertise unimplemented features"))
+    constexpr uint32_t expectedEcx =
+        (1U << 0) | (1U << 1) | (1U << 9) | (1U << 12) | (1U << 13) |
+        (1U << 19) | (1U << 20) | (1U << 23) | (1U << 25) | (1U << 26) |
+        (1U << 27) | (1U << 28) | (1U << 29);
+    constexpr uint32_t expectedEdx =
+        (1U << 0) | (1U << 4) | (1U << 24) | (1U << 25) | (1U << 26);
+    if (!expect(ecx == expectedEcx, "CPUID leaf 1 ECX must match implemented features"))
         return false;
-    if (!expect(edx == 0, "CPUID leaf 1 EDX must not advertise unimplemented features"))
+    if (!expect(edx == expectedEdx, "CPUID leaf 1 EDX must match implemented features"))
         return false;
     uint32_t ebx = static_cast<uint32_t>(run.cpu.gpr[3]);
     if (!expect(((ebx >> 16) & 0xffU) == 1U,
                 "CPUID leaf 1 must report one logical processor"))
         return false;
+    return true;
+}
+
+bool cpuidLeaf7BmiAndAvx2() {
+    Run run = runWith(7, 0, {0x0f, 0xa2, 0xf4});
+    constexpr uint32_t expectedEbx = (1U << 3) | (1U << 5) | (1U << 8);
+    if (!expect(run.result.reason == rottr::X64StopReason::Halted,
+                "CPUID leaf 7 must execute")) return false;
+    if (!expect(static_cast<uint32_t>(run.cpu.gpr[3]) == expectedEbx,
+                "CPUID leaf 7 must advertise BMI1, AVX2 and BMI2")) return false;
+    return true;
+}
+
+bool cpuidXstateLeaves() {
+    Run base = runWith(0xDU, 0, {0x0f, 0xa2, 0xf4});
+    if (!expect(base.result.reason == rottr::X64StopReason::Halted,
+                "CPUID leaf 0xD subleaf 0 must execute")) return false;
+    if (!expect(static_cast<uint32_t>(base.cpu.gpr[0]) == 0x7U &&
+                static_cast<uint32_t>(base.cpu.gpr[3]) == 832U &&
+                static_cast<uint32_t>(base.cpu.gpr[1]) == 832U,
+                "CPUID leaf 0xD must report x87/SSE/AVX and the 832-byte area"))
+        return false;
+    Run opt = runWith(0xDU, 1, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(opt.cpu.gpr[0]) == 1U,
+                "CPUID leaf 0xD subleaf 1 must advertise XSAVEOPT")) return false;
+    Run avx = runWith(0xDU, 2, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(avx.cpu.gpr[0]) == 256U &&
+                static_cast<uint32_t>(avx.cpu.gpr[3]) == 576U,
+                "CPUID leaf 0xD subleaf 2 must report the AVX component layout"))
+        return false;
+    return true;
+}
+
+bool cpuidExtendedFeatureBits() {
+    Run run = runWith(0x80000001ULL, 0, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(run.cpu.gpr[1]) == (1U << 5),
+                "extended CPUID must advertise LZCNT")) return false;
+    if (!expect(static_cast<uint32_t>(run.cpu.gpr[2]) ==
+                    ((1U << 27) | (1U << 29)),
+                "extended CPUID must advertise RDTSCP and long mode")) return false;
     return true;
 }
 
@@ -87,8 +132,8 @@ bool cpuidExtended() {
     if (!expect(run.result.reason == rottr::X64StopReason::Halted,
                 "CPUID extended leaf must execute"))
         return false;
-    if (!expect(static_cast<uint32_t>(run.cpu.gpr[0]) == 0x80000000U,
-                "CPUID 0x80000000 must report no extended leaves"))
+    if (!expect(static_cast<uint32_t>(run.cpu.gpr[0]) == 0x80000001U,
+                "CPUID 0x80000000 must report the implemented extended leaf"))
         return false;
     return true;
 }
@@ -144,8 +189,8 @@ bool xgetbvSupported() {
                 "XGETBV must execute"))
         return false;
     uint64_t xcr0 = (run.cpu.gpr[2] << 32) | (run.cpu.gpr[0] & 0xffffffffULL);
-    if (!expect(xcr0 == 0,
-                "XGETBV must not enable x87/SSE/AVX state that is unimplemented"))
+    if (!expect(xcr0 == 0x7,
+                "XGETBV must report the implemented x87/SSE/AVX state mask"))
         return false;
     return true;
 }
@@ -153,11 +198,14 @@ bool xgetbvSupported() {
 
 int main() {
     if (!cpuidLeaf0()) return 1;
-    if (!cpuidLeaf1AdvertisesNothingUnimplemented()) return 1;
+    if (!cpuidLeaf1AdvertisesImplementedFeatures()) return 1;
+    if (!cpuidLeaf7BmiAndAvx2()) return 1;
+    if (!cpuidXstateLeaves()) return 1;
     if (!cpuidExtended()) return 1;
+    if (!cpuidExtendedFeatureBits()) return 1;
     if (!cpuidUnknownLeafIsZero()) return 1;
     if (!rdtscMonotonic()) return 1;
     if (!xgetbvSupported()) return 1;
-    std::puts("OK (cpuid leaves, rdtsc monotonic, xgetbv)");
+    std::puts("OK (capability CPUID leaves, rdtsc monotonic, xgetbv)");
     return 0;
 }

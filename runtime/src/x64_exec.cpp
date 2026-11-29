@@ -1,6 +1,7 @@
 #include "rottr/x64_exec.h"
 
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_capabilities.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/boot_report.h"
 #include "rottr/exception_dispatch.h"
@@ -1300,19 +1301,39 @@ Executor::Flow Executor::execString(StringKind kind, size_t size) {
 
 Executor::Flow Executor::execCpuid() {
     const uint32_t leaf = static_cast<uint32_t>(cpu_.gpr[0]);
+    const uint32_t subleaf = static_cast<uint32_t>(cpu_.gpr[1]);
     uint32_t a = 0, b = 0, c = 0, d = 0;
     if (leaf == 0) {
-        a = 1;  // highest basic leaf
+        a = kX64BasicMaxLeaf;
         std::memcpy(&b, "ROTT", 4);
         std::memcpy(&d, "R-RE", 4);
         std::memcpy(&c, "COMP", 4);
     } else if (leaf == 1) {
-        a = 0x00000663;               // family/model/stepping
-        b = (1U << 16) | (8U << 8);   // 1 logical CPU, 64-byte line
-        c = 0;                        // no unimplemented ECX features
-        d = 0;                        // no unimplemented EDX features
+        a = 0x00000663;
+        b = (1U << 16) | (8U << 8);
+        c = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Ecx);
+        d = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Edx);
+    } else if (leaf == 7 && subleaf == 0) {
+        b = x64CpuidFeatureMask(leaf, subleaf, X64CpuidRegister::Ebx);
+        c = x64CpuidFeatureMask(leaf, subleaf, X64CpuidRegister::Ecx);
+        d = x64CpuidFeatureMask(leaf, subleaf, X64CpuidRegister::Edx);
+    } else if (leaf == 0xDU) {
+        if (subleaf == 0) {
+            a = x64CpuidFeatureMask(leaf, subleaf, X64CpuidRegister::Eax);
+            b = kX64XsaveAreaBaseSize +
+                ((cpu_.xcr0 & (1ULL << 2U)) != 0 ? kX64XsaveAvxSize : 0U);
+            c = kX64XsaveAreaMaxSize;
+        } else if (subleaf == 1) {
+            a = x64CpuidFeatureMask(leaf, subleaf, X64CpuidRegister::Eax);
+        } else if (subleaf == 2) {
+            a = kX64XsaveAvxSize;
+            b = kX64XsaveAvxOffset;
+        }
     } else if (leaf == 0x80000000U) {
-        a = 0x80000000U;              // no extended leaves
+        a = kX64ExtendedMaxLeaf;
+    } else if (leaf == 0x80000001U) {
+        c = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Ecx);
+        d = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Edx);
     }
     cpu_.gpr[0] = a;
     cpu_.gpr[3] = b;
@@ -2153,7 +2174,7 @@ Executor::Flow Executor::execute() {
             const uint32_t index = static_cast<uint32_t>(cpu_.gpr[1]);
             const uint64_t value = (static_cast<uint64_t>(static_cast<uint32_t>(cpu_.gpr[2])) << 32U) |
                                    static_cast<uint32_t>(cpu_.gpr[0]);
-            const bool invalid = index != 0 || (value & ~0x7ULL) != 0 ||
+            const bool invalid = index != 0 || (value & ~kX64Xcr0SupportedMask) != 0 ||
                                  (value & 0x1ULL) == 0 ||
                                  ((value & 0x4ULL) != 0 && (value & 0x2ULL) == 0);
             if (invalid) {
@@ -2183,11 +2204,11 @@ Executor::Flow Executor::execute() {
             constexpr uint64_t kXstateX87 = 1U;
             constexpr uint64_t kXstateSse = 2U;
             constexpr uint64_t kXstateAvx = 4U;
-            constexpr size_t kXstateHeaderOffset = 512;
-            constexpr size_t kXstateAvxOffset = 576;
+            constexpr size_t kXstateHeaderOffset = kX64XsaveHeaderOffset;
+            constexpr size_t kXstateAvxOffset = kX64XsaveAvxOffset;
             const uint64_t requested =
                 ((static_cast<uint64_t>(static_cast<uint32_t>(cpu_.gpr[2])) << 32U) |
-                 static_cast<uint32_t>(cpu_.gpr[0])) & cpu_.xcr0 & 0x7ULL;
+                 static_cast<uint32_t>(cpu_.gpr[0])) & cpu_.xcr0 & kX64Xcr0SupportedMask;
             uint8_t header[64];
             if (!readMem(area.addr + kXstateHeaderOffset, header, sizeof(header))) {
                 memFault(area.addr + kXstateHeaderOffset);

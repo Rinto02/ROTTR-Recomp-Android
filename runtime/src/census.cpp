@@ -307,6 +307,24 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "fnstcw", "fnstsw", "fldcw", "fwait", "fxsave", "fxrstor",
         "f2xm1", "fyl2x", "fptan", "fpatan", "fxtract", "fprem", "fprem1", "fscale"
     };
+    static const std::unordered_set<std::string> supportedBmi1 = {
+        "andn", "bextr", "blsi", "blsmsk", "blsr", "tzcnt"
+    };
+    static const std::unordered_set<std::string> supportedBmi2 = {
+        "bzhi", "mulx", "pdep", "pext", "rorx", "sarx", "shlx", "shrx"
+    };
+    if (extension == "BMI1")
+        return supportedBmi1.find(mnemonic) != supportedBmi1.end();
+    if (extension == "BMI2")
+        return supportedBmi2.find(mnemonic) != supportedBmi2.end();
+    if (extension == "POPCNT") return mnemonic == "popcnt";
+    if (extension == "LZCNT") return mnemonic == "lzcnt";
+    if (extension == "CX16") return mnemonic == "cmpxchg16b";
+    if (extension == "RDTSCP") return mnemonic == "rdtscp";
+    if (extension == "PENTIUM")
+        return mnemonic == "cpuid" || mnemonic == "rdtsc";
+    if (extension == "FXSAVE")
+        return mnemonic == "fxsave" || mnemonic == "fxrstor";
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();
     if (extension == "X87")
