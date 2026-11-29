@@ -29,13 +29,13 @@ Rules for the implementation pass:
 | FlushFileBuffers | implemented in win32_host.cpp:host_FlushFileBuffers |
 | GetFileType | implemented in win32_host.cpp:host_GetFileType |
 | GetFileAttributesW | implemented in win32_host.cpp:host_GetFileAttributesW |
-| GetFileAttributesA | implemented in win32_host.cpp:host_GetFileAttributesA |
+| GetFileAttributesA | MISSING |
 | GetFileAttributesExA/W | MISSING |
-| SetFileAttributesA | implemented in win32_host.cpp:host_SetFileAttributesA |
+| SetFileAttributesA | MISSING |
 | SetFileAttributesW | MISSING |
-| GetFileInformationByHandle | implemented in win32_host.cpp:host_GetFileInformationByHandle (stub) |
+| GetFileInformationByHandle | MISSING |
 | GetFileInformationByHandleEx | MISSING |
-| GetFinalPathNameByHandleW | implemented in win32_host.cpp:host_GetFinalPathNameByHandleW (stub) |
+| GetFinalPathNameByHandleW | MISSING |
 | FindFirstFileA | implemented in win32_host.cpp:host_FindFirstFileA |
 | FindFirstFileW / ExW | MISSING |
 | FindNextFileA | implemented in win32_host.cpp:host_FindNextFileA |
@@ -78,14 +78,14 @@ Rules for the implementation pass:
 | CreateThread | implemented in win32_host.cpp:host_CreateThread (TLS + ATTACH) |
 | ExitThread | implemented in win32_host.cpp:host_ExitThread (DETACH) |
 | GetExitCodeThread | MISSING |
-| SuspendThread | implemented in win32_host.cpp:host_SuspendThread (stub, returns 1) |
-| ResumeThread | implemented in win32_host.cpp:host_ResumeThread (stub, returns 1) |
+| SuspendThread | MISSING |
+| ResumeThread | MISSING |
 | GetThreadContext | MISSING |
 | SetThreadContext | MISSING |
-| SetThreadAffinityMask | implemented in win32_system.cpp (stub) |
-| SetThreadPriority | implemented in win32_host.cpp:host_SetThreadPriority (stub) |
+| SetThreadAffinityMask | MISSING |
+| SetThreadPriority | MISSING |
 | SetThreadDescription | MISSING |
-| GetThreadId | implemented in win32_host.cpp:host_GetThreadId |
+| GetThreadId | MISSING |
 | SwitchToThread | MISSING |
 | Sleep | implemented in win32_host.cpp:host_Sleep |
 | SleepEx | MISSING |
@@ -93,10 +93,10 @@ Rules for the implementation pass:
 | SignalObjectAndWait | MISSING |
 | WaitOnAddress / WakeByAddressSingle/All | MISSING |
 | InitOnceExecuteOnce / BeginInitialize / Complete | MISSING |
-| InitializeSListHead | implemented in win32_host.cpp:host_InitializeSListHead |
-| InterlockedPushEntrySList | implemented in win32_host.cpp:host_InterlockedPushEntrySList |
-| InterlockedPopEntrySList | implemented in win32_host.cpp:host_InterlockedPopEntrySList |
-| InterlockedFlushSList | implemented in win32_host.cpp:host_InterlockedFlushSList |
+| InitializeSListHead | MISSING |
+| InterlockedPushEntrySList | MISSING |
+| InterlockedPopEntrySList | MISSING |
+| InterlockedFlushSList | MISSING |
 | QueryDepthSList | MISSING |
 | CreateTimerQueue / CreateTimerQueueTimer / DeleteTimerQueueTimer | MISSING |
 | CreateThreadpoolWork / Submit / Wait / Close | MISSING |
@@ -108,7 +108,7 @@ Rules for the implementation pass:
 | GetProcessAffinityMask | MISSING |
 | GetNumaHighestNodeNumber | MISSING |
 | ConvertThreadToFiber / CreateFiber / SwitchToFiber / DeleteFiber | MISSING |
-| FlsAlloc / FlsFree / FlsGetValue / FlsSetValue | implemented in win32_host.cpp (stubs, no TLS) |
+| FlsAlloc / FlsFree / FlsGetValue / FlsSetValue | MISSING |
 
 ---
 

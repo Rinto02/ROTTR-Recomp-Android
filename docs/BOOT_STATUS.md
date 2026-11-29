@@ -16,77 +16,73 @@ This file is code-only: no build, test, or on-device run was performed for it.
 
 | Step | State | Summary |
 |---|---|---|
-| A1 | DONE-CODE | Timestamped JSON boot report + next_actions.txt, fatal-signal safe. |
+| A1 | DONE-CODE | Timestamped JSON boot report + next_actions.txt; fatal-signal safe. |
 | A2 | DONE-CODE | Lock-free API ring, per-import counts, missing-import traps. |
 | A3 | DONE-CODE | Zydis census, census.json, top unsupported mnemonics. |
-| A4 | DONE-CODE | Unbounded guest execution on a 16 MiB pthread stack; Stop/heartbeats. |
+| A4 | DONE-CODE | Unbounded guest execution on a 16 MiB pthread stack; Stop/heartbeats. 20k probe removed from Play path. |
 | A5 | DONE-CODE | In-memory SAF tree index, fd pread, case-insensitive lookup. |
 | B1 | DONE-CODE | x64_decode: Zydis wrapper + per-thread per-RIP decode cache. |
 | B2 | DONE-CODE | x64_exec: Zydis-mnemonic dispatch, lazy flags, default backend. |
 | B3 | DONE-CODE | Full integer families incl. BMI1/BMI2, CMPXCHG16B. |
-| B4 | DONE-CODE | SSE/SSE2 core subset (moves, logical, MXCSR, MOVD/MOVQ). |
-| B5 | BLOCKED | Needs full SSE3-4.2 (deferred to J1). |
-| B6 | BLOCKED | Needs SoftFloat x87 (deferred to J1). |
-| B7 | PARTIAL | YMM/VEX and AVX2 integer/vector families, packed FMA3 PS/PD, and all four F16C conversions are implemented; AES-NI, PCLMULQDQ and XSAVE/XRSTOR remain missing. |
-| B8 | BLOCKED | Capability table pending B4-B7. |
-| B9 | BLOCKED | Needs raiseGuestException integration (C8). |
-| B10 | BLOCKED | Needs per-thread CPU state (H5). |
-| B11 | BLOCKED | Needs page cache + fast paths (H1). |
-| C1 | DONE-CODE | API-set resolver (api-ms-win-* -> real modules). |
+| B4 | DONE-CODE | Full SSE/SSE2: moves (MOVAPS/MOVUPS/MOVDQA/MOVDQU/MOVD/MOVQ/MOVSS/MOVSD/MOVLPS/MOVHPS/MOVLHPS/MOVHLPS/MOVNT*/MASKMOVDQU), logic (AND/OR/XOR/ANDN PS/PD), scalar+packed float/double arithmetic (ADD/SUB/MUL/DIV/SQRT/MIN/MAX/RCP/RSQRT), compares (CMPPS/PD/SS/SD, COMISS/UCOMISS/COMISD/UCOMISD), conversions (CVTSI2/CVT*2SI/CVTPS2DQ/CVTDQ2PS/CVTSS2SD/CVTSD2SS/CVTPD2PS/CVTPS2PD/CVTDQ2PD/CVTPD2DQ), shuffles/unpacks/packs (SHUFPS/PD, PSHUF*, UNPCK*, PUNPCK*, PACKSS*/PACKUS*), packed-int arith/compare/shift (PADD*/PSUB*/PMULL*/PMIN*/PMAX*/PAVG*/PCMPEQ*/PCMPGT*/PSLL*/PSRL*/PSRA*/PSLLDQ/PSRLDQ/PMADDWD/PSADBW/PMOVMSKB/MOVMSK*), LDMXCSR/STMXCSR with fesetround. MOVNTQ (MMX) stays unsupported. |
+| B5 | DONE-CODE | SSE3 (HADD/HSUB/ADDSUB/MOVDDUP), SSSE3 (PSHUFB/PHADD*/PHSUB*/PMADDUBSW/PHSUBSW/PSIGN*/PALIGNR), SSE4.1 (PBLEND*/BLEND*/BLENDV*/DPPS/DPPD/PTEST/ROUND*/EXTRACTPS/INSERTPS/PEXTR*/PINSR*/PMULDQ/PMINS*/PMAXS*/PMPSADBW/PHMINPOSUW/PROT*), SSE4.2 (CRC32 + PCMPESTRI/M/PCMPISTRI/M). |
+| B6 | DONE-CODE | SoftFloat extF80 (FetchContent + link); rottr_cpu x87 state (st[8][10], fcw/fsw/ftw). execX87 implements FLD/FILD/FST/FSTP/FIST/FADD*/FSUB*/FMUL*/FDIV*/FCHS/FABS/FSQRT/FXCH, FUCOMP/FUCOMPP/FCOMI/FUCOMI (C0-C3), FNSTCW/FNSTSW/FLDCW/FWAIT, FXSAVE/FXRSTOR, and F2XM1/FYL2X/FPTAN/FPATAN/FXTRACT/FPREM/FPREM1/FSCALE via host libm. |
+| B7 | PARTIAL | YMM/VEX and B7.1-B7.3 AVX/AVX2 families, packed FMA3 PS/PD, and all four F16C conversions are implemented. MISSING: AES-NI, PCLMULQDQ, XSAVE/XRSTOR/XSAVEOPT and a complete VEX capability audit. |
+| B8 | PARTIAL | cpuid handles leaves 0/1/0x80000000 only and advertises NO feature bits; XGETBV returns 0. MISSING: capability table, leaves 7/0xD/0x80000001+, vendor/brand/cache/core-count, XCR0 matching implemented state. |
+| B9 | PARTIAL | exception_dispatch.cpp (raiseGuestException) exists, but x64_exec.cpp never calls it; executor returns bare Flow::Fail/error codes. MISSING: wire every fault to raiseGuestException with correct #DE/#UD/#GP/#PF codes. |
+| B10 | TODO | No per-thread CPU state object, no stop-the-world, no LOCK/atomic granule ops in x64_exec. |
+| B11 | PARTIAL | Decode cache exists. MISSING: page-translation cache, fused cmp+branch, hot-op fast paths, IPS counter in executor. |
+| C1 | DONE-CODE | API-set resolver (api-ms-win-* -> real modules) + alias retry. |
 | C2 | DONE-CODE | ntdll exports + kernelbase alias. |
-| C3 | DONE-CODE | Sparse 16 GB guest reservation, commit/guard/watch, sections. |
-| C4 | DONE-CODE | KERNEL32 process/environment/locale/string. |
-| C5 | DONE-CODE | KERNEL32 files/dirs/async I/O (SAF + IOCP). |
-| C6 | DONE-CODE | KERNEL32 threading/pools/fibers/waits. |
-| C7 | DONE-CODE | TLS (TEB slots + expansion), per-thread TEB, static TLS, DllMain. |
-| C8 | DONE-CODE | raiseGuestException, vectored/UnhandledExceptionFilter, unwind. |
+| C3 | DONE-CODE | Sparse 16 GB reservation, commit/decommit/guard/write-watch, sections. |
+| C4 | DONE-CODE | KERNEL32 process/environment/locale/strings + win32_locale.cpp. |
+| C5 | PARTIAL | See checklist in docs/REMAINING_WORK.md. MISSING: overlapped I/O + IOCP (ReadFile/WriteFile reject OVERLAPPED), MoveFileEx, CopyFile, GetFullPathName, GetTempPath, GetTempFileName, Get/SetCurrentDirectory, GetLogicalDrives, GetVolumeInformation, CreatePipe, DuplicateHandle, Get/SetStdHandle, console stubs; W variants for FindFirstFile/FindNextFile/SetFileAttributes; GetFileAttributesEx, GetFileInformationByHandleEx, GetDiskFreeSpaceExW, GetDriveTypeW. |
+| C6 | PARTIAL | See checklist in docs/REMAINING_WORK.md. MISSING: GetExitCodeThread, cooperative SuspendThread/ResumeThread, Get/SetThreadContext, SwitchToThread, SleepEx, WaitForMultipleObjects(Ex), SignalObjectAndWait, WaitOnAddress/WakeByAddress*, InitOnce*, timer queues, thread pools, QueueUserWorkItem/APC, GetLogicalProcessorInformation, affinity/NUMA; fibers absent; Fls* are stubs. |
+| C7 | DONE-CODE | TLS over TEB slots + expansion, per-thread TEB, static TLS, DllMain ATTACH/DETACH. |
+| C8 | DONE-CODE | raiseGuestException, vectored/UnhandledExceptionFilter, RtlUnwindEx, NtContinue, __fastfail. |
 | C9 | DONE-CODE | LoadLibrary/GetProcAddress/FreeLibrary/resources. |
-| C10 | DONE-CODE | Guest-loaded CRT (ucrtbase/vcruntime140/msvcp140). |
+| C10 | DONE-CODE | Guest-loaded CRT (ucrtbase/vcruntime140/msvcp140), host fast paths. |
 | C11 | DONE-CODE | USER32/GDI32/COMDLG32/SHELL32/SHLWAPI/UXTHEME. |
-| C12 | DONE-CODE | d3d11/dxgi/d3dcompiler host registration + guest COM vtables. |
-| C13 | DONE-CODE | xinput + xaudio2_7 host modules. |
-| C14 | DONE-CODE | combase/oleaut32/bcrypt/crypt32/dbghelp/d3d9/d3d12/etc. stubs. |
-| D1 | DONE-CODE | INI settings over SAF, load at start, save on shutdown. |
-| D2 | DONE-CODE | Real en-US locale data + locale/format APIs. |
-| D3 | DONE-CODE | Graphics options applied; shutdown benchmark report. |
-| D4 | DONE-CODE | CSIDL -> real C:\ paths; virtual game root. |
-| E1 | DONE-CODE | Real CRT modules resolve, no host shadowing. |
-| E2 | DONE-CODE | Rift native_memcpy/memset/... host helpers. |
-| E3 | DONE-CODE | Optional hardware DLLs fail cleanly, no abort. |
-| F1 | DONE-CODE | DXVK Native arm64 build (opt-in) + Android WSI. |
-| F2 | DONE-CODE | COM thunk generator (2657 methods / 116 ifaces). |
-| F3 | DONE-CODE | COM proxy runtime (guest vtable <-> host object). |
-| F4 | DONE-CODE | Host window table for DXVK-mapped memory. |
-| F5 | DONE-CODE | d3d11/dxgi/d3d12/d3dcompiler registration. |
-| F6 | DONE-CODE | DXGI object model (factory/adapter/output/swapchain/device). |
-| F7 | DONE-CODE | D3D11 device/context dispatch + BC1-BC5 decode. |
-| F8 | DONE-CODE | Vulkan pipeline cache load/save + compile timing. |
-| F9 | BLOCKED | Guest swapchain attach is H5. |
-| F10 | BLOCKED | Needs a guest swapchain (H5). |
-| G1 | DONE-CODE | WASAPI/audioses/winmm host + float32 ring. |
-| G2 | DONE-CODE | dsound8 host over the shared ring. |
-| G3 | DONE-CODE | xinput host + shared ControllerState + vibration. |
-| G4 | DONE-CODE | bink2w64 as a real module (G1 audio, D3D11 textures). |
-| G5 | DONE-CODE | Saves overlay (CSIDL + virtual root) persisted via D1. |
-| H1 | DONE-CODE | ARM64 integer DBT with interpreter per-instruction fallback. |
-| H2 | BLOCKED | Native NEON SIMD table not implemented (interpreter fallback). |
-| H3 | DONE-CODE | memfd dual-mapping (RW+RX) + i-cache flush + interpreter-only fallback. |
-| H4 | BLOCKED | Block chaining, write-protect invalidation, SIGSEGV->RIP, eviction. |
-| H5 | BLOCKED | Per-thread translator context, callbacks, LOCK atomics. |
-| I1 | DONE-CODE | Single-tap Play -> boot; Stop/Back; keep-screen-on + wake lock. |
-| I2 | DONE-CODE | Committed-guest bytes in heartbeat + availMem logging + trim. |
-| I3 | DONE-CODE | Off-UI-thread work; async-signal-safe crash handler; Java handler. |
-| I4 | BLOCKED | CI workflow is a working-tree deletion; Oboe/SoftFloat unused. |
-| J1 | BLOCKED | No census.json; 837-import sweep not possible code-only. |
-| J2 | DONE-CODE | README/ROADMAP match the code; logs/ gitignored. |
-| J3 | DONE-CODE | This file, generated from the ledger. |
+| C12 | PARTIAL | MISSING: ADVAPI32 GetUserNameW/OpenProcessToken/GetTokenInformation/LookupAccountSid*/CryptAcquireContext*/event log; DBGHELP SymCleanup/SymFromAddr/SymGetLineFromAddr64/SymSetOptions/SymGetModuleBase64; ole32 CoCreateGuid/StringFromGUID2/CoCreateInstance; HID HidD_*; MSACM32 acmStream*; IPHLPAPI GetAdaptersAddresses; WINMM timeGetDevCaps/joyGetNumDevs. |
+| C13 | PARTIAL | WINHTTP missing QueryDataAvailable/ReadData/SetOption/SetStatusCallback/QueryHeaders. WS2_32 almost entirely absent (select/ioctlsocket/setsockopt/bind/listen/accept/sendto/recvfrom/WSAIoctl/WSAEventSelect/WSAPoll/gethostname/getnameinfo/WSAGetLastError/__WSAFDIsSet/WSASend/WSARecv). No JNI HttpURLConnection bridge. |
+| C14 | PARTIAL | KUSER_SHARED_DATA absent (no 0x7FFE0000 mapping, no update thread). PEB not materialized (no ProcessParameters, no Ldr lists). TEB missing stack base/limit, ClientId, LastErrorValue in TEB. |
+| D1 | PARTIAL | Real EXE entry runs unbounded after TLS+DllMain in order (probe gone). MISSING: PEB.Ldr InLoadOrder/InMemoryOrder/InInitializationOrder lists, ProcessParameters, RtlUserThreadStart-style stub, initial RCX=entry/RDX=PEB. |
+| D2 | PARTIAL | Exit code captured + reported. MISSING: ExitProcess does not run DLL_PROCESS_DETACH, does not stop guest threads, does not flush the report itself. |
+| D3 | TODO | No command line. GetCommandLineA returns 0; GetCommandLineW absent. No PEB.ProcessParameters. |
+| D4 | PARTIAL | CSIDL -> C:\ paths OK. MISSING: GetModuleFileNameA/W return 0; registry seed (SteamPath/SteamExe/MachineGuid/Cryptography/CentralProcessor/VC runtime keys) absent. |
+| E1 | PARTIAL | Generic dependency loader only; steam_api64/EOSSDK/bink2w64/openvr_api/stream_engine not explicitly handled (openvr/vrclient/stream_engine/tobii optional). |
+| E2 | PARTIAL | Named CreateFileMapping/OpenFileMapping/CreateEvent/CreateMutex exist. MISSING: named pipes (CreateNamedPipe/ConnectNamedPipe/CallNamedPipe/PeekNamedPipe/TransactNamedPipe), CreateProcess, HG-1 report line. |
+| E3 | PARTIAL | Optional-hardware DLLs fail cleanly at load (no crash) but do not emit their own no-hardware result. |
+| F1 | PARTIAL | DXVK meson ExternalProject exists but ROTTR_BUILD_DXVK defaults OFF and no code calls DXVK; dxvk_caps_shim.cpp is dead code. |
+| F2 | PARTIAL | Generator emits thunks + metadata. MISSING: Win64 stack-arg handling, nested-pointer fixups (or documented shared-address-space proof); silently emits empty tables when bin_input headers are absent (no WARNING). |
+| F3 | PARTIAL | QueryInterface/AddRef/Release + raw forward work. MISSING: real host QI, returned-iface wrapping, out-param write-back, nested-pointer fixups, float/stack>8 args, r8. |
+| F4 | DONE-CODE | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
+| F5 | PARTIAL | D3D11CreateDevice builds Device(NullBackend) and never calls DXVK. ~12 methods handled; all other device/context slots return E_FAIL. |
+| F6 | PARTIAL | DXGI object model complete in dxgi_behavior.cpp, but Present is a weak no-op and the DXVK DXGI Android WSI backend is never invoked. |
+| F7 | PARTIAL | Thunks cover all methods; dispatch handles ~12, rest E_FAIL. BC6H/BC7 decode return false. |
+| F8 | PARTIAL | VkPipelineCache load/save exist. MISSING: load-at-start/save-on-exit wiring, DXVK state cache, async compile worker pool. |
+| F9 | PARTIAL | No guest swapchain; rottr_dxgi_present weak no-op; no render-scale/letterbox; no surface destroy/recreate. |
+| F10 | PARTIAL | Diagnostic renderer (vulkan_renderer.cpp) still draws boot-stage blocks; no stop-when-guest-swapchain, no FPS/IPS overlay. |
+| G1 | PARTIAL | WASAPI COM vtables and a float32 ring exist. MISSING: Oboe is not linked or used by audio.cpp (which uses AAudio/OpenSL); no Oboe callback drains rottr_audio_pull or drives event buffers. |
+| G2 | PARTIAL | DirectSound and XAudio2 host modules exist. MISSING: XAudio2 SubmitSourceBuffer is a no-op, DirectSound Lock allocates scratch memory rather than feeding the audio ring, and neither path uses the required Oboe engine. |
+| G3 | PARTIAL | Android touch controls and XInput host modules exist. MISSING: input/touch state is not wired to rottr_xinput_set_state, so guest XInput state does not track touch or physical controllers. |
+| G4 | PARTIAL | No bink-specific code; bink2w64 only loads generically if imported. BinkOpen/BinkDoFrame path unverified. |
+| G5 | PARTIAL | CSIDL AppData Roaming mapped. MISSING/verify: Documents CSIDL + 'Rise of the Tomb Raider' virtual-root overlay + cross-run persistence. |
+| H1 | PARTIAL | Memory-backed regs (loadA/storeA over cpu.gpr[]) + per-instruction interpreter fallback present. MISSING: fixed rax..r15->x19..x28 / xmm->v16..31 register mapping. |
+| H2 | TODO | No NEON SIMD translation table; every SSE instruction runs via the interpreter fallback. |
+| H3 | DONE-CODE | memfd_create dual-mapping (RW+RX) + i-cache flush + interpreter-only fallback when exec denied. |
+| H4 | PARTIAL | Block cache keyed by guest RIP + source-hash invalidation exists. MISSING: direct block chaining, indirect-branch hash cache, write-protect invalidation on VirtualProtect/VirtualFree, host SIGSEGV->guest RIP, 90% eviction. |
+| H5 | TODO | No per-thread translator context, stop-the-world, callbacks from translated code, LOCK->exclusive/LSE atomics, or dmb fences. |
+| I1 | PARTIAL | Single-tap Play, Stop, keep-screen-on, wake lock present. MISSING: foreground service; Play does not auto index/Analyze when no census.json. |
+| I2 | DONE-CODE | committed_guest_bytes in heartbeat + availMem logging + onTrimMemory decode-cache release. |
+| I3 | DONE-CODE | Off-UI-thread work; async-signal-safe native crash handler (SA_ONSTACK,_exit); Java UncaughtExceptionHandler. |
+| I4 | PARTIAL | Host CI workflow exists and Zydis/SoftFloat are linked. MISSING: Oboe audio integration, DXVK default ON for Android, and a clear CMake warning when COM headers are absent. |
+| J1 | TODO | census.cpp compiled but not wired as a failing CTest over host fixture binaries. |
+| J2 | PARTIAL | README:5,16 still describe a 'bounded 20,000-instruction probe' contradicting A4 unbounded execution; ROADMAP omits x64_exec-as-default. |
+| J3 | DONE-CODE | docs/BOOT_STATUS.md mirrors the ledger, includes state counts, and makes no unsupported build/device claims. |
 
 ## Result
 
-The code-only pass is complete for every step that can be honestly marked
-DONE-CODE. The remaining steps are BLOCKED with the reason recorded above
-(pending a real `census.json`, device testing, a restored CI workflow, and the
-large translator/SIMD/threading work in Phase H).
+Current ledger counts: **25 DONE-CODE**, **34 PARTIAL**, **5 TODO**, **0 BLOCKED** across 64 steps.
 
-Build the APK and run. If it stops, paste `boot_report_*.json` and
-`next_actions.txt` back to the agent.
+This is a code-status report, not a build or device-verification claim. The remaining micro-steps are listed in [docs/REMAINING_WORK.md](REMAINING_WORK.md).

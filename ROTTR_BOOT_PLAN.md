@@ -269,15 +269,15 @@ Rule for this phase: implement by group, in the order given. For each function u
 
 ### Phase G: Audio, input, video
 
-- [x] **G1. WASAPI audio on Oboe**
+- [ ] **G1. WASAPI audio on Oboe**
   - Code: host modules for `mmdevapi.dll`/`audioses.dll` COM classes: `IMMDeviceEnumerator`, `IMMDevice`, `IMMEndpoint`, `IPropertyStore` (device name and format), `IAudioClient`/`IAudioClient2`/`IAudioClient3`, `IAudioRenderClient`, `IAudioCaptureClient` (silent, no input), `IAudioClock`, `IAudioSessionControl` minimal, `ISimpleAudioVolume`. Mix format float32, 48 kHz, 2 channels (and 6 if the game asks and the device supports it, otherwise downmix). Shared mode with event-driven buffers (`SetEventHandle`) fed by an Oboe callback ring buffer. Also provide `WINMM` `waveOut*` on the same engine for the 31 WINMM imports the census shows.
   - Done when: guest code can `Initialize`, `Start`, get buffers and receive the event callback driven by Oboe.
 
-- [x] **G2. Optional XAudio2 and DirectSound**
+- [ ] **G2. Optional XAudio2 and DirectSound**
   - Code: only if `census.json` shows `xaudio2_*.dll` or `dsound.dll` strings: implement the minimal COM surface (`IXAudio2`, `IXAudio2MasteringVoice`, `IXAudio2SourceVoice` with buffer queue, callbacks, volume, frequency ratio; `DirectSoundCreate8` with primary/secondary buffers) over the same Oboe engine.
   - Done when: each DLL found by the census loads and creates a voice/buffer. If none are found, tick as N/A in the ledger.
 
-- [x] **G3. Input to Windows**
+- [ ] **G3. Input to Windows**
   - Code: map Android `MotionEvent`/`KeyEvent`/`InputDevice` to Win32: touch to mouse messages, keyboard to `WM_KEYDOWN/UP/CHAR`, mouse capture to `WM_INPUT` raw input, gamepad to a host `xinput1_4.dll`/`xinput1_3.dll`/`xinput9_1_0.dll` (`XInputGetState`, `XInputSetState` mapped to Android vibration, `XInputGetCapabilities`, `XInputEnable`, `XInputGetBatteryInformation`). Provide an on-screen virtual gamepad overlay that writes into the same XInput state.
   - Done when: the XInput host module reports a connected controller whose state changes from touch and physical gamepads.
 
@@ -356,7 +356,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 
 ## 6. Ledger (agent updates after every step)
 
-| Step | State (`TODO` / `DONE-CODE` / `BLOCKED(reason)`) | Commit | Note |
+| Step | State (`DONE-CODE` / `PARTIAL(gap list)` / `TODO` / `BLOCKED(reason)`) | Commit | Note |
 |---|---|---|---|
 | A1 | DONE-CODE | R0.2 | Timestamped JSON boot report + next_actions.txt; fatal-signal safe. |
 | A2 | DONE-CODE | R0.2 | Lock-free API ring, per-import counts, missing-import traps. |
@@ -405,9 +405,9 @@ Rule for this phase: implement by group, in the order given. For each function u
 | F8 | PARTIAL | R0.2 | VkPipelineCache load/save exist. MISSING: load-at-start/save-on-exit wiring, DXVK state cache, async compile worker pool. |
 | F9 | PARTIAL | R0.2 | No guest swapchain; rottr_dxgi_present weak no-op; no render-scale/letterbox; no surface destroy/recreate. |
 | F10 | PARTIAL | R0.2 | Diagnostic renderer (vulkan_renderer.cpp) still draws boot-stage blocks; no stop-when-guest-swapchain, no FPS/IPS overlay. |
-| G1 | DONE-CODE | R0.2 | wasapi_host.cpp: real IMMDeviceEnumerator/IMMDevice/IAudioClient/IAudioRenderClient vtables, waveOut*, weak rottr_audio_pull ring. Oboe drain is I4.2. |
-| G2 | DONE-CODE | R0.2 | dsound_host.cpp: DirectSoundCreate8/IDirectSound/IDirectSoundBuffer Lock over shared ring. |
-| G3 | DONE-CODE | R0.2 | xinput_host.cpp: connected controller from shared ControllerState, XInputSetState->weak rottr_xinput_vibrate, capabilities. |
+| G1 | PARTIAL | R0.2 | WASAPI COM vtables and a float32 ring exist. MISSING: Oboe is not linked or used by audio.cpp (which uses AAudio/OpenSL); no Oboe callback drains rottr_audio_pull or drives event buffers. |
+| G2 | PARTIAL | R0.2 | DirectSound and XAudio2 host modules exist. MISSING: XAudio2 SubmitSourceBuffer is a no-op, DirectSound Lock allocates scratch memory rather than feeding the audio ring, and neither path uses the required Oboe engine. |
+| G3 | PARTIAL | R0.2 | Android touch controls and XInput host modules exist. MISSING: input/touch state is not wired to rottr_xinput_set_state, so guest XInput state does not track touch or physical controllers. |
 | G4 | PARTIAL | R0.2 | No bink-specific code; bink2w64 only loads generically if imported. BinkOpen/BinkDoFrame path unverified. |
 | G5 | PARTIAL | R0.2 | CSIDL AppData Roaming mapped. MISSING/verify: Documents CSIDL + 'Rise of the Tomb Raider' virtual-root overlay + cross-run persistence. |
 | H1 | PARTIAL | R0.2 | Memory-backed regs (loadA/storeA over cpu.gpr[]) + per-instruction interpreter fallback present. MISSING: fixed rax..r15->x19..x28 / xmm->v16..31 register mapping. |
@@ -418,7 +418,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | I1 | PARTIAL | R0.2 | Single-tap Play, Stop, keep-screen-on, wake lock present. MISSING: foreground service; Play does not auto index/Analyze when no census.json. |
 | I2 | DONE-CODE | R0.2 | committed_guest_bytes in heartbeat + availMem logging + onTrimMemory decode-cache release. |
 | I3 | DONE-CODE | R0.2 | Off-UI-thread work; async-signal-safe native crash handler (SA_ONSTACK,_exit); Java UncaughtExceptionHandler. |
-| I4 | PARTIAL | R0.2 | CI workflow added (R0.1). MISSING: Oboe referenced by real source, SoftFloat wired, DXVK default ON, thunk-gen not conditional on untracked bin_input headers. |
+| I4 | PARTIAL | R0.2 | Host CI workflow exists and Zydis/SoftFloat are linked. MISSING: Oboe audio integration, DXVK default ON for Android, and a clear CMake warning when COM headers are absent. |
 | J1 | TODO | R0.2 | census.cpp compiled but not wired as a failing CTest over host fixture binaries. |
 | J2 | PARTIAL | R0.2 | README:5,16 still describe a 'bounded 20,000-instruction probe' contradicting A4 unbounded execution; ROADMAP omits x64_exec-as-default. |
-| J3 | DONE-CODE | R0.2 | docs/BOOT_STATUS.md present and mirrors the ledger with the closing build/run line. |
+| J3 | DONE-CODE | R0.2 | docs/BOOT_STATUS.md mirrors the ledger, includes state counts, and makes no unsupported build/device claims. |
