@@ -38,6 +38,24 @@ namespace dxvk::wsi {
     // Android owns the surface dimensions; DXVK observes them through WSI.
   }
 
+  void AndroidWsiDriver::saveWindowState(
+          HWND             hWindow,
+          DxvkWindowState* pState,
+          bool             saveStyle) {
+    (void)hWindow;
+    (void)pState;
+    (void)saveStyle;
+  }
+
+  void AndroidWsiDriver::restoreWindowState(
+          HWND             hWindow,
+          DxvkWindowState* pState,
+          bool             restoreCoordinates) {
+    (void)hWindow;
+    (void)pState;
+    (void)restoreCoordinates;
+  }
+
   bool AndroidWsiDriver::setWindowMode(
           HMONITOR         hMonitor,
           HWND             hWindow,
@@ -65,11 +83,9 @@ namespace dxvk::wsi {
 
   bool AndroidWsiDriver::leaveFullscreenMode(
           HWND             hWindow,
-          DxvkWindowState* pState,
-          bool             restoreCoordinates) {
+          DxvkWindowState* pState) {
     (void)hWindow;
     (void)pState;
-    (void)restoreCoordinates;
     return true;
   }
 
@@ -82,7 +98,13 @@ namespace dxvk::wsi {
   }
 
   bool AndroidWsiDriver::isWindow(HWND hWindow) {
-    return hWindow != nullptr && rottr_wsi_android_window(hWindow) != nullptr;
+    if (hWindow == nullptr)
+      return false;
+    ANativeWindow* window = rottr_wsi_android_window(hWindow);
+    if (window == nullptr)
+      return false;
+    ANativeWindow_release(window);
+    return true;
   }
 
   bool AndroidWsiDriver::isMinimized(HWND hWindow) {
@@ -104,6 +126,13 @@ namespace dxvk::wsi {
     (void)forceTopmost;
   }
 
+  AndroidWsiDriver::~AndroidWsiDriver() {
+    std::lock_guard<std::mutex> lock(m_windowMutex);
+    for (ANativeWindow* window : m_surfaceWindows)
+      ANativeWindow_release(window);
+    m_surfaceWindows.clear();
+  }
+
   VkResult AndroidWsiDriver::createSurface(
           HWND                hWindow,
           PFN_vkGetInstanceProcAddr pfnVkGetInstanceProcAddr,
@@ -112,6 +141,7 @@ namespace dxvk::wsi {
     if (pSurface == nullptr || pfnVkGetInstanceProcAddr == nullptr ||
         instance == VK_NULL_HANDLE)
       return VK_ERROR_INITIALIZATION_FAILED;
+    *pSurface = VK_NULL_HANDLE;
     ANativeWindow* window = rottr_wsi_android_window(hWindow);
     if (window == nullptr)
       return VK_ERROR_SURFACE_LOST_KHR;
@@ -120,14 +150,35 @@ namespace dxvk::wsi {
       reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(
         pfnVkGetInstanceProcAddr(instance, "vkCreateAndroidSurfaceKHR"));
 
-    if (!pfnVkCreateAndroidSurfaceKHR)
+    if (!pfnVkCreateAndroidSurfaceKHR) {
+      ANativeWindow_release(window);
       return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
 
     VkAndroidSurfaceCreateInfoKHR info = {
       VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
     info.window = window;
 
-    return (*pfnVkCreateAndroidSurfaceKHR)(instance, &info, nullptr, pSurface);
+    const VkResult result =
+      (*pfnVkCreateAndroidSurfaceKHR)(instance, &info, nullptr, pSurface);
+    if (result != VK_SUCCESS) {
+      ANativeWindow_release(window);
+      return result;
+    }
+
+    try {
+      std::lock_guard<std::mutex> lock(m_windowMutex);
+      m_surfaceWindows.push_back(window);
+    } catch (...) {
+      auto destroySurface = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
+        pfnVkGetInstanceProcAddr(instance, "vkDestroySurfaceKHR"));
+      if (destroySurface != nullptr)
+        destroySurface(instance, *pSurface, nullptr);
+      *pSurface = VK_NULL_HANDLE;
+      ANativeWindow_release(window);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    return VK_SUCCESS;
   }
 
 }
