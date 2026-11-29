@@ -3772,17 +3772,59 @@ Executor::Flow Executor::execVex() {
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
-        // VGATHERDPS/QPS/DPD/QPD: gather 32/64-bit floats/ints from memory using indices.
+        // VGATHERDPS/QPS/DPD/QPD: gather is implemented in B7.3c below.
         if (m == ZYDIS_MNEMONIC_VGATHERDPS || m == ZYDIS_MNEMONIC_VGATHERQPS ||
-            m == ZYDIS_MNEMONIC_VGATHERDPD || m == ZYDIS_MNEMONIC_VGATHERQPD) {
-            // Simplified: not fully implementing gather (complex address calc).
-            // Return Fail to trigger #UD; game won't depend on full gather.
+            m == ZYDIS_MNEMONIC_VGATHERDPD || m == ZYDIS_MNEMONIC_VGATHERQPD)
             return Flow::Fail;
-        }
-        // VMASKMOVPS/PD: conditionally load/store based on mask.
+
+        // VMASKMOVPS/PD: inactive load lanes become zero; inactive store lanes
+        // do not touch memory. Only active elements are individually accessed.
         if (m == ZYDIS_MNEMONIC_VMASKMOVPS || m == ZYDIS_MNEMONIC_VMASKMOVPD) {
-            // Simplified: not implementing mask logic fully.
-            return Flow::Fail;
+            const bool isDouble = m == ZYDIS_MNEMONIC_VMASKMOVPD;
+            const size_t elementBytes = isDouble ? 8U : 4U;
+            const bool loadForm = ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER;
+            const int vectorOperand = loadForm ? 0 : 1;
+            const int maskOperand = loadForm ? 1 : 2;
+            const int memoryOperand = loadForm ? 2 : 0;
+            const bool y = isYmm(vectorOperand);
+            const size_t vectorBytes = y ? 32U : 16U;
+            const size_t lanes = vectorBytes / elementBytes;
+            uint8_t mask[32] = {};
+            uint8_t data[32] = {};
+            uint8_t output[32] = {};
+            if (!loadV(maskOperand, mask)) return Flow::Fail;
+
+            Loc memory;
+            if (!locate(ops[memoryOperand], memory) ||
+                memory.kind != Loc::Kind::Mem)
+                return Flow::Fail;
+
+            if (loadForm) {
+                for (size_t lane = 0; lane < lanes; ++lane) {
+                    const size_t offset = lane * elementBytes;
+                    const bool active = (mask[offset + elementBytes - 1U] & 0x80U) != 0;
+                    if (!active) continue;
+                    const uint64_t address = memory.addr + offset;
+                    if (!readMem(address, output + offset, elementBytes)) {
+                        memFault(address);
+                        return Flow::Fail;
+                    }
+                }
+                if (!storeV(0, output, !y)) return Flow::Fail;
+            } else {
+                if (!loadV(1, data)) return Flow::Fail;
+                for (size_t lane = 0; lane < lanes; ++lane) {
+                    const size_t offset = lane * elementBytes;
+                    const bool active = (mask[offset + elementBytes - 1U] & 0x80U) != 0;
+                    if (!active) continue;
+                    const uint64_t address = memory.addr + offset;
+                    if (!writeMem(address, data + offset, elementBytes)) {
+                        memFault(address);
+                        return Flow::Fail;
+                    }
+                }
+            }
+            return Flow::Next;
         }
 
     return Flow::Fail;
