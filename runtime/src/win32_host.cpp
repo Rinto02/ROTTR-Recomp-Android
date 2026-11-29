@@ -3183,6 +3183,7 @@ void registerHostModules() {
     registerWindowHostModule();
     registerUserHostModules();
     registerExtraHostModules();
+    registerLocaleHostModule();
 #if defined(__GNUC__) || defined(__clang__)
     if (registerD3dHostModules != nullptr) registerD3dHostModules();
     if (registerXInputHostModule != nullptr) registerXInputHostModule();
@@ -3951,8 +3952,53 @@ extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
                                           uint64_t lpLocaleString, uint64_t cchLocaleFont,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    (void)locale;
+    std::string value;
+    switch (LCType) {
+        case 0x1000: value = "en-US"; break;          // LOCALE_NAME
+        case 0x1001: value = "English"; break;        // LOCALE_SENGLANGUAGE
+        case 0x1002: value = "United States"; break;  // LOCALE_SENGCOUNTRY
+        case 0x1003: value = "h:mm:ss tt"; break;     // LOCALE_STIMEFORMAT
+        case 0x1004: value = "MM/dd/yyyy"; break;     // LOCALE_SSHORTDATE
+        case 0x1005: value = "dddd, MMMM d, yyyy"; break; // LOCALE_SLONGDATE
+        case 0x1009: value = "1"; break;              // LOCALE_ICALENDARTYPE
+        case 0x100c: value = "0"; break;              // LOCALE_IFIRSTDAYOFWEEK
+        case 0x100d: value = "0"; break;              // LOCALE_IFIRSTWEEKOFYEAR
+        case 0x1010: value = "1"; break;              // LOCALE_INEGNUMBER
+        case 0x0001: value = "0x0409"; break;         // LOCALE_ILANGUAGE
+        case 0x0002: value = "English"; break;        // LOCALE_SLANGUAGE
+        case 0x0004: value = "English"; break;        // LOCALE_SNATIVELANGNAME
+        case 0x0006: value = "United States"; break;  // LOCALE_SCOUNTRY
+        case 0x000e: value = "."; break;              // LOCALE_SDECIMAL
+        case 0x000f: value = ","; break;              // LOCALE_STHOUSAND
+        case 0x0010: value = "3"; break;              // LOCALE_SGROUPING
+        case 0x0012: value = "1"; break;              // LOCALE_ILZERO
+        case 0x0014: value = "$"; break;              // LOCALE_SCURRENCY
+        case 0x0015: value = "$"; break;              // LOCALE_SINTLSYMBOL
+        case 0x0016: value = "."; break;              // LOCALE_SMONDECIMALSEP
+        case 0x001e: value = "h:mm:ss tt"; break;     // LOCALE_STIME
+        case 0x001f: value = "M/d/yyyy"; break;       // LOCALE_SSHORTDATE
+        case 0x0020: value = "dddd, MMMM d, yyyy"; break; // LOCALE_SLONGDATE
+        default: value.clear(); break;
+    }
+    const size_t count = value.size() + 1;  // include null terminator
+    if (cchLocaleFont == 0) return count;
+    if (lpLocaleString == 0 || cchLocaleFont < count) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> utf16;
+    utf16.reserve(count);
+    for (char c : value) utf16.push_back(static_cast<uint16_t>(c));
+    utf16.push_back(0);
+    uint8_t* destination = nullptr;
+    if (!guestRange(lpLocaleString, count * sizeof(uint16_t), true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(destination, utf16.data(), count * sizeof(uint16_t));
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return count;
 }
 extern "C" uint64_t host_GetUserDefaultLCID(uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t,

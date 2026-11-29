@@ -26,6 +26,10 @@ void registerUserHostModules();
 // C14: registers the remaining imported DLL host modules. Defined in
 // win32_extra.cpp.
 void registerExtraHostModules();
+
+// D2: registers the remaining locale/text host APIs. Defined in
+// win32_locale.cpp.
+void registerLocaleHostModule();
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
         const X64GuestMemory& memory);
