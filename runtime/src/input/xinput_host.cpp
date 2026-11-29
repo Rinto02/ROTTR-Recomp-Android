@@ -26,7 +26,7 @@ bool gWrite(uint64_t address, const void* src, size_t size) {
 
 struct ControllerState {
     std::mutex mutex;
-    bool connected = true;
+    bool connected = false;
     uint16_t buttons = 0;
     uint8_t leftTrigger = 0;
     uint8_t rightTrigger = 0;
