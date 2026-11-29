@@ -11,7 +11,7 @@
 
 #include <android/native_window.h>
 #include <mutex>
-#include <vector>
+#include <unordered_map>
 
 namespace dxvk::wsi {
 
@@ -120,11 +120,16 @@ namespace dxvk::wsi {
             VkInstance          instance,
             VkSurfaceKHR*       pSurface);
 
+    virtual void destroySurface(
+            PFN_vkDestroySurfaceKHR pfnVkDestroySurfaceKHR,
+            VkInstance          instance,
+            VkSurfaceKHR        surface);
+
   private:
-    // Keep each acquired ANativeWindow alive until DXVK shuts down its WSI
-    // driver, which outlives the VkSurfaceKHR objects created from it.
+    // Each surface owns one acquired native-window reference. DXVK releases it
+    // through destroySurface after destroying the corresponding VkSurfaceKHR.
     std::mutex m_windowMutex;
-    std::vector<ANativeWindow*> m_surfaceWindows;
+    std::unordered_map<VkSurfaceKHR, ANativeWindow*> m_surfaceWindows;
   };
 
 }
