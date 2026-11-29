@@ -565,11 +565,20 @@ std::string attempt_guest_startup(GuestImageState& state,
 
     const rottr::X64RunResult result =
             rottr::runX64Backend(cpu, guest, UINT64_MAX);
+    bool detachSucceeded = true;
+    if (rottr::isExitRequested()) {
+        const uint32_t exitCode = rottr::getExitCode();
+        rottr::resetExitRequest();
+        detachSucceeded = state.modules->detachEntryPoints(cpu, guest);
+        rottr::setExitCode(exitCode);
+    }
     reportSession.endGuestExecution();
     reportData.stopReason = rottr::isExitRequested()
                                     ? "guest_exit"
                                     : stop_reason_name(result.reason);
     reportData.detail = result.detail;
+    if (!detachSucceeded)
+        reportData.detail += " One or more DLL_PROCESS_DETACH/TLS callbacks failed.";
     reportData.instructionsExecuted = result.instructionsExecuted;
     reportData.faultAddress = result.faultAddress;
     if (rottr::isExitRequested()) {
