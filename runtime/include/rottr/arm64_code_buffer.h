@@ -40,13 +40,23 @@ public:
     void flushInstructionCache();
     void* entry(std::size_t offset = 0) const;
 
+    // True when memfd_create dual-mapping (RW + RX views) is in use; when false
+    // the buffer falls back to a single RW->RX mprotect mapping.
+    bool dualMapped() const { return fd_ >= 0 && rxView_ != memory_; }
+
 private:
-    void* memory_ = nullptr;
+    void* memory_ = nullptr;   // writable view (or the single mapping)
+    void* rxView_ = nullptr;   // read+execute view (== memory_ when not dual)
+    int fd_ = -1;              // memfd backing the dual mapping, or -1
     std::size_t capacity_ = 0;
     std::size_t mapped_ = 0;
     bool writable_ = false;
     bool sealed_ = false;
 };
+
+// True once dual mapping has been established (or the single-mapping fallback
+// is in use). When false, translation is disabled and the interpreter runs.
+bool arm64ExecutableMemoryAvailable();
 
 }  // namespace arm64
 }  // namespace rottr

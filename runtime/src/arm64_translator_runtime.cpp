@@ -24,6 +24,14 @@ X64RunResult runX64Translated(rottr_cpu& cpu, const X64GuestMemory& memory,
     result.reason = X64StopReason::InstructionBudgetExceeded;
     uint64_t executed = 0;
 #if defined(__aarch64__)
+    // H3: if neither dual mapping nor the single-mapping fallback is available
+    // (e.g. SELinux denies exec), run the interpreter only.
+    if (!arm64ExecutableMemoryAvailable()) {
+        result = runX64Interpreter(cpu, memory, instructionBudget);
+        result.detail = "executable memory unavailable; interpreter-only";
+        result.instructionsExecuted = 0;
+        return result;
+    }
     while (executed < instructionBudget) {
         if (pollX64ExecutionControl(cpu, executed)) {
             result.reason = X64StopReason::StopRequested;
