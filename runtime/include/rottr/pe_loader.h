@@ -269,6 +269,8 @@ public:
     // Step 17: Call each loaded DLL's DllMain with DLL_PROCESS_ATTACH in
     // dependency order. Returns false if an entry point faults or rejects load.
     bool callEntryPoints(rottr_cpu& cpu, const X64GuestMemory& memory);
+    // Run DLL_PROCESS_DETACH in reverse initialization order for initialized DLLs.
+    bool detachEntryPoints(rottr_cpu& cpu, const X64GuestMemory& memory);
     // Initializes a DLL loaded during guest execution. Static TLS must already
     // be available for modules with TLS; dynamic TLS allocation is not yet
     // supported.
