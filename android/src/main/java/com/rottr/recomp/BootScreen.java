@@ -13,6 +13,7 @@ import android.widget.TextView;
 /** Full-screen Vulkan surface with a text report of what the boot process has really done. */
 public final class BootScreen extends FrameLayout implements SurfaceHolder.Callback {
     private final TextView report;
+    private final SurfaceView surfaceView;
     private final StringBuilder lines = new StringBuilder();
     private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
     private TextView performance;
@@ -27,7 +28,7 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         super(activity);
         setBackgroundColor(Color.BLACK);
 
-        SurfaceView surfaceView = new SurfaceView(activity);
+        surfaceView = new SurfaceView(activity);
         surfaceView.getHolder().addCallback(this);
         surfaceView.getHolder().setFixedSize(1280, 720);
         addView(surfaceView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -88,6 +89,28 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
 
     private void refresh() {
         report.setText(vulkanLine + "\n\n" + lines);
+    }
+
+    @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (width <= 0 || height <= 0) return;
+        int viewWidth;
+        int viewHeight;
+        if ((long) width * 9 > (long) height * 16) {
+            viewHeight = height;
+            viewWidth = height * 16 / 9;
+        } else {
+            viewWidth = width;
+            viewHeight = width * 9 / 16;
+        }
+        FrameLayout.LayoutParams params =
+                (FrameLayout.LayoutParams) surfaceView.getLayoutParams();
+        if (params.width != viewWidth || params.height != viewHeight) {
+            params.width = viewWidth;
+            params.height = viewHeight;
+            params.gravity = Gravity.CENTER;
+            surfaceView.setLayoutParams(params);
+        }
     }
 
     @Override protected void onAttachedToWindow() {
