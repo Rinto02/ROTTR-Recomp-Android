@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 
 namespace rottr {
@@ -15,7 +17,80 @@ std::atomic<bool> g_executionStopRequested{false};
 std::mutex g_heartbeatMutex;
 X64HeartbeatCallback g_heartbeatCallback;
 
+// ---- K3.3: safe points and stop-the-world ----
+struct SafepointThread {
+    std::atomic<bool> parked{false};
+};
+std::mutex g_safepointMutex;
+std::condition_variable g_safepointCv;
+std::unordered_set<SafepointThread*> g_safepointThreads;
+bool g_stopTheWorld = false;
+std::atomic<bool> g_stopTheWorldRequested{false};
+thread_local SafepointThread* g_thisSafepoint = nullptr;
+
 }  // namespace
+
+void registerGuestThreadSafepoint() {
+    if (g_thisSafepoint != nullptr) return;
+    static thread_local SafepointThread self;
+    g_thisSafepoint = &self;
+    std::lock_guard<std::mutex> lock(g_safepointMutex);
+    g_safepointThreads.insert(&self);
+}
+
+void unregisterGuestThreadSafepoint() {
+    SafepointThread* self = g_thisSafepoint;
+    if (self == nullptr) return;
+    g_thisSafepoint = nullptr;
+    std::lock_guard<std::mutex> lock(g_safepointMutex);
+    g_safepointThreads.erase(self);
+    self->parked.store(false);
+    g_safepointCv.notify_all();
+}
+
+void guestThreadSafepoint() {
+    if (!g_stopTheWorldRequested.load(std::memory_order_acquire)) return;
+    if (g_thisSafepoint == nullptr) registerGuestThreadSafepoint();
+    SafepointThread* self = g_thisSafepoint;
+    std::unique_lock<std::mutex> lock(g_safepointMutex);
+    if (!g_stopTheWorld) return;
+    self->parked.store(true);
+    g_safepointCv.notify_all();
+    g_safepointCv.wait(lock, [] { return !g_stopTheWorld; });
+    self->parked.store(false);
+}
+
+bool stopTheWorld(uint64_t timeoutMs) {
+    std::unique_lock<std::mutex> lock(g_safepointMutex);
+    if (g_stopTheWorld) return true;  // already stopped by another thread
+    g_stopTheWorld = true;
+    g_stopTheWorldRequested.store(true, std::memory_order_release);
+    const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(timeoutMs == 0 ? 5000 : timeoutMs);
+    const auto allOthersParked = [] {
+        for (SafepointThread* thread : g_safepointThreads) {
+            if (thread == g_thisSafepoint) continue;
+            if (!thread->parked.load()) return false;
+        }
+        return true;
+    };
+    if (!g_safepointCv.wait_until(lock, deadline, allOthersParked)) {
+        g_stopTheWorld = false;
+        g_stopTheWorldRequested.store(false, std::memory_order_release);
+        g_safepointCv.notify_all();
+        return false;
+    }
+    return true;
+}
+
+void startTheWorld() {
+    {
+        std::lock_guard<std::mutex> lock(g_safepointMutex);
+        g_stopTheWorld = false;
+        g_stopTheWorldRequested.store(false, std::memory_order_release);
+    }
+    g_safepointCv.notify_all();
+}
 
 void setX64HeartbeatCallback(X64HeartbeatCallback callback) {
     std::lock_guard<std::mutex> lock(g_heartbeatMutex);
@@ -35,6 +110,8 @@ bool x64ExecutionStopRequested() {
 }
 
 bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted) {
+    // K3.3: park at a safe point while a stop-the-world request is outstanding.
+    guestThreadSafepoint();
     if (x64ExecutionStopRequested() || isExitRequested()) return true;
 
     static thread_local uint64_t lastCheckedInstruction = 0;

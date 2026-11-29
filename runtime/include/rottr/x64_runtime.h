@@ -47,6 +47,20 @@ void resetX64ExecutionStop();
 void requestX64ExecutionStop();
 bool x64ExecutionStopRequested();
 bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted);
+
+// K3.3: safe points and stop-the-world. Guest threads register while they are
+// allowed to execute guest code; a stop request parks them at the next safe
+// point and returns only when every other registered thread is parked.
+void registerGuestThreadSafepoint();
+void unregisterGuestThreadSafepoint();
+// Parks the calling thread while a stop-the-world request is outstanding.
+// Called from the executor safe point; returns after the world restarts.
+void guestThreadSafepoint();
+// Requests a stop-the-world and waits for all other registered guest threads
+// to park. Returns false when some thread does not reach a safe point in time.
+bool stopTheWorld(uint64_t timeoutMs);
+// Releases all parked guest threads.
+void startTheWorld();
 bool hasX64InstructionInterpreter();
 
 // A CPU interpreter alone is not a complete Windows x86-64 execution runtime.

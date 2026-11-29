@@ -1,4 +1,5 @@
 #include "rottr/x64_bridge.h"
+#include "rottr/x64_runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -74,8 +75,12 @@ struct GuestMemoryScope {
         : previousMemory(g_activeGuestMemory), previousCpu(g_activeGuestCpu) {
         g_activeGuestMemory = &memory;
         g_activeGuestCpu = &cpu;
+        // K3.3: this thread may now execute guest code, so it must reach safe
+        // points; register it for stop-the-world.
+        registerGuestThreadSafepoint();
     }
     ~GuestMemoryScope() {
+        unregisterGuestThreadSafepoint();
         g_activeGuestMemory = previousMemory;
         g_activeGuestCpu = previousCpu;
     }
