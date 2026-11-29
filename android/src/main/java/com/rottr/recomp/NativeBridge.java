@@ -37,6 +37,12 @@ public final class NativeBridge {
         return sNativeAvailable && nativeSetSurface(surface);
     }
 
+    /** Stores DXVK's persistent shader cache in this app-private directory. */
+    public static void setDxvkShaderCachePath(String path) {
+        if (sNativeAvailable && path != null && !path.isEmpty())
+            nativeSetDxvkShaderCachePath(path);
+    }
+
     /** Stops rendering. The surface is no longer used once this returns. */
     public static void releaseSurface() {
         if (sNativeAvailable) nativeReleaseSurface();
@@ -84,6 +90,7 @@ public final class NativeBridge {
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();
+    private static native void nativeSetDxvkShaderCachePath(String path);
     private static native void nativeSetStagesDone(int count);
     private static native void nativeTrimMemory(int level);
 }
