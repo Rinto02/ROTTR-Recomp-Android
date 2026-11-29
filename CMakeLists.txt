@@ -111,7 +111,9 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_translator_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_cache.cpp
 )
-target_include_directories(rottr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
+target_include_directories(rottr_core PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/include
+    ${softfloat_SOURCE_DIR}/source/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(rottr_core PUBLIC Zydis softfloat)
 # B2: run guest code through the Zydis-driven executor by default. Configure
