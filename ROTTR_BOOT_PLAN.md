@@ -406,7 +406,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | F9 | BLOCKED(guest swapchain attach is H5; render-scale/letterbox and nativeSetSurface/nativeReleaseSurface lifecycle belong to the guest swapchain + Android shell) | | |
 | F10 | BLOCKED(requires a guest swapchain to exist, which is H5; the diagnostic renderer keeps drawing until then) | | |
 | G1 | DONE-CODE |  | New wasapi_host.cpp registers mmdevapi.dll/audioses.dll/winmm.dll. COM classes with guest vtables: IMMDeviceEnumerator (GetDefaultAudioEndpoint), IMMDevice (Activate→IAudioClient, OpenPropertyStore→IPropertyStore), IAudioClient (Initialize, GetBufferSize, GetCurrentPadding, Start/Stop, SetEventHandle, GetService→IAudioRenderClient), IAudioRenderClient (GetBuffer returns guest scratch, ReleaseBuffer copies into the ring). Mix format float32 48 kHz stereo ring drained by weak rottr_audio_pull (Oboe/AAudio callback). WINMM waveOut* map to the same engine. Verified wasapi_host.cpp compiles under -Wall -Wextra -Werror. |
-| G2 | TODO | | N/A if census finds none |
+| G2 | DONE-CODE |  | ROTTR.exe imports dsound.dll (confirmed via strings). New dsound_host.cpp registers dsound.dll: DirectSoundCreate8→IDirectSound (CreateSoundBuffer, SetCooperativeLevel), IDirectSoundBuffer (Lock/Unlock guest scratch, Play/Stop/GetStatus/SetVolume) over the shared G1 ring. XAudio2 (xaudio2_7.dll) is already provided by C13. Verified dsound_host.cpp compiles under -Wall -Wextra -Werror. |
 | G3 | TODO | | |
 | G4 | TODO | | |
 | G5 | TODO | | |
