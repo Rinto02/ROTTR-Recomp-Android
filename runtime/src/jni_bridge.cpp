@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
