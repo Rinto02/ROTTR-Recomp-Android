@@ -372,7 +372,8 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         return mnemonic == "pclmulqdq";
     if (extension == "XSAVE")
         return mnemonic == "xgetbv" || mnemonic == "xsetbv" ||
-               mnemonic == "xsave" || mnemonic == "xrstor";
+               mnemonic == "xsave" || mnemonic == "xsaveopt" ||
+               mnemonic == "xrstor";
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")

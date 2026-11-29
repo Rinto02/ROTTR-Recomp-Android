@@ -2167,6 +2167,7 @@ Executor::Flow Executor::execute() {
             return Flow::Next;
         }
         case ZYDIS_MNEMONIC_XSAVE:
+        case ZYDIS_MNEMONIC_XSAVEOPT:
         case ZYDIS_MNEMONIC_XRSTOR: {
             Loc area;
             if (in.operand_count_visible < 1 ||
@@ -2196,8 +2197,25 @@ Executor::Flow Executor::execute() {
             uint64_t compactBv = 0;
             std::memcpy(&stateBv, header, sizeof(stateBv));
             std::memcpy(&compactBv, header + 8, sizeof(compactBv));
-            if (in.mnemonic == ZYDIS_MNEMONIC_XSAVE) {
+            if (in.mnemonic == ZYDIS_MNEMONIC_XSAVE ||
+                in.mnemonic == ZYDIS_MNEMONIC_XSAVEOPT) {
+                const bool optimizedSave = in.mnemonic == ZYDIS_MNEMONIC_XSAVEOPT;
+                auto bytesAreZero = [](const uint8_t* bytes, size_t length) {
+                    for (size_t i = 0; i < length; ++i)
+                        if (bytes[i] != 0) return false;
+                    return true;
+                };
+                const bool x87Init = cpu_.fcw == 0x037FU && cpu_.fsw == 0 &&
+                    cpu_.ftw == 0xFFFFU && cpu_.fop == 0 &&
+                    cpu_.fip == 0 && cpu_.fdp == 0 &&
+                    bytesAreZero(&cpu_.st[0][0], sizeof(cpu_.st));
+                const bool sseInit = cpu_.mxcsr == 0x1F80U &&
+                    bytesAreZero(&cpu_.xmm[0][0], sizeof(cpu_.xmm));
+                const bool avxInit =
+                    bytesAreZero(&cpu_.ymmHi[0][0], sizeof(cpu_.ymmHi));
+                uint64_t savedStateBv = 0;
                 if ((requested & kXstateX87) != 0) {
+                    if (!optimizedSave || !x87Init) {
                     uint8_t legacy[160]{};
                     std::memcpy(legacy, &cpu_.fcw, sizeof(cpu_.fcw));
                     std::memcpy(legacy + 2, &cpu_.fsw, sizeof(cpu_.fsw));
@@ -2222,8 +2240,11 @@ Executor::Flow Executor::execute() {
                         memFault(area.addr);
                         return Flow::Fail;
                     }
+                    }
+                    if (!x87Init) savedStateBv |= kXstateX87;
                 }
                 if ((requested & kXstateSse) != 0) {
+                    if (!optimizedSave || !sseInit) {
                     const uint32_t mxcsrMask = 0x0000FFBFU;
                     if (!writeMem(area.addr + 24, &cpu_.mxcsr, sizeof(cpu_.mxcsr)) ||
                         !writeMem(area.addr + 28, &mxcsrMask, sizeof(mxcsrMask)) ||
@@ -2231,13 +2252,20 @@ Executor::Flow Executor::execute() {
                         memFault(area.addr + 24);
                         return Flow::Fail;
                     }
+                    }
+                    if (!sseInit) savedStateBv |= kXstateSse;
                 }
-                if ((requested & kXstateAvx) != 0 &&
-                    !writeMem(area.addr + kXstateAvxOffset, cpu_.ymmHi, sizeof(cpu_.ymmHi))) {
-                    memFault(area.addr + kXstateAvxOffset);
-                    return Flow::Fail;
+                if ((requested & kXstateAvx) != 0) {
+                    if (!optimizedSave || !avxInit) {
+                        if (!writeMem(area.addr + kXstateAvxOffset,
+                                      cpu_.ymmHi, sizeof(cpu_.ymmHi))) {
+                            memFault(area.addr + kXstateAvxOffset);
+                            return Flow::Fail;
+                        }
+                    }
+                    if (!avxInit) savedStateBv |= kXstateAvx;
                 }
-                stateBv = (stateBv & ~requested) | requested;
+                stateBv = (stateBv & ~requested) | savedStateBv;
                 std::memset(header, 0, sizeof(header));
                 std::memcpy(header, &stateBv, sizeof(stateBv));
                 if (!writeMem(area.addr + kXstateHeaderOffset, header, sizeof(header))) {
