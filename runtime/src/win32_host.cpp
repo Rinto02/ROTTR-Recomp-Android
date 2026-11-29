@@ -115,7 +115,7 @@ extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t, uint64_t, uint64_t, ui
 extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_RtlUnwindEx(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t);
+                                      uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_RtlDeleteFunctionTable(uint64_t, uint64_t, uint64_t, uint64_t,
