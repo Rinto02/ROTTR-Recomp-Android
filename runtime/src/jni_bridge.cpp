@@ -413,7 +413,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const std::u16string imagePath = u"ROTTR.exe";
     const std::u16string commandLine = u"\"ROTTR.exe\"";
     const auto writeWide = [&](uint64_t address, const std::u16string& value,
-                               bool doubleTerminated = false) {
+                               bool doubleTerminated) {
         std::vector<uint16_t> units;
         units.reserve(value.size() + (doubleTerminated ? 2U : 1U));
         for (char16_t character : value)
@@ -439,8 +439,8 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint32_t parametersFlags = 1U;  // RTL_USER_PROC_PARAMS_NORMALIZED
     const uint64_t imageBase = mainImage->base();
     const char commandLineAscii[] = "\"ROTTR.exe\"";
-    if (!writeWide(imagePathAddress, imagePath) ||
-        !writeWide(commandLineWideAddress, commandLine) ||
+    if (!writeWide(imagePathAddress, imagePath, false) ||
+        !writeWide(commandLineWideAddress, commandLine, false) ||
         !writeWide(environmentAddress, u"", true) ||
         rottr_guest_write(state.memory.get(), commandLineAnsiAddress,
                           commandLineAscii, sizeof(commandLineAscii)) != 0 ||
@@ -475,7 +475,7 @@ std::string attempt_guest_startup(GuestImageState& state,
                           &stackLimit, sizeof(stackLimit)) != 0) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail = "Could not initialize guest TEB stack bounds.";
-        return "Guest process startup failed: could not initialize TEB stack bounds.\\n";
+        return "Guest process startup failed: could not initialize TEB stack bounds.\n";
     }
     // C7: publish the process environment and the guest command-line buffers.
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
