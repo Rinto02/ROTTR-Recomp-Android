@@ -1185,6 +1185,30 @@ bool PeModuleRegistry::callEntryPoints(rottr_cpu& cpu,
     return true;
 }
 
+bool PeModuleRegistry::detachEntryPoints(rottr_cpu& cpu,
+                                         const X64GuestMemory& memory) {
+    const std::vector<PeImage*> order = initializationOrder();
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        PeImage* image = *it;
+        if (image == nullptr || !image->isDll()) continue;
+        Module* entry = nullptr;
+        for (Module& module : modules_) {
+            if (module.image.get() == image) {
+                entry = &module;
+                break;
+            }
+        }
+        if (entry == nullptr || !entry->initialized) continue;
+        if (image->hasTls() &&
+            !image->runTlsCallbacksWithReason(cpu, memory, 0U))
+            return false;
+        uint64_t result = 0;
+        if (!image->callDllMain(cpu, memory, 0U, result)) return false;
+        entry->initialized = false;
+    }
+    return true;
+}
+
 bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
                                        const X64GuestMemory& memory,
                                        bool staticTlsReady) {
