@@ -1,0 +1,89 @@
+package com.rottr.recomp;
+
+import android.content.ContentResolver;
+import android.net.Uri;
+import android.util.Log;
+import android.view.Surface;
+
+/** JNI bridge to the native Vulkan renderer. Call from the UI thread. */
+public final class NativeBridge {
+    private static final String TAG = "ROTTR-NativeBridge";
+    private static final boolean sNativeAvailable;
+
+    static {
+        boolean loaded;
+        try {
+            System.loadLibrary("rottr_android");
+            loaded = true;
+        } catch (UnsatisfiedLinkError error) {
+            Log.e(TAG, "Failed to load librottr_android.so", error);
+            loaded = false;
+        }
+        sNativeAvailable = loaded;
+        Log.i(TAG, "Native library available: " + sNativeAvailable);
+    }
+
+    private NativeBridge() {}
+
+    public static boolean isNativeAvailable() { return sNativeAvailable; }
+
+    /** Reports the actual host/guest CPU backend state; does not start a game. */
+    public static String x64RuntimeStatus() {
+        return sNativeAvailable ? nativeX64RuntimeStatus() : "Native library unavailable\\n";
+    }
+
+    /** Starts Vulkan rendering on the surface. Returns false if Vulkan could not start. */
+    public static boolean setSurface(Surface surface) {
+        return sNativeAvailable && nativeSetSurface(surface);
+    }
+
+    /** Stops rendering. The surface is no longer used once this returns. */
+    public static void releaseSurface() {
+        if (sNativeAvailable) nativeReleaseSurface();
+    }
+
+    /** Lights one block on the boot screen for each stage that really completed. */
+    public static void setStagesDone(int count) {
+        if (sNativeAvailable) nativeSetStagesDone(count);
+    }
+
+    /** Loads the selected executable/dependencies and starts the guest execution thread. */
+    public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder,
+                                       String reportDirectory) {
+        return sNativeAvailable
+                ? nativeLoadGameImage(fd, resolver, gameFolder, reportDirectory)
+                : "0\nNative library unavailable\n";
+    }
+
+    /** Decodes a supplied list of EXE/DLL files and returns a machine-readable census. */
+    public static String analyzeGameFiles(ContentResolver resolver, String[] files) {
+        if (!sNativeAvailable) throw new IllegalStateException("Native library unavailable");
+        return nativeAnalyzeGameFiles(resolver, files);
+    }
+
+    public static void releaseGameImage() {
+        if (sNativeAvailable) nativeReleaseGameImage();
+    }
+
+    /** Requests guest execution to stop and waits until its native thread has exited. */
+    public static void stopGameExecution() {
+        if (sNativeAvailable) nativeStopGameExecution();
+    }
+
+    /** Releases caches (not game state) in response to Android onTrimMemory. */
+    public static void trimMemory(int level) {
+        if (sNativeAvailable) nativeTrimMemory(level);
+    }
+
+    private static native String nativeLoadGameImage(
+            int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
+    private static native String nativeAnalyzeGameFiles(ContentResolver resolver,
+                                                        String[] files);
+    private static native void nativeReleaseGameImage();
+    private static native void nativeStopGameExecution();
+    private static native String nativeX64RuntimeStatus();
+    private static native boolean nativeSetSurface(Surface surface);
+    private static native void nativeReleaseSurface();
+    private static native void nativeSetStagesDone(int count);
+    private static native void nativeTrimMemory(int level);
+}

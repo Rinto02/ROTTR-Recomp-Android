@@ -1,0 +1,1108 @@
+// JNI exports for com.rottr.recomp.NativeBridge: owns the Vulkan render thread for the
+// Surface supplied by the boot screen. All entry points are called on the UI thread.
+
+#include <jni.h>
+#include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <vulkan/vulkan.h>
+#include <vulkan/vulkan_android.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "rottr/guest_mem.h"
+#include "rottr/boot_report.h"
+#include "rottr/census.h"
+#include "rottr/pe_loader.h"
+#include "rottr/x64_runtime.h"
+#include "rottr/x64_decode.h"
+#include "rottr/x64_bridge.h"
+#include "rottr/vulkan_renderer.h"
+#include "rottr/saf_fs.h"
+#include "rottr/win32_host.h"
+#include "rottr/settings.h"
+#include "graphics/graphics_types.h"
+
+#define LOG_TAG "ROTTR-Vulkan"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+namespace {
+
+// Fixed game/render surface target. The Android view can scale this buffer to the display.
+constexpr int32_t kRenderWidth = 1280;
+constexpr int32_t kRenderHeight = 720;
+
+// These lines reach the ROTTR-logs file through the app's logcat capture.
+void log_line(bool isError, const char* message) {
+    __android_log_write(isError ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, LOG_TAG, message);
+}
+
+ANativeWindow* g_window = nullptr;
+std::unique_ptr<rottr::VulkanRenderer> g_renderer;
+std::thread g_thread;
+std::atomic<bool> g_running{false};
+std::atomic<bool> g_vulkanReady{false};
+std::atomic<uint64_t> g_reportedFrames{0};
+int g_stagesDone = 1;
+
+struct GuestMemoryDeleter {
+    void operator()(rottr_guest_mem* memory) const {
+        if (memory != nullptr) rottr_guest_release(memory);
+    }
+};
+
+struct GuestImageState {
+    std::unique_ptr<rottr_guest_mem, GuestMemoryDeleter> memory;
+    std::unique_ptr<rottr::PeModuleRegistry> modules;
+    std::vector<uint64_t> tlsBlocks;
+    std::vector<void*> processRegions;
+
+    ~GuestImageState() {
+        if (modules && !tlsBlocks.empty())
+            modules->releaseThreadTLS(tlsBlocks);
+        modules.reset();
+        if (memory) {
+            for (void* region : processRegions)
+                rottr_guest_release_region(memory.get(), region, 0);
+        }
+    }
+};
+
+struct GuestModuleRegistryScope {
+    explicit GuestModuleRegistryScope(rottr::PeModuleRegistry* registry) {
+        rottr::setGuestModuleRegistry(registry);
+    }
+
+    ~GuestModuleRegistryScope() {
+        rottr::setGuestModuleRegistry(nullptr);
+    }
+};
+
+std::mutex g_guestImageMutex;
+JavaVM* g_jvm = nullptr;
+std::unique_ptr<GuestImageState> g_guestImage;
+uint64_t g_guestImageGeneration = 0;
+std::mutex g_guestExecutionMutex;
+pthread_t g_guestExecutionThread{};
+bool g_guestExecutionStarted = false;
+std::atomic<bool> g_guestUserStopRequested{false};
+
+// SAF opener JNI cache. Resolved on the Java thread in build_saf_index, because
+// FindClass from a native worker thread cannot see application classes.
+std::mutex g_safJniMutex;
+jclass g_safFolderClass = nullptr;     // global ref to GameFolder (openFileDescriptor)
+jclass g_gameFolderClass = nullptr;    // global ref to GameFolder (indexTree)
+jmethodID g_safOpenMethod = nullptr;   // GameFolder.openFileDescriptor
+jobject g_safResolver = nullptr;       // global ref to the ContentResolver
+
+bool stop_guest_execution();
+bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
+                           const std::string& logDirectory, std::string& error);
+
+std::string vulkanReportState() {
+    rottr::updateBootReportVulkanState(g_vulkanReady.load(),
+                                       g_reportedFrames.load());
+    return std::string(g_vulkanReady.load() ? "renderer_initialized" :
+                                             "renderer_not_initialized") +
+           ", presented_frames=" +
+           std::to_string(g_reportedFrames.load());
+}
+
+void render_loop(rottr::VulkanRenderer* renderer) {
+    using clock = std::chrono::steady_clock;
+    const auto start = clock::now();
+    auto lastReport = start;
+    LOGI("Vulkan render thread started");
+    while (g_running.load()) {
+        const auto now = clock::now();
+        if (!renderer->drawFrame(std::chrono::duration<float>(now - start).count())) {
+            LOGE("rendering stopped after an unrecoverable Vulkan error");
+            break;
+        }
+        if (now - lastReport >= std::chrono::seconds(5)) {
+            const uint64_t presented = renderer->presentedFrames();
+            g_reportedFrames.store(presented);
+            rottr::updateBootReportVulkanState(true, presented);
+            LOGI("frames presented: %llu", static_cast<unsigned long long>(presented));
+            lastReport = now;
+        }
+    }
+    g_reportedFrames.store(renderer->presentedFrames());
+    rottr::updateBootReportVulkanState(g_vulkanReady.load(),
+                                       g_reportedFrames.load());
+    LOGI("Vulkan render thread stopped; frames presented=%llu",
+         static_cast<unsigned long long>(renderer->presentedFrames()));
+}
+
+void stop_rendering() {
+    const bool wasRunning = g_running.load();
+    if (wasRunning) LOGI("Stopping Vulkan renderer");
+    g_running.store(false);
+    if (g_thread.joinable()) g_thread.join();
+    g_vulkanReady.store(false);
+    rottr::updateBootReportVulkanState(false, g_reportedFrames.load());
+    g_renderer.reset();  // destroys Vulkan objects before the window is released
+    if (g_window != nullptr) {
+        ANativeWindow_release(g_window);
+        g_window = nullptr;
+    }
+    if (wasRunning) LOGI("Vulkan renderer stopped");
+}
+
+bool start_rendering(ANativeWindow* window) {
+    g_window = window;  // takes over the caller's reference
+    LOGI("Starting Vulkan renderer: initial window=%dx%d format=%d",
+         ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
+         ANativeWindow_getFormat(window));
+
+    // Set the native buffer size before creating the Vulkan Android surface. This keeps
+    // swapchain images at 720p instead of allocating full device-resolution buffers.
+    const int geometryResult = ANativeWindow_setBuffersGeometry(
+            window, kRenderWidth, kRenderHeight, 0);
+    if (geometryResult != 0) {
+        LOGE("ANativeWindow_setBuffersGeometry(1280x720) failed: %d", geometryResult);
+        stop_rendering();
+        return false;
+    }
+    const int32_t bufferWidth = ANativeWindow_getWidth(window);
+    const int32_t bufferHeight = ANativeWindow_getHeight(window);
+    LOGI("Native render buffer after geometry: %dx%d format=%d (target 1280x720)",
+         bufferWidth, bufferHeight, ANativeWindow_getFormat(window));
+    // Not fatal: some devices still report the old size at this point.
+    if (bufferWidth <= 0 || bufferHeight <= 0) {
+        LOGE("invalid native buffer size");
+        stop_rendering();
+        return false;
+    }
+
+    auto renderer = std::make_unique<rottr::VulkanRenderer>(log_line);
+    const auto createSurface = [window](VkInstance instance, VkSurfaceKHR* surface) {
+        VkAndroidSurfaceCreateInfoKHR info{};
+        info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+        info.window = window;
+        return vkCreateAndroidSurfaceKHR(instance, &info, nullptr, surface);
+    };
+    LOGI("Initializing Vulkan instance, Android surface, device and swapchain");
+    if (!renderer->init(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, createSurface,
+                        static_cast<uint32_t>(bufferWidth),
+                        static_cast<uint32_t>(bufferHeight))) {
+        LOGE("Vulkan renderer initialization failed");
+        stop_rendering();
+        return false;
+    }
+    renderer->setStagesDone(g_stagesDone);
+    g_renderer = std::move(renderer);
+    g_reportedFrames.store(0);
+    g_vulkanReady.store(true);
+    rottr::updateBootReportVulkanState(true, 0);
+    g_running.store(true);
+    g_thread = std::thread(render_loop, g_renderer.get());
+    LOGI("Vulkan renderer initialized successfully");
+    return true;
+}
+
+bool read_fd(int fd, std::vector<uint8_t>& bytes, std::string& error) {
+    constexpr off_t kMaxBytes = 512 * 1024 * 1024;
+    struct stat info{};
+    if (fstat(fd, &info) != 0 || info.st_size <= 0 || info.st_size > kMaxBytes) {
+        LOGE("Executable load rejected input: cannot size it, empty, or larger than 512 MiB");
+        error = "Cannot size the file, or it is empty or over 512 MiB.";
+        return false;
+    }
+    try {
+        bytes.resize(static_cast<size_t>(info.st_size));
+    } catch (const std::bad_alloc&) {
+        error = "Not enough memory to read the file.";
+        return false;
+    }
+    size_t done = 0;
+    while (done < bytes.size()) {
+        const ssize_t n = pread(fd, bytes.data() + done, bytes.size() - done, static_cast<off_t>(done));
+        if (n <= 0) {
+            LOGE("Executable read failed at offset %zu", done);
+            error = "Could not read the complete file.";
+            return false;
+        }
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool read_saf_module(JNIEnv* env, jclass folderClass, jmethodID readMethod,
+                     jobject resolver, jobject tree, const std::string& name,
+                     std::vector<uint8_t>& bytes, std::string& error) {
+    jstring moduleName = env->NewStringUTF(name.c_str());
+    if (moduleName == nullptr) {
+        error = "Could not allocate a module name for Android storage lookup.";
+        return false;
+    }
+    auto content = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+            folderClass, readMethod, resolver, tree, moduleName));
+    env->DeleteLocalRef(moduleName);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        error = "Android storage failed while reading dependency " + name + ".";
+        return false;
+    }
+    if (content == nullptr) return false;
+
+    const jsize length = env->GetArrayLength(content);
+    if (length <= 0 || static_cast<uint64_t>(length) > (512ULL << 20U)) {
+        env->DeleteLocalRef(content);
+        error = "Dependency " + name + " is empty or larger than 512 MiB.";
+        return false;
+    }
+    try {
+        bytes.resize(static_cast<size_t>(length));
+    } catch (const std::bad_alloc&) {
+        env->DeleteLocalRef(content);
+        error = "Not enough memory to read dependency " + name + ".";
+        return false;
+    }
+    env->GetByteArrayRegion(content, 0, length,
+                            reinterpret_cast<jbyte*>(bytes.data()));
+    env->DeleteLocalRef(content);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        bytes.clear();
+        error = "Android storage could not copy dependency " + name + ".";
+        return false;
+    }
+    return true;
+}
+
+void* allocate_guest_region(GuestImageState& state, size_t size) {
+    void* region = rottr_guest_reserve_region(state.memory.get(), nullptr, size);
+    if (region == nullptr) return nullptr;
+    const size_t committed =
+            (size + ROTTR_GUEST_PAGE_SIZE - 1U) &
+            ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
+    if (rottr_guest_commit_pages(
+                state.memory.get(), reinterpret_cast<uintptr_t>(region),
+                committed) != 0) {
+        rottr_guest_release_region(state.memory.get(), region, 0);
+        return nullptr;
+    }
+    state.processRegions.push_back(region);
+    return region;
+}
+
+const char* stop_reason_name(rottr::X64StopReason reason) {
+    switch (reason) {
+        case rottr::X64StopReason::Halted: return "halted";
+        case rottr::X64StopReason::Returned: return "returned";
+        case rottr::X64StopReason::StopRequested: return "stop requested";
+        case rottr::X64StopReason::InstructionBudgetExceeded:
+            return "instruction budget exceeded";
+        case rottr::X64StopReason::InvalidMemory: return "invalid memory";
+        case rottr::X64StopReason::ReadOnlyMemory: return "read-only memory";
+        case rottr::X64StopReason::UnsupportedInstruction:
+            return "unsupported instruction";
+        case rottr::X64StopReason::InvalidCpuState: return "invalid CPU state";
+    }
+    return "unknown";
+}
+
+std::string attempt_guest_startup(GuestImageState& state,
+                                  rottr::PeImage* mainImage,
+                                  rottr::BootReportSession& reportSession,
+                                  rottr::BootReportData& reportData) {
+    constexpr size_t kStackSize = 1U << 20U;
+    constexpr size_t kPageSize = ROTTR_GUEST_PAGE_SIZE;
+    const size_t tlsSlotCount =
+            std::max<size_t>(1, state.modules->moduleCount());
+    const size_t tlsVectorSize = tlsSlotCount * sizeof(uint64_t);
+
+    void* stack = allocate_guest_region(state, kStackSize);
+    void* teb = allocate_guest_region(state, kPageSize);
+    void* peb = allocate_guest_region(state, kPageSize);
+    void* tlsVector = allocate_guest_region(state, tlsVectorSize);
+    if (stack == nullptr || teb == nullptr || peb == nullptr ||
+        tlsVector == nullptr) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail =
+                "Could not allocate the guest stack, PEB/TEB, or TLS vector.";
+        return "Guest process startup failed: could not allocate stack, PEB/TEB, or TLS vector.\n";
+    }
+
+    const uint64_t tebAddress = reinterpret_cast<uintptr_t>(teb);
+    const uint64_t pebAddress = reinterpret_cast<uintptr_t>(peb);
+    const uint64_t tlsAddress = reinterpret_cast<uintptr_t>(tlsVector);
+    if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
+                          &tebAddress, sizeof(tebAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x58U,
+                          &tlsAddress, sizeof(tlsAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x60U,
+                          &pebAddress, sizeof(pebAddress)) != 0 ||
+        !state.modules->initializeThreadTLS(
+                tlsAddress, tlsSlotCount, state.tlsBlocks)) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail = "Could not initialize the guest TEB and static TLS.";
+        return "Guest process startup failed: could not initialize TEB and static TLS.\n";
+    }
+    // C7: publish the process PEB/main TEB so threads created later inherit the
+    // same process environment block and static TLS template.
+    rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
+    // D1: load persisted settings (window/audio/graphics/quality/controls).
+    rottr::settings_load("settings.ini");
+    // D3: apply graphics options (resolution, quality, frame cap, VSync).
+    {
+        const std::string quality = rottr::settings_get("graphics.quality", "high");
+        const int fps = std::atoi(rottr::settings_get("graphics.fps", "60").c_str());
+        const int vsync = std::atoi(rottr::settings_get("graphics.vsync", "1").c_str());
+        graphics_set_target_fps(static_cast<uint32_t>(fps > 0 ? fps : 60));
+        graphics_set_frame_pacing(vsync != 0);
+        reportData.detail = "graphics quality=" + quality;
+    }
+
+    const uintptr_t guestBase =
+            reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));
+    rottr::X64GuestMemory guest{
+            guestBase,
+            static_cast<uint8_t*>(rottr_guest_base(state.memory.get())),
+            ROTTR_GUEST_DEFAULT_RANGE_SIZE, true, true};
+    rottr_cpu cpu{};
+    const uint64_t stackTop =
+            reinterpret_cast<uintptr_t>(stack) + kStackSize - sizeof(uint64_t);
+    rottr_cpu_reset(&cpu, mainImage->entryPoint(), stackTop);
+    cpu.gsBase = tebAddress;
+
+    rottr::resetExitRequest();
+    reportSession.beginGuestExecution(cpu, guest, *state.modules);
+    if (!state.modules->callEntryPoints(cpu, guest)) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "dll_entry_point_failed";
+        reportData.detail =
+                "A dependency TLS callback or DllMain could not complete.";
+        rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
+        return "Guest process startup stopped: a dependency TLS callback or "
+               "DllMain could not complete.\n";
+    }
+
+    const rottr::X64RunResult result =
+            rottr::runX64Backend(cpu, guest, UINT64_MAX);
+    reportSession.endGuestExecution();
+    reportData.stopReason = rottr::isExitRequested()
+                                    ? "guest_exit"
+                                    : stop_reason_name(result.reason);
+    reportData.detail = result.detail;
+    reportData.instructionsExecuted = result.instructionsExecuted;
+    reportData.faultAddress = result.faultAddress;
+    if (rottr::isExitRequested()) {
+        reportData.hasExitCode = true;
+        reportData.exitCode = rottr::getExitCode();
+        reportData.detail += " Guest ExitProcess code=" +
+                             std::to_string(reportData.exitCode) + ".";
+    }
+    reportData.vulkanState = vulkanReportState();
+    rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
+    std::string report =
+            "Guest execution stopped after " +
+            std::to_string(result.instructionsExecuted) +
+            " x86-64 instructions; stop reason=" +
+            std::string(stop_reason_name(result.reason)) + ", RIP=0x";
+    char rip[32];
+    std::snprintf(rip, sizeof(rip), "%llx",
+                  static_cast<unsigned long long>(cpu.rip));
+    report += rip;
+    if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
+        for (rottr::PeImage* image : state.modules->initializationOrder()) {
+            const std::string missing = image->missingImportAt(result.faultAddress);
+            if (!missing.empty()) {
+                report += ", unresolved import " + missing;
+                reportData.stopReason = "unresolved import trap";
+                reportData.unresolvedImportsHit.push_back(missing);
+                break;
+            }
+        }
+        if (!result.detail.empty()) report += "\n" + result.detail;
+    } else if (result.reason == rottr::X64StopReason::StopRequested) {
+        report += " (Stop requested)";
+    } else if (result.reason == rottr::X64StopReason::InstructionBudgetExceeded) {
+        report += " (instruction budget exhausted)";
+    } else if (result.reason == rottr::X64StopReason::Halted) {
+        report += " (guest executed HLT)";
+    } else if (result.reason == rottr::X64StopReason::InvalidMemory) {
+        report += ", fault address=0x";
+        std::snprintf(rip, sizeof(rip), "%llx",
+                      static_cast<unsigned long long>(result.faultAddress));
+        report += rip;
+    }
+    report += "\n";
+    return report;
+}
+
+struct GuestExecutionArgs {
+    GuestImageState* state;
+    rottr::PeImage* mainImage;
+    std::string logDirectory;
+};
+
+void* guest_execution_thread(void* opaque) {
+    std::unique_ptr<GuestExecutionArgs> args(
+            static_cast<GuestExecutionArgs*>(opaque));
+    rottr::BootReportSession reportSession(args->logDirectory);
+    if (!reportSession.ready())
+        LOGE("Guest boot report unavailable: %s", reportSession.error().c_str());
+    rottr::BootReportData reportData;
+    reportData.vulkanState = vulkanReportState();
+    GuestModuleRegistryScope registryScope(args->state->modules.get());
+    std::string report;
+    try {
+        report = attempt_guest_startup(
+                *args->state, args->mainImage, reportSession, reportData);
+    } catch (const std::bad_alloc&) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "out_of_memory";
+        report = "Guest execution stopped: not enough memory.\n";
+    } catch (const std::exception& error) {
+        reportSession.endGuestExecution();
+        reportData.stopReason = "guest_execution_exception";
+        report = std::string("Guest execution stopped by a native exception: ") +
+                 error.what() + "\n";
+    }
+    reportData.detail = report;
+    reportData.vulkanState = vulkanReportState();
+    if (!reportSession.finish(reportData))
+        LOGE("Could not write guest boot report: %s",
+             reportSession.error().c_str());
+    LOGI("%s", report.c_str());
+    return nullptr;
+}
+
+bool stop_guest_execution() {
+    std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
+    if (!g_guestExecutionStarted) {
+        rottr::requestX64ExecutionStop();
+        return true;
+    }
+    rottr::requestX64ExecutionStop();
+    const int result = pthread_join(g_guestExecutionThread, nullptr);
+    if (result != 0) {
+        LOGE("Could not join guest execution thread: %s", std::strerror(result));
+        return false;
+    }
+    g_guestExecutionStarted = false;
+    rottr::setX64HeartbeatCallback({});
+    // D1: persist settings on shutdown (no-op when storage is unavailable).
+    rottr::settings_save();
+    // D3: benchmark report (actual adapter, resolution and frame time).
+    {
+        int adapterId = 0;
+        char adapterName[128] = {0};
+        graphics_get_adapter_info(adapterId, adapterName, sizeof(adapterName));
+        double fps = 0.0, avgMs = 0.0, minMs = 0.0, maxMs = 0.0;
+        graphics_get_perf_stats(&fps, &avgMs, &minMs, &maxMs);
+        LOGI("ROTTR benchmark: adapter=%s id=%d fps=%.1f avg=%.2fms min=%.2fms max=%.2fms",
+             adapterName, adapterId, fps, avgMs, minMs, maxMs);
+    }
+    return true;
+}
+
+bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
+                           const std::string& logDirectory, std::string& error) {
+    std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
+    if (g_guestUserStopRequested.load()) {
+        error = "Guest execution was cancelled by Stop.";
+        return false;
+    }
+    if (g_guestExecutionStarted) {
+        error = "A guest execution thread is already active.";
+        return false;
+    }
+    std::unique_ptr<GuestExecutionArgs> args;
+    try {
+        args.reset(new GuestExecutionArgs{state, mainImage, logDirectory});
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest execution thread state.";
+        return false;
+    }
+    if (!args) {
+        error = "Could not allocate guest execution thread state.";
+        return false;
+    }
+    struct HeartbeatMetrics {
+        uint64_t previousInstructions = 0;
+        std::chrono::steady_clock::time_point previousTime =
+                std::chrono::steady_clock::now();
+    };
+    std::shared_ptr<HeartbeatMetrics> metrics;
+    try {
+        metrics = std::make_shared<HeartbeatMetrics>();
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest heartbeat state.";
+        return false;
+    }
+    rottr::resetX64ExecutionStop();
+    try {
+        rottr::setX64HeartbeatCallback([modules = state->modules.get(),
+                                        memory = state->memory.get(), metrics](
+                                           const rottr_cpu& cpu,
+                                           uint64_t instructionsExecuted) {
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds =
+                std::chrono::duration<double>(now - metrics->previousTime).count();
+        const uint64_t delta = instructionsExecuted >= metrics->previousInstructions
+                                       ? instructionsExecuted - metrics->previousInstructions
+                                       : instructionsExecuted;
+        const uint64_t instructionsPerSecond =
+                seconds > 0.0 ? static_cast<uint64_t>(delta / seconds) : 0;
+        metrics->previousInstructions = instructionsExecuted;
+        metrics->previousTime = now;
+        std::string module = "unknown";
+        uint64_t rva = cpu.rip;
+        for (rottr::PeImage* image : modules->initializationOrder()) {
+            if (cpu.rip >= image->base() &&
+                cpu.rip - image->base() < image->imageSize()) {
+                module = modules->moduleName(image);
+                rva = cpu.rip - image->base();
+                break;
+            }
+        }
+        const size_t committedBytes = rottr_guest_committed_bytes(memory);
+        LOGI("Guest heartbeat: instructions=%llu ips=%llu RIP=%s!0x%llx "
+             "live_guest_threads=1 committed_guest_bytes=%zu",
+             static_cast<unsigned long long>(instructionsExecuted),
+             static_cast<unsigned long long>(instructionsPerSecond),
+             module.c_str(), static_cast<unsigned long long>(rva),
+             committedBytes);
+        });
+    } catch (const std::bad_alloc&) {
+        error = "Could not allocate guest heartbeat callback state.";
+        return false;
+    }
+
+    pthread_attr_t attributes;
+    int result = pthread_attr_init(&attributes);
+    if (result != 0) {
+        rottr::setX64HeartbeatCallback({});
+        error = std::string("Could not initialize guest thread attributes: ") +
+                std::strerror(result);
+        return false;
+    }
+    constexpr size_t kNativeStackSize = 16U * 1024U * 1024U;
+    result = pthread_attr_setstacksize(&attributes, kNativeStackSize);
+    if (result == 0) {
+        result = pthread_create(&g_guestExecutionThread, &attributes,
+                                guest_execution_thread, args.get());
+    }
+    pthread_attr_destroy(&attributes);
+    if (result != 0) {
+        rottr::setX64HeartbeatCallback({});
+        error = std::string("Could not start guest execution thread: ") +
+                std::strerror(result);
+        return false;
+    }
+    args.release();
+    g_guestExecutionStarted = true;
+    return true;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
+    const std::string status = rottr::describeWindowsX64ExecutionBackend();
+    return env->NewStringUTF(status.c_str());
+}
+
+
+static void build_saf_index(JNIEnv* env, jobject resolver, jobject tree) {
+    if (resolver == nullptr || tree == nullptr) return;
+    if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+    if (folderClass == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    if (g_gameFolderClass != nullptr) {
+        env->DeleteGlobalRef(g_gameFolderClass);
+        g_gameFolderClass = nullptr;
+    }
+    g_gameFolderClass = static_cast<jclass>(env->NewGlobalRef(folderClass));
+    const jmethodID indexMethod = env->GetStaticMethodID(
+            folderClass, "indexTree",
+            "(Landroid/content/ContentResolver;Landroid/net/Uri;)[Ljava/lang/String;");
+    if (indexMethod == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(folderClass);
+        return;
+    }
+    jobjectArray result = static_cast<jobjectArray>(
+            env->CallStaticObjectMethod(folderClass, indexMethod, resolver, tree));
+    if (env->ExceptionCheck() || result == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(folderClass);
+        return;
+    }
+    const jsize len = env->GetArrayLength(result);
+    rottr::saf_index_reset();
+    for (jsize i = 0; i + 3 < len; i += 4) {
+        auto rel = static_cast<jstring>(env->GetObjectArrayElement(result, i));
+        auto uri = static_cast<jstring>(env->GetObjectArrayElement(result, i + 1));
+        auto sizeStr = static_cast<jstring>(env->GetObjectArrayElement(result, i + 2));
+        auto isDirStr = static_cast<jstring>(env->GetObjectArrayElement(result, i + 3));
+        const char* relChars = rel ? env->GetStringUTFChars(rel, nullptr) : nullptr;
+        const char* uriChars = uri ? env->GetStringUTFChars(uri, nullptr) : nullptr;
+        const char* sizeChars = sizeStr ? env->GetStringUTFChars(sizeStr, nullptr) : nullptr;
+        const char* isDirChars = isDirStr ? env->GetStringUTFChars(isDirStr, nullptr) : nullptr;
+        std::string relS = relChars ? relChars : "";
+        std::string uriS = uriChars ? uriChars : "";
+        uint64_t size = 0;
+        if (sizeChars) size = std::strtoull(sizeChars, nullptr, 10);
+        bool isDir = isDirChars && std::string(isDirChars) == "1";
+        if (!relS.empty() && !uriS.empty())
+            rottr::saf_index_add(relS, uriS, size, isDir);
+        if (relChars) env->ReleaseStringUTFChars(rel, relChars);
+        if (uriChars) env->ReleaseStringUTFChars(uri, uriChars);
+        if (sizeChars) env->ReleaseStringUTFChars(sizeStr, sizeChars);
+        if (isDirChars) env->ReleaseStringUTFChars(isDirStr, isDirChars);
+        if (rel) env->DeleteLocalRef(rel);
+        if (uri) env->DeleteLocalRef(uri);
+        if (sizeStr) env->DeleteLocalRef(sizeStr);
+        if (isDirStr) env->DeleteLocalRef(isDirStr);
+    }
+    // Cache the class, method ID and resolver as global references on this (Java)
+    // thread, replacing and releasing the ones from any previous index build.
+    jclass openerClass = static_cast<jclass>(env->NewGlobalRef(folderClass));
+    const jmethodID openMethod = env->GetStaticMethodID(
+            folderClass, "openFileDescriptor",
+            "(Landroid/content/ContentResolver;Ljava/lang/String;)I");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jobject openerResolver = env->NewGlobalRef(resolver);
+    if (openerClass == nullptr || openMethod == nullptr || openerResolver == nullptr) {
+        LOGE("SAF opener unavailable: GameFolder.openFileDescriptor could not be resolved");
+        if (openerClass != nullptr) env->DeleteGlobalRef(openerClass);
+        if (openerResolver != nullptr) env->DeleteGlobalRef(openerResolver);
+        rottr::saf_set_opener({});
+        std::lock_guard<std::mutex> lock(g_safJniMutex);
+        if (g_safFolderClass != nullptr) env->DeleteGlobalRef(g_safFolderClass);
+        if (g_safResolver != nullptr) env->DeleteGlobalRef(g_safResolver);
+        g_safFolderClass = nullptr;
+        g_safOpenMethod = nullptr;
+        g_safResolver = nullptr;
+    } else {
+        {
+            std::lock_guard<std::mutex> lock(g_safJniMutex);
+            if (g_safFolderClass != nullptr) env->DeleteGlobalRef(g_safFolderClass);
+            if (g_safResolver != nullptr) env->DeleteGlobalRef(g_safResolver);
+            g_safFolderClass = openerClass;
+            g_safOpenMethod = openMethod;
+            g_safResolver = openerResolver;
+        }
+        rottr::saf_set_opener([](const std::string& uri) -> int {
+            if (g_jvm == nullptr) return -1;
+            JNIEnv* e = nullptr;
+            bool attached = false;
+            if (g_jvm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
+                if (g_jvm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true;
+                else return -1;
+            }
+            if (e == nullptr) {
+                if (attached) g_jvm->DetachCurrentThread();
+                return -1;
+            }
+            int fd = -1;
+            {
+                std::lock_guard<std::mutex> lock(g_safJniMutex);
+                if (g_safFolderClass != nullptr && g_safOpenMethod != nullptr &&
+                    g_safResolver != nullptr) {
+                    jstring uriStr = e->NewStringUTF(uri.c_str());
+                    if (uriStr != nullptr) {
+                        fd = e->CallStaticIntMethod(g_safFolderClass, g_safOpenMethod,
+                                                    g_safResolver, uriStr);
+                        if (e->ExceptionCheck()) {
+                            e->ExceptionClear();
+                            fd = -1;
+                        }
+                        e->DeleteLocalRef(uriStr);
+                    } else if (e->ExceptionCheck()) {
+                        e->ExceptionClear();
+                    }
+                }
+            }
+            if (attached) g_jvm->DetachCurrentThread();
+            return fd;
+        });
+    }
+    env->DeleteLocalRef(result);
+    env->DeleteLocalRef(folderClass);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeBuildSafIndex(JNIEnv* env, jclass, jobject resolver, jobject tree) {
+    build_saf_index(env, resolver, tree);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
+        JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
+        jstring reportDirectory) {
+    LOGI("Starting guest PE mapping and execution startup");
+        if (!stop_guest_execution())
+            return env->NewStringUTF(
+                    "0\nCould not stop the previous guest execution thread.\n");
+        g_guestUserStopRequested.store(false);
+    std::string logDirectory;
+    if (reportDirectory != nullptr) {
+        const char* path = env->GetStringUTFChars(reportDirectory, nullptr);
+        if (path != nullptr) {
+            logDirectory = path;
+            env->ReleaseStringUTFChars(reportDirectory, path);
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+    rottr::BootReportSession bootReportSession(logDirectory);
+    if (!bootReportSession.ready())
+        LOGE("Boot report unavailable: %s", bootReportSession.error().c_str());
+    rottr::BootReportData bootReportData;
+    bootReportData.vulkanState = vulkanReportState();
+    const auto failLoad = [&](const std::string& reason,
+                              const std::string& detail) -> jstring {
+        bootReportData.stopReason = reason;
+        bootReportData.detail = detail;
+        bootReportData.vulkanState = vulkanReportState();
+        if (!bootReportSession.finish(bootReportData))
+            LOGE("Could not write boot report: %s",
+                 bootReportSession.error().c_str());
+        const std::string response = "0\n" + detail + "\n";
+        return env->NewStringUTF(response.c_str());
+    };
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_guestImageMutex);
+        g_guestImage.reset();
+        generation = ++g_guestImageGeneration;
+    }
+    try {
+        if (resolver == nullptr || tree == nullptr)
+            return failLoad("storage_unavailable",
+                            "Game folder access is unavailable.");
+        if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+        build_saf_index(env, resolver, tree);
+        LOGI("SAF index built; entries available for fast file access");
+        std::vector<uint8_t> executableBytes;
+        std::string error;
+        if (!read_fd(fd, executableBytes, error))
+            return failLoad("executable_read_failed",
+                            "Could not read ROTTR.exe: " + error);
+        LOGI("Read ROTTR.exe (%zu bytes); resolving PE imports and available DLLs",
+             executableBytes.size());
+
+        auto state = std::make_unique<GuestImageState>();
+        state->memory.reset(
+                rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE));
+        if (!state->memory)
+            return failLoad("guest_memory_reservation_failed",
+                            "Could not reserve guest address space.");
+        state->modules =
+                std::make_unique<rottr::PeModuleRegistry>(state->memory.get());
+
+        jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+        if (folderClass == nullptr || env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return failLoad("android_storage_reader_unavailable",
+                            "Android game-folder reader is unavailable.");
+        }
+        const jmethodID readMethod = env->GetStaticMethodID(
+                folderClass, "readNamedFile",
+                "(Landroid/content/ContentResolver;Landroid/net/Uri;"
+                "Ljava/lang/String;)[B");
+        if (readMethod == nullptr || env->ExceptionCheck()) {
+            env->ExceptionClear();
+            env->DeleteLocalRef(folderClass);
+            return failLoad("android_dependency_reader_unavailable",
+                            "Android DLL reader is unavailable.");
+        }
+
+        std::string storageFailure;
+        state->modules->setFileOpener(
+                [env, folderClass, readMethod, resolver, tree, &storageFailure](
+                        const std::string& name, std::vector<uint8_t>& bytes) {
+                    std::string readError;
+                    LOGI("Looking up game-folder dependency %s", name.c_str());
+                    const bool opened = read_saf_module(
+                            env, folderClass, readMethod, resolver, tree, name,
+                            bytes, readError);
+                    LOGI("Dependency lookup %s: %s%s", name.c_str(),
+                         opened ? "found" : "not found",
+                         opened ? "" : (readError.empty() ? "" : " (storage error)"));
+                    if (!readError.empty())
+                        storageFailure = std::move(readError);
+                    return opened;
+                });
+
+        auto executable = std::make_unique<rottr::PeImage>();
+        rottr::PeLoadOptions options;
+        options.importResolver = [&modules = *state->modules](
+                                         const rottr::PeImportRequest& request,
+                                         uint64_t& address) {
+            return modules.resolveImport(request, address);
+        };
+        LOGI("Beginning ROTTR.exe PE mapping and import resolution");
+        const rottr::PeLoadError loadStatus = executable->load(
+                state->memory.get(), executableBytes.data(),
+                executableBytes.size(), options);
+        LOGI("ROTTR.exe PE mapping finished with status=%s",
+             rottr::describePeLoadError(loadStatus));
+        if (loadStatus != rottr::PeLoadError::None) {
+            env->DeleteLocalRef(folderClass);
+            return failLoad("pe_image_load_failed",
+                            std::string("PE image load failed: ") +
+                                    rottr::describePeLoadError(loadStatus));
+        }
+        rottr::PeImage* mainImage =
+                state->modules->addImage(std::move(executable), "ROTTR.exe");
+        if (mainImage == nullptr) {
+            env->DeleteLocalRef(folderClass);
+            return failLoad("guest_module_registry_failed",
+                            "Could not retain the loaded ROTTR.exe image.");
+        }
+
+        std::string report =
+                "Mapped ROTTR.exe and available DLL dependencies into guest memory.\n";
+        if (!storageFailure.empty()) report += storageFailure + "\n";
+        state->modules->setFileOpener({});
+        env->DeleteLocalRef(folderClass);
+        const std::vector<rottr::PeImage*> images =
+                state->modules->initializationOrder();
+        size_t importCount = 0;
+        size_t unresolvedCount = 0;
+        report += "Guest images mapped: " +
+                  std::to_string(images.size()) + "\n";
+        report += "ROTTR.exe imports: " +
+                  std::to_string(mainImage->imports().size()) +
+                  "; unresolved: " +
+                  std::to_string(mainImage->missingImports().size()) + "\n";
+        for (const rottr::PeImage* image : images) {
+            importCount += image->imports().size();
+            unresolvedCount += image->missingImports().size();
+        }
+        report += "Imports across mapped images: " +
+                  std::to_string(importCount) + "; unresolved: " +
+                  std::to_string(unresolvedCount) + "\n";
+        size_t shown = 0;
+        for (const rottr::PeImage* image : images) {
+            for (const rottr::PeMissingImport& missing :
+                 image->missingImports()) {
+                if (shown == 8) break;
+                report += "  Missing: " + missing.description + "\n";
+                ++shown;
+            }
+            if (shown == 8) break;
+        }
+        LOGI("Guest PE images mapped=%zu imports=%zu unresolved=%zu",
+             images.size(), importCount, unresolvedCount);
+        {
+            std::lock_guard<std::mutex> lock(g_guestImageMutex);
+            if (generation != g_guestImageGeneration)
+                return failLoad("guest_image_load_cancelled",
+                                "Guest image load cancelled.");
+            g_guestImage = std::move(state);
+        }
+        report += "Guest image mapped; starting unbounded execution on a dedicated "
+                  "16 MiB native stack. Heartbeats are written to ROTTR-logs.\n";
+        bootReportData.stopReason = "guest_image_mapped";
+        bootReportData.detail = report;
+        bootReportData.vulkanState = vulkanReportState();
+        if (!bootReportSession.finish(bootReportData))
+            LOGE("Could not write boot report: %s",
+                 bootReportSession.error().c_str());
+        else
+            LOGI("Machine-readable boot report saved: %s",
+                 bootReportSession.reportPath().c_str());
+
+        {
+            std::lock_guard<std::mutex> lock(g_guestImageMutex);
+            if (generation != g_guestImageGeneration || !g_guestImage)
+                return env->NewStringUTF("0\nGuest image load cancelled.\n");
+            std::string threadError;
+            if (!start_guest_execution(g_guestImage.get(), mainImage,
+                                       logDirectory, threadError)) {
+                g_guestImage.reset();
+                rottr::BootReportSession failureSession(logDirectory);
+                rottr::BootReportData failureData;
+                failureData.stopReason = "guest_execution_thread_failed";
+                failureData.detail = threadError;
+                failureData.vulkanState = vulkanReportState();
+                if (!failureSession.finish(failureData))
+                    LOGE("Could not write thread failure report: %s",
+                         failureSession.error().c_str());
+                return env->NewStringUTF(("0\n" + threadError + "\n").c_str());
+            }
+        }
+        return env->NewStringUTF(("1\n" + report).c_str());
+    } catch (const std::bad_alloc&) {
+        LOGE("Guest PE image load ran out of memory");
+        return failLoad("out_of_memory",
+                        "Not enough memory to map the executable and dependencies.");
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
+        JNIEnv* env, jclass, jobject resolver, jobjectArray files) {
+    const auto throwIOException = [env](const std::string& message) {
+        jclass exceptionClass = env->FindClass("java/io/IOException");
+        if (exceptionClass != nullptr)
+            env->ThrowNew(exceptionClass, message.c_str());
+    };
+    if (resolver == nullptr || files == nullptr) {
+        throwIOException("Game folder access is unavailable.");
+        return nullptr;
+    }
+
+    jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
+    if (folderClass == nullptr || env->ExceptionCheck()) return nullptr;
+    const jmethodID readMethod = env->GetStaticMethodID(
+            folderClass, "readDocument",
+            "(Landroid/content/ContentResolver;Ljava/lang/String;)[B");
+    if (readMethod == nullptr || env->ExceptionCheck()) {
+        env->DeleteLocalRef(folderClass);
+        return nullptr;
+    }
+
+    try {
+        const jsize fileCount = env->GetArrayLength(files);
+        if ((fileCount & 1) != 0) {
+            throwIOException("The game-folder file index is incomplete.");
+            return nullptr;
+        }
+        constexpr uint64_t kMaxCensusBytes = 2ULL * 1024 * 1024 * 1024;
+        uint64_t totalBytes = 0;
+        std::vector<rottr::CensusImage> images;
+        images.reserve(static_cast<size_t>(fileCount / 2));
+        for (jsize i = 0; i < fileCount; i += 2) {
+            auto nameObject = static_cast<jstring>(env->GetObjectArrayElement(files, i));
+            auto uriObject = static_cast<jstring>(env->GetObjectArrayElement(files, i + 1));
+            if (nameObject == nullptr || uriObject == nullptr || env->ExceptionCheck()) {
+                if (nameObject != nullptr) env->DeleteLocalRef(nameObject);
+                if (uriObject != nullptr) env->DeleteLocalRef(uriObject);
+                return nullptr;
+            }
+            const char* nameChars = env->GetStringUTFChars(nameObject, nullptr);
+            if (nameChars == nullptr || env->ExceptionCheck()) {
+                if (nameChars != nullptr) env->ReleaseStringUTFChars(nameObject, nameChars);
+                env->DeleteLocalRef(nameObject);
+                env->DeleteLocalRef(uriObject);
+                return nullptr;
+            }
+            rottr::CensusImage image;
+            image.name = nameChars;
+            jbyteArray contents = static_cast<jbyteArray>(
+                    env->CallStaticObjectMethod(folderClass, readMethod, resolver, uriObject));
+            env->ReleaseStringUTFChars(nameObject, nameChars);
+            env->DeleteLocalRef(nameObject);
+            env->DeleteLocalRef(uriObject);
+            if (env->ExceptionCheck()) {
+                return nullptr;
+            }
+            if (contents == nullptr) {
+                throwIOException("Could not read " + image.name);
+                return nullptr;
+            }
+            const jsize length = env->GetArrayLength(contents);
+            if (totalBytes > kMaxCensusBytes - static_cast<uint64_t>(length)) {
+                env->DeleteLocalRef(contents);
+                throwIOException("The EXE/DLL set exceeds the 2 GiB census memory limit.");
+                return nullptr;
+            }
+            totalBytes += static_cast<uint64_t>(length);
+            image.bytes.resize(static_cast<size_t>(length));
+            if (length != 0)
+                env->GetByteArrayRegion(contents, 0, length,
+                        reinterpret_cast<jbyte*>(image.bytes.data()));
+            env->DeleteLocalRef(contents);
+            if (env->ExceptionCheck()) {
+                return nullptr;
+            }
+            images.push_back(std::move(image));
+        }
+        const rottr::CensusResult result = rottr::analyzeCensus(images);
+        return env->NewStringUTF(result.json.c_str());
+    } catch (const std::bad_alloc&) {
+        throwIOException("Not enough memory to analyze the selected EXE/DLL files.");
+    } catch (const std::exception& error) {
+        throwIOException(std::string("Census failed: ") + error.what());
+    }
+    return nullptr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
+    if (!stop_guest_execution()) return;
+    std::lock_guard<std::mutex> lock(g_guestImageMutex);
+    ++g_guestImageGeneration;
+    g_guestImage.reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
+    g_guestUserStopRequested.store(true);
+    stop_guest_execution();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject surface) {
+    if (surface == nullptr) {
+        LOGI("nativeSetSurface received null; stopping renderer");
+        stop_rendering();
+        return JNI_FALSE;
+    }
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    if (window == nullptr) {
+        LOGE("ANativeWindow_fromSurface returned null");
+        return JNI_FALSE;
+    }
+    LOGI("nativeSetSurface received window %dx%d format=%d",
+         ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
+         ANativeWindow_getFormat(window));
+    if (window == g_window && g_renderer != nullptr) {
+        ANativeWindow_release(window);  // already rendering to it; size changes are handled there
+        return JNI_TRUE;
+    }
+    stop_rendering();
+    return start_rendering(window) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeReleaseSurface(JNIEnv*, jclass) {
+    LOGI("nativeReleaseSurface called");
+    stop_rendering();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint count) {
+    LOGI("Boot stages completed: %d", count);
+    g_stagesDone = count;
+    if (g_renderer != nullptr) g_renderer->setStagesDone(count);
+}
+
+// I2: onTrimMemory releases caches (not game state). The per-thread decode
+// cache is dropped; the translated code cache is retained because releasing it
+// mid-execution would crash the running guest.
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level) {
+    rottr::x64ThreadDecodeCache().releaseMemory();
+    LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);
+}
+
+}  // extern "C"

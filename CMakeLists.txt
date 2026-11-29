@@ -1,0 +1,418 @@
+cmake_minimum_required(VERSION 3.22)
+project(rottr_recomp C CXX)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(FetchContent)
+
+# F1: DXVK (native) is built from an untracked checkout (default bin_input).
+option(ROTTR_BUILD_DXVK "Build DXVK native for Android arm64 and link it in" OFF)
+set(DXVK_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input/dxvk source" CACHE PATH "DXVK source checkout")
+
+# F2: generate COM thunks from the mingw-w64 d3d11/dxgi headers at configure
+# time. The headers live in bin_input (untracked); when absent the generator is
+# skipped and an empty table is used.
+set(COM_HEADER_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input" CACHE PATH "mingw d3d11/dxgi headers")
+set(COM_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
+set(COM_GEN_SRC "")
+find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+if(PYTHON3_EXECUTABLE AND EXISTS "${COM_HEADER_DIR}/d3d11.h")
+    execute_process(COMMAND ${PYTHON3_EXECUTABLE}
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_com_thunks.py"
+        --headers-dir "${COM_HEADER_DIR}" --out-dir "${COM_GEN_DIR}")
+    if(EXISTS "${COM_GEN_DIR}/com_thunks_gen.cpp")
+        set(COM_GEN_SRC "${COM_GEN_DIR}/com_thunks_gen.cpp")
+    endif()
+endif()
+set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_MAN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_FEATURE_ENCODER OFF CACHE BOOL "" FORCE)
+set(ZYDIS_FEATURE_FORMATTER OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    zydis
+    GIT_REPOSITORY https://github.com/zyantific/zydis.git
+    GIT_TAG v4.1.1
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE TRUE
+)
+FetchContent_MakeAvailable(zydis)
+
+# B6: Berkeley SoftFloat for x87 80-bit (extF80) arithmetic.
+FetchContent_Declare(
+    softfloat
+    GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(softfloat)
+
+# Portable part: guest state, Remill helpers, Win32 stubs and runtime probes.
+add_library(rottr_core STATIC
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/guest.c
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/guest_mem.c
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_loader.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/se_unwind.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/exception_dispatch.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/native_helpers.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_runtime.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decoder.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decode.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_exec.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_interpreter.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_bridge.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/boot_report.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/census.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_inspect.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_user.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_extra.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_locale.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/saf_fs.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/settings.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_window.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_com.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_net.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_system.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/import_report.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_emitter.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_code_buffer.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_translator.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_translator_runtime.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_cache.cpp
+)
+target_include_directories(rottr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
+target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(rottr_core PUBLIC Zydis softfloat)
+# B2: run guest code through the Zydis-driven executor by default. Configure
+# with -DROTTR_X64_EXEC=OFF to fall back to the old interpreter/translator.
+option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
+if(ROTTR_X64_EXEC)
+    target_compile_definitions(rottr_core PUBLIC ROTTR_X64_EXEC=1)
+endif()
+set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(ANDROID)
+    add_library(rottr_runtime STATIC
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/graphics.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxgi_vk_format.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxbc_shader.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/d3d11_device.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/d3d11_host.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxgi_behavior.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/bc_decode.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/d3d11_dispatch.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/vulkan_backend.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/xaudio_host.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/wasapi_host.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/dsound_host.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/input/input.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/input/xinput_host.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/input/touch_controls.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/video/video.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/performance.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
+        ${COM_GEN_SRC}
+    )
+    target_include_directories(rottr_runtime PUBLIC
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/include ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
+    if(COM_GEN_SRC)
+        target_include_directories(rottr_runtime PRIVATE ${COM_GEN_DIR})
+        target_compile_definitions(rottr_runtime PRIVATE ROTTR_HAVE_COM_GEN=1)
+    endif()
+    target_link_libraries(rottr_runtime PUBLIC rottr_core)
+
+    # vkd3d-shader is the DXBC -> SPIR-V compiler. Keep the build usable for
+    # developers without the optional library, but never fake successful translation.
+    find_path(VKD3D_SHADER_INCLUDE_DIR vkd3d_shader.h)
+    find_library(VKD3D_SHADER_LIBRARY NAMES vkd3d-shader vkd3d_shader)
+    if(VKD3D_SHADER_INCLUDE_DIR AND VKD3D_SHADER_LIBRARY)
+        target_include_directories(rottr_runtime PRIVATE ${VKD3D_SHADER_INCLUDE_DIR})
+        target_link_libraries(rottr_runtime PRIVATE ${VKD3D_SHADER_LIBRARY})
+        target_compile_definitions(rottr_runtime PRIVATE ROTTR_HAS_VKD3D_SHADER=1)
+    endif()
+    target_compile_options(rottr_runtime PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(rottr_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    add_library(rottr_android SHARED ${CMAKE_CURRENT_LIST_DIR}/runtime/src/android_main.cpp
+                                       ${CMAKE_CURRENT_LIST_DIR}/runtime/src/jni_bridge.cpp
+                                       ${CMAKE_CURRENT_LIST_DIR}/runtime/src/vk/vulkan_renderer.cpp
+    )
+    target_include_directories(rottr_android PRIVATE ${CMAKE_CURRENT_LIST_DIR}/runtime/include)
+    target_link_libraries(rottr_android PRIVATE rottr_runtime android log OpenSLES vulkan aaudio)
+    target_compile_options(rottr_android PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(rottr_android PROPERTIES ANDROID_SO_UNDEFINED OFF)
+
+    # F1: build DXVK (native) for Android arm64 and link its D3D11/DXGI into the
+    # app. Opt-in; requires -DROTTR_BUILD_DXVK=ON and a DXVK checkout.
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/DxvkNative.cmake)
+    rottr_add_dxvk_native()
+    if(TARGET rottr_dxvk_d3d11)
+        target_link_libraries(rottr_android PRIVATE rottr_dxvk_d3d11 rottr_dxvk_dxgi)
+    endif()
+    return()
+endif()
+
+enable_testing()
+add_executable(test_guest tests/test_guest.c)
+target_link_libraries(test_guest PRIVATE rottr_core)
+add_test(NAME guest COMMAND test_guest)
+
+add_executable(test_guest_mem tests/test_guest_mem.c)
+target_link_libraries(test_guest_mem PRIVATE rottr_core)
+target_compile_options(test_guest_mem PRIVATE -Wall -Wextra -Werror)
+add_test(NAME guest_mem COMMAND test_guest_mem)
+
+add_executable(test_pe_inspect tests/test_pe_inspect.cpp runtime/src/pe_inspect.cpp)
+target_include_directories(test_pe_inspect PRIVATE runtime/include)
+target_compile_features(test_pe_inspect PRIVATE cxx_std_17)
+target_compile_options(test_pe_inspect PRIVATE -Wall -Wextra -Werror)
+add_test(NAME pe_inspect COMMAND test_pe_inspect)
+
+add_executable(test_pe_loader tests/test_pe_loader.cpp)
+target_link_libraries(test_pe_loader PRIVATE rottr_core)
+target_compile_options(test_pe_loader PRIVATE -Wall -Wextra -Werror)
+add_test(NAME pe_loader COMMAND test_pe_loader)
+
+add_executable(test_se_unwind tests/test_se_unwind.cpp)
+target_link_libraries(test_se_unwind PRIVATE rottr_core)
+target_include_directories(test_se_unwind PRIVATE tests)
+target_compile_options(test_se_unwind PRIVATE -Wall -Wextra -Werror)
+add_test(NAME se_unwind COMMAND test_se_unwind)
+
+add_executable(test_runtime tests/test_runtime.cpp)
+target_link_libraries(test_runtime PRIVATE rottr_core)
+target_compile_options(test_runtime PRIVATE -Wall -Wextra -Werror)
+add_test(NAME runtime COMMAND test_runtime)
+
+add_executable(test_x64_interpreter tests/test_x64_interpreter.cpp)
+target_link_libraries(test_x64_interpreter PRIVATE rottr_core)
+target_compile_options(test_x64_interpreter PRIVATE -Wall -Wextra -Werror)
+add_test(NAME x64_interpreter COMMAND test_x64_interpreter)
+
+add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
+target_link_libraries(test_x64_bridge PRIVATE rottr_core)
+target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
+add_test(NAME x64_bridge COMMAND test_x64_bridge)
+
+add_executable(test_x64_atomics tests/test_x64_atomics.cpp)
+target_link_libraries(test_x64_atomics PRIVATE rottr_core)
+target_compile_options(test_x64_atomics PRIVATE -Wall -Wextra -Werror -pthread)
+add_test(NAME x64_atomics COMMAND test_x64_atomics)
+
+add_executable(test_x64_cpuid tests/test_x64_cpuid.cpp)
+target_link_libraries(test_x64_cpuid PRIVATE rottr_core)
+target_compile_options(test_x64_cpuid PRIVATE -Wall -Wextra -Werror)
+add_test(NAME x64_cpuid COMMAND test_x64_cpuid)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    add_executable(test_x64_differential tests/test_x64_differential.cpp)
+    target_link_libraries(test_x64_differential PRIVATE rottr_core)
+    target_compile_options(test_x64_differential PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME x64_differential COMMAND test_x64_differential)
+endif()
+
+add_test(NAME x64_interpreter_translated COMMAND test_x64_interpreter)
+set_tests_properties(x64_interpreter_translated PROPERTIES ENVIRONMENT "ROTTR_TRANSLATED_TESTS=1")
+add_test(NAME x64_bridge_translated COMMAND test_x64_bridge)
+set_tests_properties(x64_bridge_translated PROPERTIES ENVIRONMENT "ROTTR_TRANSLATED_TESTS=1")
+add_test(NAME x64_atomics_translated COMMAND test_x64_atomics)
+set_tests_properties(x64_atomics_translated PROPERTIES ENVIRONMENT "ROTTR_TRANSLATED_TESTS=1")
+add_test(NAME x64_cpuid_translated COMMAND test_x64_cpuid)
+set_tests_properties(x64_cpuid_translated PROPERTIES ENVIRONMENT "ROTTR_TRANSLATED_TESTS=1")
+
+add_executable(test_win32_exit tests/test_win32_exit.cpp)
+target_link_libraries(test_win32_exit PRIVATE rottr_core)
+target_compile_options(test_win32_exit PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_exit COMMAND test_win32_exit)
+
+add_executable(test_pe_execute tests/test_pe_execute.cpp)
+target_link_libraries(test_pe_execute PRIVATE rottr_core)
+target_compile_options(test_pe_execute PRIVATE -Wall -Wextra -Werror)
+add_test(NAME pe_execute COMMAND test_pe_execute)
+
+add_executable(test_win32_handles tests/test_win32_handles.cpp)
+target_link_libraries(test_win32_handles PRIVATE rottr_core)
+target_compile_options(test_win32_handles PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_handles COMMAND test_win32_handles)
+
+add_executable(test_win32_heap tests/test_win32_heap.cpp)
+target_link_libraries(test_win32_heap PRIVATE rottr_core)
+target_compile_options(test_win32_heap PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_heap COMMAND test_win32_heap)
+
+add_executable(test_win32_files tests/test_win32_files.cpp)
+target_link_libraries(test_win32_files PRIVATE rottr_core)
+target_compile_options(test_win32_files PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_files COMMAND test_win32_files)
+
+add_executable(test_win32_encoding tests/test_win32_encoding.cpp)
+target_link_libraries(test_win32_encoding PRIVATE rottr_core)
+target_compile_options(test_win32_encoding PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_encoding COMMAND test_win32_encoding)
+
+add_executable(test_win32_mmap tests/test_win32_mmap.cpp)
+target_link_libraries(test_win32_mmap PRIVATE rottr_core)
+target_compile_options(test_win32_mmap PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_mmap COMMAND test_win32_mmap)
+
+add_executable(test_win32_time tests/test_win32_time.cpp)
+target_link_libraries(test_win32_time PRIVATE rottr_core)
+target_compile_options(test_win32_time PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_time COMMAND test_win32_time)
+
+add_executable(test_win32_registry tests/test_win32_registry.cpp)
+target_link_libraries(test_win32_registry PRIVATE rottr_core)
+target_compile_options(test_win32_registry PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_registry COMMAND test_win32_registry)
+
+add_executable(test_win32_window tests/test_win32_window.cpp)
+target_link_libraries(test_win32_window PRIVATE rottr_core)
+target_compile_options(test_win32_window PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_window COMMAND test_win32_window)
+
+add_executable(test_win32_com tests/test_win32_com.cpp)
+target_link_libraries(test_win32_com PRIVATE rottr_core)
+target_compile_options(test_win32_com PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_com COMMAND test_win32_com)
+
+add_executable(test_win32_net tests/test_win32_net.cpp)
+target_link_libraries(test_win32_net PRIVATE rottr_core)
+target_compile_options(test_win32_net PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_net COMMAND test_win32_net)
+
+add_executable(test_import_report tests/test_import_report.cpp)
+target_link_libraries(test_import_report PRIVATE rottr_core)
+target_include_directories(test_import_report PRIVATE tests)
+target_compile_options(test_import_report PRIVATE -Wall -Wextra -Werror)
+add_test(NAME import_report COMMAND test_import_report)
+
+find_program(LLVM_MC_EXECUTABLE NAMES llvm-mc llvm-mc-18 llvm-mc-19 llvm-mc-20 llvm-mc-21)
+add_executable(test_arm64_emitter tests/test_arm64_emitter.cpp)
+target_link_libraries(test_arm64_emitter PRIVATE rottr_core)
+target_compile_options(test_arm64_emitter PRIVATE -Wall -Wextra -Werror)
+if(LLVM_MC_EXECUTABLE)
+  target_compile_definitions(test_arm64_emitter PRIVATE LLVM_MC_PATH="${LLVM_MC_EXECUTABLE}")
+endif()
+add_test(NAME arm64_emitter COMMAND test_arm64_emitter)
+set_tests_properties(arm64_emitter PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_arm64_code_buffer tests/test_arm64_code_buffer.cpp)
+target_link_libraries(test_arm64_code_buffer PRIVATE rottr_core)
+target_compile_options(test_arm64_code_buffer PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_code_buffer COMMAND test_arm64_code_buffer)
+set_tests_properties(arm64_code_buffer PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_arm64_block_translator tests/test_arm64_block_translator.cpp)
+target_link_libraries(test_arm64_block_translator PRIVATE rottr_core)
+target_compile_options(test_arm64_block_translator PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_block_translator COMMAND test_arm64_block_translator)
+set_tests_properties(arm64_block_translator PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_arm64_translation tests/test_arm64_translation.cpp)
+target_link_libraries(test_arm64_translation PRIVATE rottr_core)
+target_compile_options(test_arm64_translation PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_translation COMMAND test_arm64_translation)
+set_tests_properties(arm64_translation PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_arm64_block_cache tests/test_arm64_block_cache.cpp)
+target_link_libraries(test_arm64_block_cache PRIVATE rottr_core)
+target_compile_options(test_arm64_block_cache PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_block_cache COMMAND test_arm64_block_cache)
+set_tests_properties(arm64_block_cache PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_arm64_faults tests/test_arm64_faults.cpp)
+target_link_libraries(test_arm64_faults PRIVATE rottr_core)
+target_compile_options(test_arm64_faults PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_faults COMMAND test_arm64_faults)
+set_tests_properties(arm64_faults PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(rottr_import_report tools/import_report.cpp)
+target_link_libraries(rottr_import_report PRIVATE rottr_core)
+target_compile_options(rottr_import_report PRIVATE -Wall -Wextra -Werror)
+
+add_executable(arm64_bench tools/arm64_bench.cpp)
+target_link_libraries(arm64_bench PRIVATE rottr_core)
+target_compile_options(arm64_bench PRIVATE -Wall -Wextra -Werror)
+add_test(NAME arm64_bench COMMAND arm64_bench)
+set_tests_properties(arm64_bench PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_win32_sync tests/test_win32_sync.cpp)
+target_link_libraries(test_win32_sync PRIVATE rottr_core)
+target_compile_options(test_win32_sync PRIVATE -Wall -Wextra -Werror -pthread)
+add_test(NAME win32_sync COMMAND test_win32_sync)
+
+add_executable(test_win32_threads tests/test_win32_threads.cpp)
+target_link_libraries(test_win32_threads PRIVATE rottr_core)
+target_compile_options(test_win32_threads PRIVATE -Wall -Wextra -Werror -pthread)
+add_test(NAME win32_threads COMMAND test_win32_threads)
+
+add_executable(test_pe_modules tests/test_pe_modules.cpp)
+target_link_libraries(test_pe_modules PRIVATE rottr_core)
+target_compile_options(test_pe_modules PRIVATE -Wall -Wextra -Werror)
+add_test(NAME pe_modules COMMAND test_pe_modules)
+
+add_executable(test_win32_gs tests/test_win32_gs.cpp)
+target_link_libraries(test_win32_gs PRIVATE rottr_core)
+target_compile_options(test_win32_gs PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_gs COMMAND test_win32_gs)
+
+add_executable(test_win32_tls tests/test_win32_tls.cpp)
+target_link_libraries(test_win32_tls PRIVATE rottr_core)
+target_compile_options(test_win32_tls PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_tls COMMAND test_win32_tls)
+
+add_executable(test_win32_dllmain tests/test_win32_dllmain.cpp)
+target_link_libraries(test_win32_dllmain PRIVATE rottr_core)
+target_compile_options(test_win32_dllmain PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_dllmain COMMAND test_win32_dllmain)
+
+add_executable(test_x64_runtime tests/test_x64_runtime.cpp)
+target_link_libraries(test_x64_runtime PRIVATE rottr_core)
+target_compile_options(test_x64_runtime PRIVATE -Wall -Wextra -Werror)
+add_test(NAME x64_runtime COMMAND test_x64_runtime)
+
+add_executable(test_dxgi_vk_format tests/test_dxgi_vk_format.cpp runtime/src/graphics/dxgi_vk_format.cpp)
+target_include_directories(test_dxgi_vk_format PRIVATE runtime/src)
+target_compile_options(test_dxgi_vk_format PRIVATE -Wall -Wextra -Werror)
+add_test(NAME dxgi_vk_format COMMAND test_dxgi_vk_format)
+
+add_executable(test_dxbc_shader tests/test_dxbc_shader.cpp runtime/src/graphics/dxbc_shader.cpp)
+target_include_directories(test_dxbc_shader PRIVATE runtime/src)
+target_compile_options(test_dxbc_shader PRIVATE -Wall -Wextra -Werror)
+add_test(NAME dxbc_shader COMMAND test_dxbc_shader)
+
+add_executable(test_d3d11_device tests/test_d3d11_device.cpp runtime/src/graphics/d3d11_device.cpp runtime/src/graphics/dxgi_vk_format.cpp)
+target_include_directories(test_d3d11_device PRIVATE runtime/src)
+target_compile_options(test_d3d11_device PRIVATE -Wall -Wextra -Werror)
+add_test(NAME d3d11_device COMMAND test_d3d11_device)
+
+find_package(Vulkan)
+if(Vulkan_FOUND)
+  add_executable(test_vulkan tests/test_vulkan.cpp runtime/src/vk/vulkan_renderer.cpp)
+  target_include_directories(test_vulkan PRIVATE runtime/include)
+  target_link_libraries(test_vulkan PRIVATE Vulkan::Vulkan)
+  target_compile_features(test_vulkan PRIVATE cxx_std_17)
+  target_compile_options(test_vulkan PRIVATE -Wall -Wextra -Werror -Wno-missing-field-initializers)
+  add_test(NAME vulkan COMMAND test_vulkan)
+  set_tests_properties(vulkan PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  foreach(name recon functions harness lifted)
+    add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_${name}.py)
+  endforeach()
+  set_tests_properties(harness lifted PROPERTIES SKIP_REGULAR_EXPRESSION "OK \\(skipped=")
+endif()

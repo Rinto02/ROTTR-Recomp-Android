@@ -1,0 +1,77 @@
+#pragma once
+
+#include "rottr/pe_loader.h"
+#include "rottr/x64_runtime.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <signal.h>
+#include <string>
+#include <vector>
+
+namespace rottr {
+
+struct BootReportModule {
+    std::string name;
+    uint64_t base = 0;
+    uint64_t size = 0;
+};
+
+struct BootReportData {
+    std::string stopReason = "startup_failed";
+    std::string detail;
+    bool hasGuestState = false;
+    rottr_cpu cpu{};
+    uint64_t instructionsExecuted = 0;
+    bool hasExitCode = false;
+    uint32_t exitCode = 0;
+    uint64_t faultAddress = 0;
+    std::string ripModuleRva;
+    std::array<uint8_t, 15> opcodeBytes{};
+    size_t opcodeByteCount = 0;
+    std::vector<std::string> unresolvedImportsHit;
+    std::vector<BootReportModule> modules;
+    std::string vulkanState = "not sampled";
+};
+
+void captureBootReportGuestState(BootReportData& report,
+                                 const rottr_cpu& cpu,
+                                 const X64GuestMemory& memory,
+                                 const PeModuleRegistry& modules);
+void updateBootReportInstructionCount(uint64_t executed);
+void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
+
+class BootReportSession {
+public:
+    explicit BootReportSession(const std::string& directory);
+    ~BootReportSession();
+
+    BootReportSession(const BootReportSession&) = delete;
+    BootReportSession& operator=(const BootReportSession&) = delete;
+
+    bool ready() const { return reportFd_ >= 0; }
+    const std::string& error() const { return error_; }
+    const std::string& reportPath() const { return reportPath_; }
+    bool finish(const BootReportData& report);
+    void beginGuestExecution(const rottr_cpu& cpu,
+                             const X64GuestMemory& memory,
+                             const PeModuleRegistry& modules);
+    void endGuestExecution();
+
+private:
+    void closeSession();
+
+    int reportFd_ = -1;
+    int actionsFd_ = -1;
+    std::string reportPath_;
+    std::string error_;
+    bool written_ = false;
+    bool handlersInstalled_ = false;
+    bool oldSignalStackSaved_ = false;
+    size_t installedSignalCount_ = 0;
+    struct sigaction oldActions_[4]{};
+    stack_t oldSignalStack_{};
+};
+
+}  // namespace rottr

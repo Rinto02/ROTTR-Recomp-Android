@@ -1,0 +1,22 @@
+# Never commit game or Steam files
+game/
+steamapps/
+wineprefix/
+*.exe
+*.dll
+*.tiger
+*.apk
+*.log
+logs/
+bin_input/*
+!bin_input/README.md
+generated/
+build/
+__pycache__/
+tools/remill-src/
+
+# Android build artifacts / local config
+android/.cxx/
+android/.gradle/
+android/local.properties
+android/gradlew.bat

@@ -1,0 +1,4193 @@
+// Host implementations of Windows API functions callable from guest code
+// via the x64 call bridge. These run on the host and follow the HostProc
+// signature: (rcx, rdx, r8, r9, a5, a6, a7, a8) -> rax.
+#include "rottr/x64_bridge.h"
+#include "rottr/guest_mem.h"
+#include "rottr/pe_loader.h"
+#include "rottr/x64_runtime.h"
+#include "rottr/x64_decode.h"
+#include "rottr/win32_host.h"
+#include "rottr/exception_dispatch.h"
+#include "rottr/saf_fs.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <limits>
+#include <pthread.h>
+#include <semaphore.h>
+#include <sstream>
+#include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <vector>
+#include <atomic>
+#include <chrono>
+#include <cerrno>
+#include <cctype>
+#include <ctime>
+namespace rottr {
+extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+// C3 exports defined at the end of this translation unit. They are referenced
+// by registerHostModules() above, so declare them here.
+extern "C" uint64_t host_VirtualLock(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_VirtualUnlock(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetWriteWatch(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ResetWriteWatch(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t);
+extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t);
+// ---- ntdll / kernelbase exports ----
+extern "C" uint64_t host_RtlCaptureContext(uint64_t rcx, uint64_t rdx, uint64_t r8,
+                                           uint64_t r9, uint64_t a5, uint64_t a6,
+                                           uint64_t a7, uint64_t a8);
+// ---- C8 exception exports (defined later in this file) ----
+extern "C" uint64_t host_RaiseException(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_AddVectoredExceptionHandler(uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t);
+extern "C" uint64_t host_RemoveVectoredExceptionHandler(uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t);
+extern "C" uint64_t host_SetUnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t);
+extern "C" uint64_t host_UnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_RaiseFailFastException(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+// ---- C9 dynamic loading exports (defined later in this file) ----
+extern "C" uint64_t host_LoadLibraryExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FreeLibrary(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetModuleHandleExW(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t);
+extern "C" uint64_t host_DisableThreadLibraryCalls(uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t);
+extern "C" uint64_t host_AddDllDirectory(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetDllDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetDefaultDllDirectories(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_FindResourceA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FindResourceW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LoadResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LockResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+struct EventEntry;
+extern std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
+extern std::mutex g_eventsMutex;
+extern std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
+extern std::mutex g_mutexesMutex;
+extern std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
+extern std::mutex g_semaphoresMutex;
+extern std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
+extern std::mutex g_srwLocksMutex;
+namespace {
+// ---- Minimal handle table ----
+struct HandleEntry {
+    uint64_t type;
+    int32_t refCount = 1;
+    bool signaled = false;
+    bool readable = true;
+    bool writable = false;
+    FILE* file = nullptr;     // for file handles
+    int safFd = -1;           // for SAF-backed file handles
+    uint64_t safSize = 0;     // size for SAF-backed handles
+    uint64_t offset = 0;      // current file offset
+    std::string path;         // file path for handles backed by a file
+};
+std::map<uint64_t, HandleEntry> g_handles;
+std::mutex g_handlesMutex;
+uint64_t g_nextHandle = 0x1000;
+PeModuleRegistry* g_guestModuleRegistry = nullptr;
+std::mutex g_guestModuleRegistryMutex;
+uint64_t allocHandle(uint64_t type) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    uint64_t h = g_nextHandle += 4;
+    HandleEntry entry{};
+    entry.type = type;
+    g_handles.emplace(h, std::move(entry));
+    return h;
+}
+uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
+                         bool writable) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    uint64_t h = g_nextHandle += 4;
+    FILE* f = std::fopen(path, mode);
+    if (!f) return 0;
+    HandleEntry entry{};
+    entry.type = 1;
+    entry.readable = readable;
+    entry.writable = writable;
+    entry.file = f;
+    entry.path = path;
+    g_handles.emplace(h, std::move(entry));
+    return h;
+}
+[[maybe_unused]] HandleEntry* findHandle(uint64_t h) {
+    auto it = g_handles.find(h);
+    return it == g_handles.end() ? nullptr : &it->second;
+}
+PeModuleRegistry* activeGuestModuleRegistry() {
+    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
+    return g_guestModuleRegistry;
+}
+bool initializeLoadedGuestModule(PeModuleRegistry* registry, PeImage* image) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    return registry != nullptr && cpu != nullptr && memory != nullptr &&
+           registry->initializeModule(image, *cpu, *memory, false);
+}
+bool copyWidePath(uint64_t pathAddress, std::string& path) {
+    if (pathAddress == 0 || !copyGuestWideString(pathAddress, path)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return false;
+    }
+    return true;
+}
+uint32_t win32FileError(int error) {
+    switch (error) {
+        case ENOENT: return 2;  // ERROR_FILE_NOT_FOUND
+        case ENOTDIR: return 3; // ERROR_PATH_NOT_FOUND
+        case EACCES:
+        case EPERM:
+        case EISDIR: return 5;  // ERROR_ACCESS_DENIED
+        case ENOMEM: return 8;  // ERROR_NOT_ENOUGH_MEMORY
+        case EEXIST: return 183; // ERROR_ALREADY_EXISTS
+        case ENOTEMPTY: return 145; // ERROR_DIR_NOT_EMPTY
+        default: return 1;      // ERROR_INVALID_FUNCTION
+    }
+}
+bool guestRange(uint64_t address, size_t length, bool write, uint8_t*& result) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory == nullptr || memory->data == nullptr ||
+        (write && !memory->writable) || address < memory->base)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset > memory->size ||
+        length > memory->size - static_cast<size_t>(offset))
+        return false;
+    result = memory->data + static_cast<size_t>(offset);
+    return true;
+}
+bool callbackMemoryRange(uint64_t address, size_t length, bool write,
+                         uint8_t*& result) {
+    if (activeGuestMemory() != nullptr)
+        return guestRange(address, length, write, result);
+    if (address == 0 && length != 0) return false;
+    result = reinterpret_cast<uint8_t*>(address);
+    return true;
+}
+bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory == nullptr || memory->data == nullptr || address < memory->base)
+        return false;
+    const uint64_t offset = address - memory->base;
+    if (offset >= memory->size) return false;
+    const size_t available = memory->size - static_cast<size_t>(offset);
+    const size_t bounded = std::min<size_t>(available, 16U * 1024U * 1024U);
+    for (size_t position = 0; position + unitSize <= bounded;
+         position += unitSize) {
+        bool isTerminator = true;
+        for (uint32_t byte = 0; byte < unitSize; ++byte) {
+            if (memory->data[static_cast<size_t>(offset) + position + byte] != 0) {
+                isTerminator = false;
+                break;
+            }
+        }
+        if (isTerminator) {
+            length = position + unitSize;
+            return true;
+        }
+    }
+    return false;
+}
+bool readGuestInput(uint64_t address, uint64_t rawCount, uint32_t unitSize,
+                    std::vector<uint8_t>& bytes) {
+    size_t length = 0;
+    if (rawCount == 0xffffffffULL || rawCount == UINT64_MAX) {
+        if (!guestInputLength(address, unitSize, length)) return false;
+    } else {
+        if (rawCount == 0 || rawCount > static_cast<uint64_t>(
+                std::numeric_limits<int32_t>::max()) ||
+            rawCount > std::numeric_limits<size_t>::max() / unitSize)
+            return false;
+        length = static_cast<size_t>(rawCount) * unitSize;
+    }
+    if (length > 16U * 1024U * 1024U) return false;
+    uint8_t* source = nullptr;
+    if (!guestRange(address, length, false, source)) return false;
+    bytes.assign(source, source + length);
+    return true;
+}
+constexpr std::array<uint16_t, 32> kWindows1252Extended = {
+    0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
+    0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
+};
+bool decodeUtf8(const std::vector<uint8_t>& bytes, std::vector<uint32_t>& codePoints,
+                bool strict) {
+    for (size_t i = 0; i < bytes.size();) {
+        const uint8_t first = bytes[i];
+        uint32_t point = 0;
+        size_t count = 0;
+        if (first < 0x80) {
+            point = first;
+            count = 1;
+        } else if (first >= 0xc2 && first <= 0xdf) {
+            point = first & 0x1fU;
+            count = 2;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            point = first & 0x0fU;
+            count = 3;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            point = first & 0x07U;
+            count = 4;
+        }
+        bool valid = count != 0 && i + count <= bytes.size();
+        if (valid) {
+            for (size_t j = 1; j < count; ++j) {
+                const uint8_t next = bytes[i + j];
+                if ((next & 0xc0U) != 0x80U) {
+                    valid = false;
+                    break;
+                }
+                point = (point << 6U) | (next & 0x3fU);
+            }
+            valid = valid &&
+                    !((count == 2 && point < 0x80U) ||
+                      (count == 3 && point < 0x800U) ||
+                      (count == 4 && point < 0x10000U) ||
+                      point > 0x10ffffU ||
+                      (point >= 0xd800U && point <= 0xdfffU));
+        }
+        if (!valid) {
+            if (strict) return false;
+            codePoints.push_back(0xfffdU);
+            ++i;
+        } else {
+            codePoints.push_back(point);
+            i += count;
+        }
+    }
+    return true;
+}
+void decode1252(const std::vector<uint8_t>& bytes,
+                std::vector<uint32_t>& codePoints) {
+    for (uint8_t byte : bytes) {
+        const uint32_t point = byte >= 0x80 && byte <= 0x9f
+            ? kWindows1252Extended[byte - 0x80U] : byte;
+        codePoints.push_back(point);
+    }
+}
+void appendUtf16(uint32_t point, std::vector<uint16_t>& output) {
+    if (point <= 0xffffU) {
+        output.push_back(static_cast<uint16_t>(point));
+        return;
+    }
+    point -= 0x10000U;
+    output.push_back(static_cast<uint16_t>(0xd800U | (point >> 10U)));
+    output.push_back(static_cast<uint16_t>(0xdc00U | (point & 0x3ffU)));
+}
+bool decodeUtf16(const std::vector<uint8_t>& bytes,
+                 std::vector<uint32_t>& codePoints, bool strict) {
+    if (bytes.size() % sizeof(uint16_t) != 0) return false;
+    for (size_t i = 0; i < bytes.size(); i += sizeof(uint16_t)) {
+        uint16_t first = 0;
+        std::memcpy(&first, bytes.data() + i, sizeof(first));
+        if (first >= 0xd800U && first <= 0xdbffU &&
+            i + 2U * sizeof(uint16_t) <= bytes.size()) {
+            uint16_t second = 0;
+            std::memcpy(&second, bytes.data() + i + sizeof(first), sizeof(second));
+            if (second >= 0xdc00U && second <= 0xdfffU) {
+                codePoints.push_back(
+                    0x10000U + ((first - 0xd800U) << 10U) +
+                    (second - 0xdc00U));
+                i += sizeof(uint16_t);
+                continue;
+            }
+        }
+        if (first >= 0xd800U && first <= 0xdfffU) {
+            if (strict) return false;
+            codePoints.push_back(0xfffdU);
+        } else {
+            codePoints.push_back(first);
+        }
+    }
+    return true;
+}
+void appendUtf8(uint32_t point, std::vector<uint8_t>& output) {
+    if (point <= 0x7fU) {
+        output.push_back(static_cast<uint8_t>(point));
+    } else if (point <= 0x7ffU) {
+        output.push_back(static_cast<uint8_t>(0xc0U | (point >> 6U)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    } else if (point <= 0xffffU) {
+        output.push_back(static_cast<uint8_t>(0xe0U | (point >> 12U)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 6U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    } else {
+        output.push_back(static_cast<uint8_t>(0xf0U | (point >> 18U)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 12U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | ((point >> 6U) & 0x3fU)));
+        output.push_back(static_cast<uint8_t>(0x80U | (point & 0x3fU)));
+    }
+}
+bool encode1252(uint32_t point, uint8_t fallback, uint8_t& result) {
+    if (point <= 0x7fU || (point >= 0xa0U && point <= 0xffU)) {
+        result = static_cast<uint8_t>(point);
+        return true;
+    }
+    for (size_t i = 0; i < kWindows1252Extended.size(); ++i) {
+        if (kWindows1252Extended[i] == point) {
+            result = static_cast<uint8_t>(i + 0x80U);
+            return true;
+        }
+    }
+    result = fallback;
+    return false;
+}
+}  // namespace
+void setGuestModuleRegistry(PeModuleRegistry* registry) {
+    std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
+    g_guestModuleRegistry = registry;
+}
+// ---- C7: process environment (PEB / main TEB) shared with new threads ----
+std::atomic<uint64_t> g_guestPebAddress{0};
+void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress) {
+    g_guestPebAddress.store(pebAddress, std::memory_order_release);
+    (void)mainTebAddress;
+}
+uint64_t guestProcessPebAddress() {
+    return g_guestPebAddress.load(std::memory_order_acquire);
+}
+std::string describeUnimplementedImportTrap(
+        uint64_t address, const rottr_cpu& cpu,
+        const X64GuestMemory& memory) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) return {};
+    for (PeImage* image : registry->initializationOrder()) {
+        if (image == nullptr) continue;
+        const std::string import = image->missingImportAt(address);
+        if (import.empty()) continue;
+        std::array<uint64_t, 8> arguments = {
+            cpu.gpr[1], cpu.gpr[2], cpu.gpr[9], cpu.gpr[10], 0, 0, 0, 0,
+        };
+        if (memory.data != nullptr && cpu.gpr[4] >= memory.base) {
+            const uint64_t offset = cpu.gpr[4] - memory.base;
+            if (offset <= memory.size) {
+                for (size_t i = 4; i < arguments.size(); ++i) {
+                    const uint64_t relativeOffset =
+                            0x28U + (i - 4U) * sizeof(uint64_t);
+                    if (relativeOffset > memory.size - offset ||
+                        sizeof(uint64_t) > memory.size - offset - relativeOffset)
+                        break;
+                    std::memcpy(&arguments[i],
+                                memory.data + static_cast<size_t>(
+                                                      offset + relativeOffset),
+                                sizeof(arguments[i]));
+                }
+            }
+        }
+        std::ostringstream message;
+        message << "UNIMPL " << import << " args=[";
+        for (size_t i = 0; i < arguments.size(); ++i) {
+            if (i != 0) message << ',';
+            message << "0x" << std::hex << arguments[i];
+        }
+        message << "] caller=" << registry->moduleName(image) << "!0x"
+                << std::hex << (address - image->base());
+        return message.str();
+    }
+    return {};
+}
+// ---- Critical sections ----
+struct CriticalSectionEntry {
+    pthread_mutex_t native{};
+    std::mutex stateMutex;
+    pthread_t owner{};
+    unsigned recursion = 0;
+    bool initialized = false;
+    ~CriticalSectionEntry() {
+        if (initialized) pthread_mutex_destroy(&native);
+    }
+};
+std::map<uint64_t, std::shared_ptr<CriticalSectionEntry>> g_criticalSections;
+std::mutex g_criticalSectionsMutex;
+// ---- Slim reader/writer locks ----
+struct SrwLockEntry {
+    pthread_rwlock_t native{};
+    std::mutex stateMutex;
+    pthread_t exclusiveOwner{};
+    bool exclusiveHeld = false;
+    std::vector<std::pair<pthread_t, unsigned>> sharedOwners;
+    bool initialized = false;
+    ~SrwLockEntry() {
+        if (initialized) pthread_rwlock_destroy(&native);
+    }
+};
+std::map<uint64_t, std::shared_ptr<SrwLockEntry>> g_srwLocks;
+std::mutex g_srwLocksMutex;
+namespace {
+std::shared_ptr<SrwLockEntry> getSrwLock(uint64_t address) {
+    if (address == 0) return {};
+    std::lock_guard<std::mutex> lock(g_srwLocksMutex);
+    auto& entry = g_srwLocks[address];
+    if (!entry) {
+        entry = std::make_shared<SrwLockEntry>();
+        if (pthread_rwlock_init(&entry->native, nullptr) != 0) {
+            entry.reset();
+            g_srwLocks.erase(address);
+            return {};
+        }
+        entry->initialized = true;
+    }
+    return entry;
+}
+bool addSharedOwner(SrwLockEntry& entry, pthread_t owner) {
+    std::lock_guard<std::mutex> lock(entry.stateMutex);
+    for (auto& current : entry.sharedOwners) {
+        if (pthread_equal(current.first, owner)) {
+            ++current.second;
+            return true;
+        }
+    }
+    entry.sharedOwners.emplace_back(owner, 1);
+    return true;
+}
+bool removeSharedOwner(SrwLockEntry& entry, pthread_t owner) {
+    std::lock_guard<std::mutex> lock(entry.stateMutex);
+    for (auto it = entry.sharedOwners.begin();
+         it != entry.sharedOwners.end(); ++it) {
+        if (pthread_equal(it->first, owner)) {
+            if (--it->second == 0) entry.sharedOwners.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+// ---- Condition variables ----
+struct ConditionVariableEntry {
+    pthread_mutex_t mutex{};
+    pthread_cond_t cond{};
+    bool mutexInitialized = false;
+    bool condInitialized = false;
+    ~ConditionVariableEntry() {
+        if (condInitialized) pthread_cond_destroy(&cond);
+        if (mutexInitialized) pthread_mutex_destroy(&mutex);
+    }
+};
+std::map<uint64_t, std::shared_ptr<ConditionVariableEntry>> g_conditionVariables;
+std::mutex g_conditionVariablesMutex;
+namespace {
+std::shared_ptr<ConditionVariableEntry> getConditionVariable(uint64_t address) {
+    if (address == 0) return {};
+    std::lock_guard<std::mutex> lock(g_conditionVariablesMutex);
+    auto& entry = g_conditionVariables[address];
+    if (!entry) {
+        entry = std::make_shared<ConditionVariableEntry>();
+        if (pthread_mutex_init(&entry->mutex, nullptr) != 0) {
+            entry.reset();
+            g_conditionVariables.erase(address);
+            return {};
+        }
+        entry->mutexInitialized = true;
+        if (pthread_cond_init(&entry->cond, nullptr) != 0) {
+            entry.reset();
+            g_conditionVariables.erase(address);
+            return {};
+        }
+        entry->condInitialized = true;
+    }
+    return entry;
+}
+bool waitCondition(const std::shared_ptr<ConditionVariableEntry>& condition,
+                   uint64_t timeout) {
+    int result = 0;
+    if (timeout == 0xffffffffULL) {
+        result = pthread_cond_wait(&condition->cond, &condition->mutex);
+    } else {
+        timespec deadline{};
+        if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return false;
+        deadline.tv_sec += static_cast<time_t>(timeout / 1000U);
+        deadline.tv_nsec += static_cast<long>(timeout % 1000U) * 1000000L;
+        if (deadline.tv_nsec >= 1000000000L) {
+            ++deadline.tv_sec;
+            deadline.tv_nsec -= 1000000000L;
+        }
+        result = pthread_cond_timedwait(&condition->cond, &condition->mutex,
+                                        &deadline);
+    }
+    if (result == ETIMEDOUT) {
+        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    if (result != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    return true;
+}
+bool releaseCriticalSectionForWait(
+        const std::shared_ptr<CriticalSectionEntry>& criticalSection,
+        unsigned& recursion) {
+    {
+        std::lock_guard<std::mutex> lock(criticalSection->stateMutex);
+        if (criticalSection->recursion == 0 ||
+            !pthread_equal(criticalSection->owner, pthread_self()))
+            return false;
+        recursion = criticalSection->recursion;
+        criticalSection->recursion = 0;
+        criticalSection->owner = pthread_t{};
+    }
+    for (unsigned i = 0; i < recursion; ++i)
+        if (pthread_mutex_unlock(&criticalSection->native) != 0) return false;
+    return true;
+}
+void reacquireCriticalSectionAfterWait(
+        const std::shared_ptr<CriticalSectionEntry>& criticalSection,
+        unsigned recursion) {
+    for (unsigned i = 0; i < recursion; ++i)
+        pthread_mutex_lock(&criticalSection->native);
+    std::lock_guard<std::mutex> lock(criticalSection->stateMutex);
+    criticalSection->owner = pthread_self();
+    criticalSection->recursion = recursion;
+}
+}  // namespace
+// ---- Events ----
+struct EventEntry {
+    bool manualReset = false;
+    bool signaled = false;
+    pthread_mutex_t mutex{};
+    pthread_cond_t cond{};
+    bool mutexInitialized = false;
+    bool condInitialized = false;
+    ~EventEntry() {
+        if (condInitialized) pthread_cond_destroy(&cond);
+        if (mutexInitialized) pthread_mutex_destroy(&mutex);
+    }
+};
+std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
+std::mutex g_eventsMutex;
+// ---- Mutexes ----
+struct MutexEntry {
+    pthread_mutex_t native{};
+    std::mutex stateMutex;
+    pthread_t owner{};
+    unsigned recursion = 0;
+    bool owned = false;
+    bool initialized = false;
+    ~MutexEntry() {
+        if (initialized) pthread_mutex_destroy(&native);
+    }
+};
+std::map<uint64_t, std::shared_ptr<MutexEntry>> g_mutexes;
+std::mutex g_mutexesMutex;
+// ---- Semaphores ----
+struct SemEntry {
+    sem_t sem{};
+    std::mutex releaseMutex;
+    unsigned maxCount = 0;
+    bool initialized = false;
+    ~SemEntry() {
+        if (initialized) sem_destroy(&sem);
+    }
+};
+std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
+std::mutex g_semaphoresMutex;
+// ---- Threads ----
+struct ThreadInfo {
+    uint64_t startAddr;
+    uint64_t param;
+};
+std::map<uint64_t, pthread_t> g_threads;
+std::mutex g_threadsMutex;
+// Per-thread static TLS block allocations, released when the thread exits.
+thread_local std::vector<uint64_t> g_threadTlsAllocations;
+
+namespace {
+X64GuestMemory makeGuestMemoryView() {
+    X64GuestMemory view;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem != nullptr) {
+        const uint64_t base = reinterpret_cast<uint64_t>(rottr_guest_base(mem));
+        view.base = base;
+        view.data = static_cast<uint8_t*>(rottr_guest_base(mem));
+        view.size = rottr_guest_size(mem);
+        view.writable = true;
+        view.executable = true;
+    }
+    return view;
+}
+}  // namespace
+
+static void* threadTrampoline(void* arg) {
+    ThreadInfo* info = static_cast<ThreadInfo*>(arg);
+    const uint64_t startAddr = info->startAddr;
+    const uint64_t param = info->param;
+    delete info;
+
+    rottr_cpu cpu{};
+    const X64GuestMemory guest = makeGuestMemoryView();
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+
+    constexpr size_t kThreadStackSize = 1U << 20U;
+    void* stack = rottr_VirtualAlloc(nullptr, kThreadStackSize,
+                                     ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                     ROTTR_PAGE_READWRITE);
+    void* teb = rottr_VirtualAlloc(nullptr, ROTTR_GUEST_PAGE_SIZE,
+                                   ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                   ROTTR_PAGE_READWRITE);
+    const size_t slotCount =
+            registry == nullptr ? 1 : std::max<size_t>(1, registry->moduleCount());
+    void* tlsVector = rottr_VirtualAlloc(
+            nullptr, slotCount * sizeof(uint64_t),
+            ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+    if (stack == nullptr || teb == nullptr || tlsVector == nullptr) return nullptr;
+
+    const uint64_t tebAddress = reinterpret_cast<uint64_t>(teb);
+    const uint64_t tlsAddress = reinterpret_cast<uint64_t>(tlsVector);
+    uint64_t pebAddress = guestProcessPebAddress();
+    rottr_guest_write(mem, tebAddress + 0x30U, &tebAddress, sizeof(tebAddress));
+    rottr_guest_write(mem, tebAddress + 0x58U, &tlsAddress, sizeof(tlsAddress));
+    rottr_guest_write(mem, tebAddress + 0x60U, &pebAddress, sizeof(pebAddress));
+
+    if (registry != nullptr)
+        registry->initializeThreadTLS(tlsAddress, slotCount,
+                                      g_threadTlsAllocations);
+
+    const uint64_t stackTop = reinterpret_cast<uint64_t>(stack) +
+                              kThreadStackSize - sizeof(uint64_t);
+    rottr_cpu_reset(&cpu, startAddr, stackTop);
+    cpu.gsBase = tebAddress;
+    cpu.gpr[1] = param;  // RCX = lpParameter
+
+    if (registry != nullptr)
+        registry->runThreadCallbacks(cpu, guest, 2U);  // DLL_THREAD_ATTACH
+
+    if (startAddr != 0) runX64Backend(cpu, guest, UINT64_MAX);
+
+    if (registry != nullptr) {
+        registry->runThreadCallbacks(cpu, guest, 0U);  // DLL_THREAD_DETACH
+        if (!g_threadTlsAllocations.empty()) {
+            registry->releaseThreadTLS(g_threadTlsAllocations);
+            g_threadTlsAllocations.clear();
+        }
+    }
+    return nullptr;
+}
+// ---- Thread-local last error ----
+thread_local uint32_t g_lastError = 0;
+std::map<uint64_t, std::string> g_loadedHostModuleHandles;
+std::map<std::string, uint64_t> g_loadedHostModuleNames;
+std::mutex g_loadedHostModulesMutex;
+uint64_t g_nextHostModuleHandle = 0x6000000000000000ULL;
+std::string normalizeHostModuleName(const std::string& name) {
+    const size_t separator = name.find_last_of("/\\");
+    const size_t start = separator == std::string::npos ? 0 : separator + 1U;
+    std::string result;
+    result.reserve(name.size() - start + 4U);
+    for (size_t i = start; i < name.size(); ++i)
+        result.push_back(static_cast<char>(
+                std::tolower(static_cast<unsigned char>(name[i]))));
+    if (result.size() < 4U ||
+        result.compare(result.size() - 4U, 4U, ".dll") != 0)
+        result += ".dll";
+    return result;
+}
+bool hasRegisteredHostModule(const std::string& name) {
+    std::lock_guard<std::mutex> lock(hostModulesMutex());
+    for (const HostModule& module : hostModules()) {
+        if (normalizeHostModuleName(module.name) == name) return true;
+    }
+    return false;
+}
+uint64_t hostModuleHandle(const std::string& name) {
+    std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
+    const auto existing = g_loadedHostModuleNames.find(name);
+    if (existing != g_loadedHostModuleNames.end()) return existing->second;
+    const uint64_t handle = g_nextHostModuleHandle;
+    g_nextHostModuleHandle += 0x1000ULL;
+    g_loadedHostModuleNames.emplace(name, handle);
+    g_loadedHostModuleHandles.emplace(handle, name);
+    return handle;
+}
+// ---- Dummy heap object ----
+uint8_t g_heap[64] = {};
+// =====================================================================
+// kernel32.dll host exports
+// =====================================================================
+extern "C" uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    return g_lastError;
+}
+extern "C" uint64_t host_SetLastError(uint64_t code, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = static_cast<uint32_t>(code);
+    return 0;
+}
+// ---- Monotonic clock helpers ----
+namespace {
+uint64_t steadyNanoseconds() {
+    return static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+}
+}  // namespace
+extern "C" uint64_t host_GetTickCount(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    return static_cast<uint32_t>(steadyNanoseconds() / 1000000ULL);
+}
+extern "C" uint64_t host_GetTickCount64(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return steadyNanoseconds() / 1000000ULL;
+}
+extern "C" uint64_t host_QueryPerformanceCounter(uint64_t lpCount, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    if (!lpCount) return 0;
+    uint64_t ticks = steadyNanoseconds();
+    std::memcpy(reinterpret_cast<void*>(lpCount), &ticks, sizeof(ticks));
+    return 1;
+}
+extern "C" uint64_t host_QueryPerformanceFrequency(uint64_t lpFreq, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t) {
+    if (!lpFreq) return 0;
+    const uint64_t frequency = 1000000000ULL;  // nanoseconds
+    std::memcpy(reinterpret_cast<void*>(lpFreq), &frequency, sizeof(frequency));
+    return 1;
+}
+extern "C" uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t, uint64_t) {
+    while (ms != 0 && !x64ExecutionStopRequested()) {
+        const uint64_t slice = std::min<uint64_t>(ms, 50);
+        timespec req{};
+        req.tv_sec = static_cast<time_t>(slice / 1000ULL);
+        req.tv_nsec = static_cast<long>((slice % 1000ULL) * 1000000ULL);
+        while (nanosleep(&req, &req) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+        ms -= slice;
+    }
+    return 0;
+}
+extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t, uint64_t) {
+    return static_cast<uint64_t>(getpid());
+}
+extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t) {
+    return static_cast<uint64_t>(pthread_self());
+}
+extern "C" uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    return 0;
+}
+extern "C" uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
+                                uint64_t divisor, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t) {
+    const auto signedArgument = [](uint64_t value) {
+        const uint32_t bits = static_cast<uint32_t>(value);
+        int32_t signedValue = 0;
+        std::memcpy(&signedValue, &bits, sizeof(signedValue));
+        return static_cast<int64_t>(signedValue);
+    };
+    const int64_t n = signedArgument(numerator);
+    const int64_t m = signedArgument(multiplier);
+    const int64_t d = signedArgument(divisor);
+    if (d == 0) return UINT32_MAX;
+    const int64_t product = n * m;
+    int64_t result = product / d;
+    const int64_t remainder = product % d;
+    const int64_t absoluteRemainder =
+            remainder < 0 ? -remainder : remainder;
+    const int64_t absoluteDivisor = d < 0 ? -d : d;
+    if (absoluteRemainder * 2 >= absoluteDivisor) {
+        const bool negative = (product < 0) != (d < 0);
+        result += negative ? -1 : 1;
+    }
+    if (result < INT32_MIN || result > INT32_MAX) return UINT32_MAX;
+    return static_cast<uint32_t>(static_cast<int32_t>(result));
+}
+extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
+                                      uint64_t startAddr, uint64_t param,
+                                      uint64_t flags, uint64_t threadIdPtr,
+                                      uint64_t, uint64_t) {
+    (void)sa; (void)stackSize; (void)flags; (void)threadIdPtr;
+    uint64_t h = allocHandle(5); // thread handle
+    ThreadInfo* info = new ThreadInfo{startAddr, param};
+    pthread_t t;
+    if (pthread_create(&t, nullptr, threadTrampoline, info) != 0) {
+        delete info;
+        return static_cast<uint64_t>(-1);
+    }
+    std::lock_guard<std::mutex> lock(g_threadsMutex);
+    g_threads.emplace(h, t);
+    return h;
+}
+extern "C" uint64_t host_ExitThread(uint64_t exitCode, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)exitCode;
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (registry != nullptr && cpu != nullptr && memory != nullptr) {
+        registry->runThreadCallbacks(*cpu, *memory, 0U);  // DLL_THREAD_DETACH
+        if (!g_threadTlsAllocations.empty()) {
+            registry->releaseThreadTLS(g_threadTlsAllocations);
+            g_threadTlsAllocations.clear();
+        }
+    }
+    pthread_exit(nullptr);
+    return 0; // unreachable
+}
+extern "C" uint64_t host_GetCurrentProcess(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    return static_cast<uint64_t>(-1);
+}
+extern "C" uint64_t host_GetCurrentThread(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    return static_cast<uint64_t>(-2);
+}
+extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Return pointer to an empty command line in guest memory
+    // Not implemented: would need to allocate guest memory
+    return 0;
+}
+extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr != 0 && !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (namePtr == 0) {
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) g_lastError = 6;
+        return image == nullptr ? 0 : image->base();
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
+}
+extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (namePtr == 0) {
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) g_lastError = 6;
+        return image == nullptr ? 0 : image->base();
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
+    if (image == nullptr) g_lastError = 126;
+    return image == nullptr ? 0 : image->base();
+}
+extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    std::string moduleName;
+    {
+        std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
+        const auto it = g_loadedHostModuleHandles.find(module);
+        if (it != g_loadedHostModuleHandles.end()) {
+            moduleName = it->second;
+        }
+    }
+    uint64_t address = 0;
+    if (!moduleName.empty()) {
+        if (procName <= 0xffffU) {
+            address = resolveHostExport(moduleName, {},
+                                        static_cast<uint16_t>(procName), true);
+        } else {
+            std::string functionName;
+            if (!copyGuestString(procName, functionName)) {
+                g_lastError = 87;
+                return 0;
+            }
+            address = resolveHostExport(moduleName, functionName, 0, false);
+        }
+    } else {
+        std::string functionName;
+        const bool byOrdinal = procName <= 0xffffU;
+        if (!byOrdinal && !copyGuestString(procName, functionName)) {
+            g_lastError = 87;
+            return 0;
+        }
+        PeModuleRegistry* registry = activeGuestModuleRegistry();
+        if (registry != nullptr)
+            registry->resolveModuleExport(
+                    module, functionName, static_cast<uint16_t>(procName),
+                    byOrdinal, address);
+        else
+            g_lastError = 6;
+    }
+    if (address == 0) g_lastError = 127;
+    return address;
+}
+extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) {
+        g_lastError = 126;
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;
+        return 0;
+    }
+    return image->base();
+}
+extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    std::string name;
+    if (namePtr == 0 || !copyGuestWideString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) {
+        g_lastError = 126;
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;
+        return 0;
+    }
+    return image->base();
+}
+extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr == 0 || !copyGuestString(namePtr, name)) {
+        g_lastError = 87;
+        return 0;
+    }
+    const std::string normalized = normalizeHostModuleName(name);
+    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    std::string error;
+    PeImage* image =
+            registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    if (image == nullptr) {
+        g_lastError = 126;  // ERROR_MOD_NOT_FOUND
+        return 0;
+    }
+    if (!initializeLoadedGuestModule(registry, image)) {
+        g_lastError = 1114;  // ERROR_DLL_INIT_FAILED
+        return 0;
+    }
+    return image->base();
+}
+extern "C" uint64_t host_FreeLibrary(uint64_t module, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    PeImage* image = registry == nullptr
+                             ? nullptr
+                             : registry->findModuleByBase(module);
+    if (image == nullptr) {
+        g_lastError = 6;  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu != nullptr && memory != nullptr)
+        registry->releaseModule(image, *cpu, *memory);
+    return 1;
+}
+extern "C" uint64_t host_GetModuleHandleExW(uint64_t flags, uint64_t namePtr,
+                                            uint64_t handlePtr, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t) {
+    (void)flags;
+    uint64_t base = 0;
+    if (namePtr == 0) {
+        PeModuleRegistry* registry = activeGuestModuleRegistry();
+        PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
+        if (image == nullptr) {
+            g_lastError = 6;
+            return 0;
+        }
+        base = image->base();
+    } else {
+        std::string name;
+        if (!copyGuestWideString(namePtr, name)) {
+            g_lastError = 87;
+            return 0;
+        }
+        const std::string normalized = normalizeHostModuleName(name);
+        if (hasRegisteredHostModule(normalized)) {
+            base = hostModuleHandle(normalized);
+        } else {
+            PeModuleRegistry* registry = activeGuestModuleRegistry();
+            PeImage* image =
+                    registry == nullptr ? nullptr : registry->findModule(name);
+            if (image == nullptr) {
+                g_lastError = 126;
+                return 0;
+            }
+            base = image->base();
+        }
+    }
+    if (handlePtr != 0)
+        rottr_guest_write(rottr_guest_default_mem(),
+                          static_cast<uintptr_t>(handlePtr), &base, sizeof(base));
+    return 1;
+}
+extern "C" uint64_t host_DisableThreadLibraryCalls(uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_AddDllDirectory(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    return 1;  // cosmetic: search order is fixed by the SAF index
+}
+extern "C" uint64_t host_SetDllDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_SetDefaultDllDirectories(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_FindResourceA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_FindResourceW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_LoadResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;  // ERROR_RESOURCE_DATA_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_LockResource(uint64_t res, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)res;
+    g_lastError = 1812;
+    return 0;
+}
+extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;
+    return 0;
+}
+extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    g_lastError = 1812;
+    return 0;
+}
+extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
+                                      uint64_t allocType, uint64_t prot,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Route through the guest memory manager
+    void* result = rottr_VirtualAlloc(reinterpret_cast<void*>(addr),
+                                       static_cast<size_t>(size),
+                                       static_cast<uint32_t>(allocType),
+                                       static_cast<uint32_t>(prot));
+    return reinterpret_cast<uint64_t>(result);
+}
+extern "C" uint64_t host_VirtualFree(uint64_t addr, uint64_t size,
+                                     uint64_t freeType, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    int result = rottr_VirtualFree(reinterpret_cast<void*>(addr),
+                                    static_cast<size_t>(size),
+                                    static_cast<uint32_t>(freeType));
+    // Freed or decommitted code must not be served from the decode cache.
+    // MEM_RELEASE passes size 0 (whole region), which invalidates everything.
+    if (result) x64DecodeInvalidateRange(addr, size);
+    return static_cast<uint64_t>(result);
+}
+extern "C" uint64_t host_VirtualProtect(uint64_t addr, uint64_t size,
+                                        uint64_t newProt, uint64_t oldProtPtr,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    uint32_t old = 0;
+    int result = rottr_VirtualProtect(reinterpret_cast<void*>(addr),
+                                       static_cast<size_t>(size),
+                                       static_cast<uint32_t>(newProt), &old);
+    if (result) x64DecodeInvalidateRange(addr, size);
+    if (result && oldProtPtr) {
+        uint8_t* output = nullptr;
+        if (callbackMemoryRange(oldProtPtr, sizeof(uint32_t), true, output)) {
+            std::memcpy(output, &old, sizeof(old));
+        } else {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+            return 0;
+        }
+    }
+    return static_cast<uint64_t>(result);
+}
+extern "C" uint64_t host_VirtualQuery(uint64_t addr, uint64_t bufferPtr,
+                                      uint64_t length, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottr_mem_region_info info;
+    std::memset(&info, 0, sizeof(info));
+    int result = rottr_VirtualQuery(reinterpret_cast<const void*>(addr), &info,
+                                     sizeof(info));
+    if (bufferPtr == 0 || static_cast<size_t>(length) < sizeof(info)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    {
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(bufferPtr, sizeof(info), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+            return 0;
+        }
+        std::memcpy(output, &info, sizeof(info));
+    }
+    return static_cast<uint64_t>(result);
+}
+extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
+                                     uint64_t share, uint64_t sa,
+                                     uint64_t disp, uint64_t flags,
+                                     uint64_t templateFile, uint64_t) {
+    (void)share; (void)sa;
+    (void)disp; (void)flags; (void)templateFile;
+    const char* path = reinterpret_cast<const char*>(namePtr);
+    if (!path) return allocHandle(1); // file handle without opening a file
+    const bool readable = access == 0 ||
+        (access & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
+    const bool writable =
+        (access & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
+    const char* mode = writable ? "r+b" : "rb";
+    if (rottr::saf_available()) {
+        uint64_t safSize = 0;
+        bool safIsDir = false;
+        if (rottr::saf_stat(path, safSize, safIsDir)) {
+            if (safIsDir) {
+                host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+                return static_cast<uint64_t>(-1);
+            }
+            int safFd = rottr::saf_open(path);
+            if (safFd >= 0) {
+                std::lock_guard<std::mutex> lock(g_handlesMutex);
+                uint64_t h = g_nextHandle += 4;
+                HandleEntry entry{};
+                entry.type = 1;
+                entry.readable = readable;
+                entry.writable = writable;
+                entry.safFd = safFd;
+                entry.safSize = safSize;
+                entry.path = path;
+                g_handles.emplace(h, std::move(entry));
+                return h;
+            }
+        }
+    }
+    // Case-insensitive open: try exact path first, then scan directory.
+    FILE* f = std::fopen(path, mode);
+    if (f) {
+        std::fclose(f);
+        return allocFileHandle(path, mode, readable, writable);
+    }
+    // Split path into directory + filename.
+    std::string fullPath(path);
+    size_t lastSlash = fullPath.find_last_of("/\\");
+    std::string dir = (lastSlash != std::string::npos)
+        ? fullPath.substr(0, lastSlash + 1) : "./";
+    std::string fileName = (lastSlash != std::string::npos)
+        ? fullPath.substr(lastSlash + 1) : fullPath;
+    // Scan directory for case-insensitive match.
+    DIR* dirp = opendir(dir.c_str());
+    if (!dirp) return static_cast<uint64_t>(-1);
+    struct dirent* entry;
+    std::string matchedPath;
+    while ((entry = readdir(dirp)) != nullptr) {
+        if (entry->d_name[0] == 0) continue;
+        if (strcasecmp(entry->d_name, fileName.c_str()) == 0) {
+            matchedPath = dir + entry->d_name;
+            break;
+        }
+    }
+    closedir(dirp);
+    if (matchedPath.empty()) return static_cast<uint64_t>(-1);
+    f = std::fopen(matchedPath.c_str(), mode);
+    if (!f) return static_cast<uint64_t>(-1);
+    std::fclose(f);
+    return allocFileHandle(matchedPath.c_str(), mode, readable, writable);
+}
+extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
+                                     uint64_t share, uint64_t sa,
+                                     uint64_t disp, uint64_t flags,
+                                     uint64_t templateFile, uint64_t) {
+    std::string path;
+    if (!copyWidePath(namePtr, path)) return static_cast<uint64_t>(-1);
+    return host_CreateFileA(reinterpret_cast<uint64_t>(path.c_str()), access,
+                            share, sa, disp, flags, templateFile, 0);
+}
+extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    const char* path = reinterpret_cast<const char*>(namePtr);
+    if (!path || unlink(path) != 0) {
+        host_SetLastError(path ? win32FileError(errno) : 87,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_DeleteFileW(uint64_t namePtr, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(namePtr, path)) return 0;
+    if (unlink(path.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0;
+    if (mkdir(path.c_str(), 0777) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_RemoveDirectoryW(uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0;
+    if (rmdir(path.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0xffffffffULL;
+    if (rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(path, size, isDir)) {
+            uint32_t attributes = isDir ? 0x10U : 0x20U;
+            // read-only if not writable? keep simple
+            return attributes;
+        }
+    }
+    struct stat status{};
+    if (stat(path.c_str(), &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL; // INVALID_FILE_ATTRIBUTES
+    }
+    uint32_t attributes = S_ISDIR(status.st_mode) ? 0x10U : 0x20U;
+    if ((status.st_mode & 0222) == 0) attributes |= 0x1U;
+    return attributes;
+}
+extern "C" uint64_t host_MultiByteToWideChar(
+        uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
+        uint64_t sourceCountArg, uint64_t destinationPtr,
+        uint64_t destinationCountArg, uint64_t, uint64_t) {
+    const uint32_t codePage = static_cast<uint32_t>(codePageArg);
+    const uint32_t flags = static_cast<uint32_t>(flagsArg);
+    const bool utf8 = codePage == 65001;
+    const bool ansi = codePage == 0 || codePage == 1252;
+    if ((!utf8 && !ansi) || (utf8 ? (flags & ~0x8U) != 0 : flags != 0) ||
+        destinationCountArg > static_cast<uint64_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    std::vector<uint8_t> source;
+    if (!readGuestInput(sourcePtr, sourceCountArg, 1, source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+        return 0;
+    }
+    std::vector<uint32_t> codePoints;
+    const bool valid = utf8
+        ? decodeUtf8(source, codePoints, (flags & 0x8U) != 0)
+        : (decode1252(source, codePoints), true);
+    if (!valid) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> output;
+    output.reserve(codePoints.size());
+    for (uint32_t point : codePoints) appendUtf16(point, output);
+    if (output.size() > static_cast<size_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg == 0) return output.size();
+    if (destinationPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg < output.size()) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    const size_t outputBytes = output.size() * sizeof(uint16_t);
+    if (!guestRange(destinationPtr, outputBytes, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (outputBytes != 0)
+        std::memcpy(destination, output.data(), outputBytes);
+    return output.size();
+}
+extern "C" uint64_t host_WideCharToMultiByte(
+        uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
+        uint64_t sourceCountArg, uint64_t destinationPtr,
+        uint64_t destinationCountArg, uint64_t defaultCharPtr,
+        uint64_t usedDefaultPtr) {
+    const uint32_t codePage = static_cast<uint32_t>(codePageArg);
+    const uint32_t flags = static_cast<uint32_t>(flagsArg);
+    const bool utf8 = codePage == 65001;
+    const bool ansi = codePage == 0 || codePage == 1252;
+    if ((!utf8 && !ansi) ||
+        (utf8 ? ((flags & ~0x80U) != 0 || defaultCharPtr != 0 ||
+                 usedDefaultPtr != 0)
+              : ((flags & ~0x400U) != 0)) ||
+        destinationCountArg > static_cast<uint64_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint8_t> source;
+    if (!readGuestInput(sourcePtr, sourceCountArg, sizeof(uint16_t), source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint32_t> codePoints;
+    if (!decodeUtf16(source, codePoints, (flags & 0x80U) != 0)) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t fallback = static_cast<uint8_t>('?');
+    if (ansi && defaultCharPtr != 0) {
+        uint8_t* defaultChar = nullptr;
+        if (!guestRange(defaultCharPtr, sizeof(fallback), false, defaultChar)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        fallback = *defaultChar;
+    }
+    bool usedDefault = false;
+    std::vector<uint8_t> output;
+    output.reserve(codePoints.size() * (utf8 ? 4U : 1U));
+    for (uint32_t point : codePoints) {
+        if (utf8) {
+            appendUtf8(point, output);
+        } else {
+            uint8_t byte = 0;
+            if (!encode1252(point, fallback, byte)) usedDefault = true;
+            output.push_back(byte);
+        }
+    }
+    if (output.size() > static_cast<size_t>(
+            std::numeric_limits<int32_t>::max())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (ansi && usedDefaultPtr != 0) {
+        uint8_t* used = nullptr;
+        if (!guestRange(usedDefaultPtr, sizeof(uint32_t), true, used)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const uint32_t value = usedDefault ? 1U : 0U;
+        std::memcpy(used, &value, sizeof(value));
+    }
+    if (destinationCountArg == 0) return output.size();
+    if (destinationPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCountArg < output.size()) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!guestRange(destinationPtr, output.size(), true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!output.empty())
+        std::memcpy(destination, output.data(), output.size());
+    return output.size();
+}
+extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
+                                  uint64_t bytesToRead, uint64_t bytesRead,
+                                  uint64_t overlapped, uint64_t, uint64_t,
+                                  uint64_t) {
+    if (overlapped != 0 ||
+        bytesToRead > std::numeric_limits<uint32_t>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0; // FALSE
+    }
+    if (!it->second.readable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    uint8_t* bytesReadOutput = nullptr;
+    if ((bytesToRead != 0 &&
+         !callbackMemoryRange(buffer, static_cast<size_t>(bytesToRead), true,
+                              destination)) ||
+        (bytesRead != 0 &&
+         !callbackMemoryRange(bytesRead, sizeof(uint32_t), true,
+                              bytesReadOutput))) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        long got = rottr::saf_pread(e.safFd, destination,
+                                    static_cast<size_t>(bytesToRead), e.offset);
+        if (got < 0) {
+            host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        e.offset += static_cast<uint64_t>(got);
+        if (bytesReadOutput != nullptr) {
+            const uint32_t count = static_cast<uint32_t>(got);
+            std::memcpy(bytesReadOutput, &count, sizeof(count));
+        }
+        if (bytesToRead != 0 && got == 0) {
+            host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+            return 0;
+        }
+        return 1;
+    }
+    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::clearerr(e.file);
+    const size_t got = std::fread(destination, 1,
+                                  static_cast<size_t>(bytesToRead), e.file);
+    e.offset += got;
+    if (bytesReadOutput != nullptr) {
+        const uint32_t count = static_cast<uint32_t>(got);
+        std::memcpy(bytesReadOutput, &count, sizeof(count));
+    }
+    if (std::ferror(e.file)) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (bytesToRead != 0 && got == 0) {
+        host_SetLastError(38, 0, 0, 0, 0, 0, 0, 0); // ERROR_HANDLE_EOF
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_GetFileType(uint64_t handle, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0; // FILE_TYPE_UNKNOWN
+    }
+    return 1; // FILE_TYPE_DISK
+}
+extern "C" uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0xffffffffULL;
+    }
+    HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        const uint64_t size = e.safSize;
+        if (highSizePtr) {
+            uint8_t* output = nullptr;
+            if (!callbackMemoryRange(highSizePtr, sizeof(uint32_t), true, output)) {
+                host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+                return 0xffffffffULL;
+            }
+            const uint32_t high = static_cast<uint32_t>(size >> 32);
+            std::memcpy(output, &high, sizeof(high));
+        } else if (size > 0xffffffffULL) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0xffffffffULL;
+        }
+        return static_cast<uint32_t>(size);
+    }
+    struct stat status{};
+    if (fstat(fileno(e.file), &status) != 0 || status.st_size < 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0xffffffffULL;
+    }
+    const uint64_t size = static_cast<uint64_t>(status.st_size);
+    if (highSizePtr) {
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(highSizePtr, sizeof(uint32_t), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0xffffffffULL;
+        }
+        const uint32_t high = static_cast<uint32_t>(size >> 32);
+        std::memcpy(output, &high, sizeof(high));
+    } else if (size > 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0xffffffffULL;
+    }
+    return static_cast<uint32_t>(size);
+}
+extern "C" uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (!sizePtr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    uint8_t* output = nullptr;
+    if (!callbackMemoryRange(sizePtr, sizeof(int64_t), true, output)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    int64_t size = 0;
+    if (it->second.safFd >= 0) {
+        size = static_cast<int64_t>(it->second.safSize);
+    } else {
+        struct stat status{};
+        if (fstat(fileno(it->second.file), &status) != 0 || status.st_size < 0) {
+            host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+            return 0;
+        }
+        size = static_cast<int64_t>(status.st_size);
+    }
+    std::memcpy(output, &size, sizeof(size));
+    return 1;
+}
+extern "C" uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (!it->second.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (it->second.safFd >= 0) {
+        // SAF-backed handles have no write path (WriteFile rejects them), so
+        // no data can be pending and there is nothing to flush.
+        return 1;
+    }
+    if (std::fflush(it->second.file) != 0 ||
+        fsync(fileno(it->second.file)) != 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_SetEndOfFile(uint64_t handle, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    HandleEntry& entry = it->second;
+    if (!entry.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (entry.safFd >= 0) {
+        // The SAF game folder is read-only; truncation is only possible on
+        // files in the app-private write overlay (step C5).
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    if (entry.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        std::fflush(entry.file) != 0 ||
+        ftruncate(fileno(entry.file), static_cast<off_t>(entry.offset)) != 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FUNCTION
+        return 0;
+    }
+    std::clearerr(entry.file);
+    return 1;
+}
+extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
+                                   uint64_t bytesToWrite, uint64_t bytesWritten,
+                                   uint64_t overlapped, uint64_t, uint64_t,
+                                   uint64_t) {
+    if (overlapped != 0 ||
+        bytesToWrite > std::numeric_limits<uint32_t>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.file) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0; // FALSE
+    }
+    if (!it->second.writable) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* source = nullptr;
+    uint8_t* bytesWrittenOutput = nullptr;
+    if ((bytesToWrite != 0 &&
+         !callbackMemoryRange(buffer, static_cast<size_t>(bytesToWrite), false,
+                              source)) ||
+        (bytesWritten != 0 &&
+         !callbackMemoryRange(bytesWritten, sizeof(uint32_t), true,
+                              bytesWrittenOutput))) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    HandleEntry& e = it->second;
+    if (e.offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        fseeko(e.file, static_cast<off_t>(e.offset), SEEK_SET) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t wrote = std::fwrite(source, 1,
+                                      static_cast<size_t>(bytesToWrite), e.file);
+    e.offset += wrote;
+    if (bytesWrittenOutput != nullptr) {
+        const uint32_t count = static_cast<uint32_t>(wrote);
+        std::memcpy(bytesWrittenOutput, &count, sizeof(count));
+    }
+    if (wrote != bytesToWrite) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+// ---- Memory-mapped file bookkeeping (declared early: CloseHandle uses it) ----
+struct MappingEntry {
+    int fd = -1;
+    size_t size = 0;
+    bool writable = false;
+    bool anonymous = false;
+    bool reserveView = false;   // SEC_RESERVE: views are guest reservations
+    std::string name;           // named section, lowercased
+};
+std::map<uint64_t, MappingEntry> g_mappings;
+std::mutex g_mappingsMutex;
+uint64_t g_nextMapping = 0x2000000;
+std::map<std::string, uint64_t> g_namedMappings;
+std::mutex g_namedMappingsMutex;
+std::string lowerAscii(std::string value) {
+    for (char& c : value) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return value;
+}
+struct ViewEntry {
+    void* address = nullptr;
+    size_t size = 0;
+    uint64_t mapping = 0;
+    bool guestView = false;     // address is in the guest reservation
+};
+std::map<void*, ViewEntry> g_views;
+std::mutex g_viewsMutex;
+extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    // File mappings live in their own table: unmap their views, close the fd.
+    {
+        std::lock_guard<std::mutex> lock(g_mappingsMutex);
+        auto mit = g_mappings.find(handle);
+        if (mit != g_mappings.end()) {
+            {
+                std::lock_guard<std::mutex> vlock(g_viewsMutex);
+                for (auto vit = g_views.begin(); vit != g_views.end();) {
+                    if (vit->second.mapping == handle) {
+                        if (vit->second.guestView) {
+                            rottr_VirtualFree(vit->second.address, 0, ROTTR_MEM_RELEASE);
+                        } else {
+                            munmap(vit->second.address, vit->second.size);
+                        }
+                        vit = g_views.erase(vit);
+                    } else {
+                        ++vit;
+                    }
+                }
+            }
+            if (mit->second.fd >= 0) close(mit->second.fd);
+            if (!mit->second.name.empty()) {
+                std::lock_guard<std::mutex> nlock(g_namedMappingsMutex);
+                auto nit = g_namedMappings.find(mit->second.name);
+                if (nit != g_namedMappings.end() && nit->second == handle)
+                    g_namedMappings.erase(nit);
+            }
+            g_mappings.erase(mit);
+            return 1;
+        }
+    }
+    uint64_t type = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return 0; // FALSE: invalid handle
+        type = it->second.type;
+        if (it->second.file) std::fclose(it->second.file);
+        g_handles.erase(it);
+    }
+    if (type == 2) {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        if (g_events.erase(handle) == 0) return 0;
+    } else if (type == 3) {
+        std::lock_guard<std::mutex> lock(g_mutexesMutex);
+        if (g_mutexes.erase(handle) == 0) return 0;
+    } else if (type == 4) {
+        std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+        if (g_semaphores.erase(handle) == 0) return 0;
+    }
+    // If this was a thread handle, detach the pthread if still running.
+    {
+        std::lock_guard<std::mutex> tlock(g_threadsMutex);
+        auto tit = g_threads.find(handle);
+        if (tit != g_threads.end()) {
+            pthread_detach(tit->second);
+            g_threads.erase(tit);
+        }
+    }
+    return 1; // TRUE
+}
+extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
+                                        uint64_t high, uint64_t method,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    (void)handle; (void)distance; (void)high; (void)method;
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0))
+        return static_cast<uint64_t>(-1); // INVALID_SET_FILE_POINTER
+    HandleEntry& e = it->second;
+    if (e.safFd >= 0) {
+        int64_t dist = static_cast<int64_t>(distance) |
+                       (static_cast<int64_t>(high) << 32);
+        uint64_t newPos = e.offset;
+        switch (method) {
+            case 0: newPos = static_cast<uint64_t>(dist); break;
+            case 1: newPos = e.offset + static_cast<uint64_t>(dist); break;
+            case 2: newPos = e.safSize + static_cast<uint64_t>(dist); break;
+            default: return static_cast<uint64_t>(-1);
+        }
+        e.offset = newPos;
+        return newPos;
+    }
+    // Combine high and low for 64-bit distance.
+    int64_t dist = static_cast<int64_t>(distance) |
+                   (static_cast<int64_t>(high) << 32);
+    int origin = SEEK_SET;
+    switch (method) {
+        case 0: origin = SEEK_SET; break; // FILE_BEGIN
+        case 1: origin = SEEK_CUR; break; // FILE_CURRENT
+        case 2: origin = SEEK_END; break; // FILE_END
+        default: return static_cast<uint64_t>(-1);
+    }
+    if (std::fseek(e.file, static_cast<long>(dist), origin) != 0)
+        return static_cast<uint64_t>(-1);
+    long pos = std::ftell(e.file);
+    e.offset = static_cast<uint64_t>(pos);
+    return e.offset;
+}
+extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
+                                          uint64_t newPositionPtr,
+                                          uint64_t method, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() ||
+        (it->second.file == nullptr && it->second.safFd < 0)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    HandleEntry& e2 = it->second;
+    if (e2.safFd >= 0) {
+        uint8_t* output = nullptr;
+        if (newPositionPtr != 0 &&
+            !callbackMemoryRange(newPositionPtr, sizeof(int64_t), true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        int64_t dist = 0;
+        std::memcpy(&dist, &distance, sizeof(dist));
+        uint64_t newPos = e2.offset;
+        switch (method) {
+            case 0: newPos = static_cast<uint64_t>(dist); break;
+            case 1: newPos = e2.offset + static_cast<uint64_t>(dist); break;
+            case 2: newPos = e2.safSize + static_cast<uint64_t>(dist); break;
+            default:
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+        }
+        e2.offset = newPos;
+        if (output != nullptr) {
+            const int64_t value = static_cast<int64_t>(newPos);
+            std::memcpy(output, &value, sizeof(value));
+        }
+        return 1;
+    }
+    uint8_t* output = nullptr;
+    if (newPositionPtr != 0 &&
+        !callbackMemoryRange(newPositionPtr, sizeof(int64_t), true, output)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    off_t signedDistance = 0;
+    static_assert(sizeof(signedDistance) <= sizeof(distance));
+    std::memcpy(&signedDistance, &distance, sizeof(signedDistance));
+    int origin = SEEK_SET;
+    switch (method) {
+        case 0: origin = SEEK_SET; break; // FILE_BEGIN
+        case 1: origin = SEEK_CUR; break; // FILE_CURRENT
+        case 2: origin = SEEK_END; break; // FILE_END
+        default:
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+    }
+    if (fseeko(it->second.file, signedDistance, origin) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const off_t position = ftello(it->second.file);
+    if (position < 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    it->second.offset = static_cast<uint64_t>(position);
+    if (output != nullptr) {
+        const int64_t value = static_cast<int64_t>(position);
+        std::memcpy(output, &value, sizeof(value));
+    }
+    return 1;
+}
+// ---- Directory listing (FindFirstFileA / FindNextFileA / FindClose) ----
+extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t);
+struct FindEntry {
+    DIR* dir = nullptr;
+    std::vector<std::string> safEntries;
+    size_t safIndex = 0;
+    bool isSaf = false;
+    std::string parentPath;
+    std::string currentName;
+};
+std::map<uint64_t, FindEntry> g_findHandles;
+std::mutex g_findMutex;
+uint64_t g_nextFindHandle = 0x1000000;
+extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    const char* path = reinterpret_cast<const char*>(pathPtr);
+    if (!path) return static_cast<uint64_t>(-1);
+    bool useSaf = false;
+    std::vector<std::string> safNames;
+    if (rottr::saf_available()) {
+        uint64_t sz = 0; bool isDir = false;
+        if (rottr::saf_stat(path, sz, isDir) && isDir) {
+            useSaf = true;
+            safNames = rottr::saf_listdir(path);
+        }
+    }
+    DIR* dir = nullptr;
+    if (!useSaf) {
+        dir = opendir(path);
+        if (!dir) return static_cast<uint64_t>(-1);
+    }
+    std::lock_guard<std::mutex> lock(g_findMutex);
+    uint64_t h = g_nextFindHandle += 4;
+    FindEntry fe{};
+    fe.dir = dir;
+    fe.isSaf = useSaf;
+    fe.safEntries = std::move(safNames);
+    fe.safIndex = 0;
+    fe.parentPath = path ? path : "";
+    g_findHandles.emplace(h, std::move(fe));
+    // Get first name.
+    std::string firstName;
+    bool firstIsDir = false;
+    if (useSaf) {
+        if (!g_findHandles[h].safEntries.empty()) {
+            firstName = g_findHandles[h].safEntries[g_findHandles[h].safIndex++];
+            // determine dir by stat
+            std::string childPath = std::string(path) + "/" + firstName;
+            uint64_t sz=0; bool isd=false;
+            if (rottr::saf_stat(childPath, sz, isd)) firstIsDir = isd;
+        }
+    } else {
+        struct dirent* entry = readdir(dir);
+        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
+                         std::strcmp(entry->d_name, "..") == 0))
+            entry = readdir(dir);
+        if (entry) {
+            firstName = entry->d_name;
+            firstIsDir = (entry->d_type == DT_DIR);
+        }
+    }
+    if (firstName.empty()) {
+        // no entries; keep handle but FindNext returns 0
+        return h;
+    }
+    FindEntry& fref = g_findHandles[h];
+    fref.currentName = firstName;
+    if (findDataPtr) {
+        uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
+        uint32_t attrs = firstIsDir ? 0x10u : 0x20u;
+        std::memcpy(fd, &attrs, 4);
+        std::memset(fd + 4, 0, 24);
+        std::memset(fd + 28, 0, 8);
+        size_t nameLen = firstName.size();
+        std::memcpy(fd + 36, firstName.c_str(),
+                    nameLen < 260 ? nameLen : 259);
+        fd[36 + (nameLen < 260 ? nameLen : 259)] = 0;
+        std::memset(fd + 296, 0, 14);
+    }
+    return h;
+}
+extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_findMutex);
+    auto it = g_findHandles.find(handle);
+    if (it == g_findHandles.end()) return 0;
+    FindEntry& fe = it->second;
+    std::string nextName;
+    bool nextIsDir = false;
+    if (fe.isSaf) {
+        if (fe.safIndex >= fe.safEntries.size()) return 0;
+        nextName = fe.safEntries[fe.safIndex++];
+        uint64_t sz = 0; bool isd = false;
+        std::string childPath = fe.parentPath + "/" + nextName;
+        if (rottr::saf_stat(childPath, sz, isd)) nextIsDir = isd;
+    } else {
+        struct dirent* entry = readdir(fe.dir);
+        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
+                         std::strcmp(entry->d_name, "..") == 0))
+            entry = readdir(fe.dir);
+        if (!entry) return 0;
+        nextName = entry->d_name;
+        nextIsDir = (entry->d_type == DT_DIR);
+    }
+    if (nextName.empty()) return 0;
+    fe.currentName = nextName;
+    if (!findDataPtr) return 1;
+    uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
+    uint32_t attrs = nextIsDir ? 0x10u : 0x20u;
+    std::memcpy(fd, &attrs, 4);
+    std::memset(fd + 4, 0, 24);
+    std::memset(fd + 28, 0, 8);
+    size_t nameLen = nextName.size();
+    std::memcpy(fd + 36, nextName.c_str(),
+                nameLen < 260 ? nameLen : 259);
+    fd[36 + (nameLen < 260 ? nameLen : 259)] = 0;
+    std::memset(fd + 296, 0, 14);
+    return 1;
+}
+extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_findMutex);
+    auto it = g_findHandles.find(handle);
+    if (it == g_findHandles.end()) return 0;
+    if (it->second.dir) closedir(it->second.dir);
+    g_findHandles.erase(it);
+    return 1;
+}
+// ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
+static uint64_t createFileMapping(uint64_t file, uint64_t protect,
+                                  uint64_t maxHigh, uint64_t maxLow,
+                                  const std::string& sectionName) {
+    // PAGE_READWRITE=0x04, PAGE_WRITECOPY=0x08, PAGE_EXECUTE_READWRITE=0x40
+    const bool writable = (protect & 0x04U) || (protect & 0x08U) || (protect & 0x40U);
+    const uint64_t requested = (maxHigh << 32) | (maxLow & 0xffffffffULL);
+    const bool anonymous = (file == 0 || file == static_cast<uint64_t>(-1));
+    const std::string name = lowerAscii(sectionName);
+    if (!name.empty()) {
+        std::lock_guard<std::mutex> lock(g_namedMappingsMutex);
+        auto it = g_namedMappings.find(name);
+        if (it != g_namedMappings.end()) return it->second;
+    }
+    std::string path;
+    if (!anonymous) {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(file);
+        if (it == g_handles.end() || it->second.path.empty()) return 0;
+        path = it->second.path;
+    }
+    int fd = -1;
+    size_t size = static_cast<size_t>(requested);
+    if (!anonymous) {
+        fd = open(path.c_str(), writable ? O_RDWR : O_RDONLY);
+        if (fd < 0) return 0;
+        struct stat st{};
+        if (fstat(fd, &st) != 0) { close(fd); return 0; }
+        if (size == 0) size = static_cast<size_t>(st.st_size);
+        if (writable && size > static_cast<size_t>(st.st_size)) {
+            if (ftruncate(fd, static_cast<off_t>(size)) != 0) { close(fd); return 0; }
+        }
+    }
+    if (size == 0) size = 4096;
+    std::lock_guard<std::mutex> lock(g_mappingsMutex);
+    uint64_t h = g_nextMapping += 4;
+    MappingEntry entry;
+    entry.fd = fd;
+    entry.size = size;
+    entry.writable = writable;
+    entry.anonymous = anonymous;
+    entry.reserveView = (protect & ROTTR_SEC_RESERVE) != 0;
+    entry.name = name;
+    g_mappings.emplace(h, entry);
+    if (!name.empty()) {
+        std::lock_guard<std::mutex> nlock(g_namedMappingsMutex);
+        g_namedMappings[name] = h;
+    }
+    return h;
+}
+extern "C" uint64_t host_CreateFileMappingA(uint64_t file, uint64_t, uint64_t protect,
+                                            uint64_t maxHigh, uint64_t maxLow,
+                                            uint64_t name, uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name != 0 && !copyGuestString(name, sectionName)) return 0;
+    return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
+}
+extern "C" uint64_t host_CreateFileMappingW(uint64_t file, uint64_t, uint64_t protect,
+                                            uint64_t maxHigh, uint64_t maxLow,
+                                            uint64_t name, uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name != 0 && !copyGuestWideString(name, sectionName)) return 0;
+    return createFileMapping(file, protect, maxHigh, maxLow, sectionName);
+}
+extern "C" uint64_t host_OpenFileMappingW(uint64_t, uint64_t, uint64_t name,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::string sectionName;
+    if (name == 0 || !copyGuestWideString(name, sectionName)) return 0;
+    std::lock_guard<std::mutex> lock(g_namedMappingsMutex);
+    auto it = g_namedMappings.find(lowerAscii(sectionName));
+    return it == g_namedMappings.end() ? 0 : it->second;
+}
+extern "C" uint64_t host_MapViewOfFile(uint64_t mapping, uint64_t,
+                                       uint64_t offsetHigh, uint64_t offsetLow,
+                                       uint64_t bytes, uint64_t, uint64_t,
+                                       uint64_t) {
+    MappingEntry entry;
+    {
+        std::lock_guard<std::mutex> lock(g_mappingsMutex);
+        auto it = g_mappings.find(mapping);
+        if (it == g_mappings.end()) return 0;
+        entry = it->second;
+    }
+    const uint64_t offset = (offsetHigh << 32) | (offsetLow & 0xffffffffULL);
+    long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) pageSize = 4096;
+    if (offset % static_cast<uint64_t>(pageSize) != 0) return 0;
+    if (offset >= entry.size) return 0;
+    const size_t length = bytes ? static_cast<size_t>(bytes)
+                                : entry.size - static_cast<size_t>(offset);
+    if (entry.reserveView) {
+        /* SEC_RESERVE: the view is a guest reservation with no committed
+         * pages; the guest commits them later with VirtualAlloc. */
+        void* guest = rottr_VirtualAlloc(nullptr, length, ROTTR_MEM_RESERVE,
+                                         ROTTR_PAGE_NOACCESS);
+        if (guest == nullptr) return 0;
+        std::lock_guard<std::mutex> lock(g_viewsMutex);
+        ViewEntry view;
+        view.address = guest;
+        view.size = length;
+        view.mapping = mapping;
+        view.guestView = true;
+        g_views.emplace(guest, view);
+        return reinterpret_cast<uint64_t>(guest);
+    }
+    const int prot = PROT_READ | (entry.writable ? PROT_WRITE : 0);
+    void* addr = nullptr;
+    if (entry.anonymous) {
+        addr = mmap(nullptr, length, prot, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    } else {
+        addr = mmap(nullptr, length, prot, MAP_SHARED, entry.fd,
+                    static_cast<off_t>(offset));
+    }
+    if (addr == MAP_FAILED) return 0;
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    g_views.emplace(addr, ViewEntry{addr, length, mapping});
+    return reinterpret_cast<uint64_t>(addr);
+}
+extern "C" uint64_t host_MapViewOfFileEx(uint64_t mapping, uint64_t access,
+                                         uint64_t offsetHigh, uint64_t offsetLow,
+                                         uint64_t bytes, uint64_t baseAddress,
+                                         uint64_t, uint64_t) {
+    if (baseAddress == 0) {
+        return host_MapViewOfFile(mapping, access, offsetHigh, offsetLow,
+                                  bytes, 0, 0, 0);
+    }
+    MappingEntry entry;
+    {
+        std::lock_guard<std::mutex> lock(g_mappingsMutex);
+        auto it = g_mappings.find(mapping);
+        if (it == g_mappings.end()) return 0;
+        entry = it->second;
+    }
+    if (!entry.reserveView) {
+        /* Win32 requires an exact 64 KB boundary for a fixed host view. */
+        if ((baseAddress & (ROTTR_ALLOC_GRANULARITY - 1)) != 0) return 0;
+    }
+    const uint64_t offset = (offsetHigh << 32) | (offsetLow & 0xffffffffULL);
+    const size_t length = bytes ? static_cast<size_t>(bytes)
+                                : entry.size - static_cast<size_t>(offset);
+    void* guest = rottr_VirtualAlloc(reinterpret_cast<void*>(baseAddress), length,
+                                     ROTTR_MEM_RESERVE, ROTTR_PAGE_NOACCESS);
+    if (guest != reinterpret_cast<void*>(baseAddress)) {
+        if (guest != nullptr)
+            rottr_VirtualFree(guest, 0, ROTTR_MEM_RELEASE);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    ViewEntry view;
+    view.address = guest;
+    view.size = length;
+    view.mapping = mapping;
+    view.guestView = true;
+    g_views.emplace(guest, view);
+    return baseAddress;
+}
+extern "C" uint64_t host_FlushViewOfFile(uint64_t address, uint64_t bytes,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    auto it = g_views.find(reinterpret_cast<void*>(address));
+    if (it == g_views.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    if (it->second.guestView) return 1;
+    const size_t length = bytes ? static_cast<size_t>(bytes) : it->second.size;
+    return msync(it->second.address, length, MS_SYNC) == 0 ? 1 : 0;
+}
+extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    void* addr = reinterpret_cast<void*>(address);
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    auto it = g_views.find(addr);
+    if (it == g_views.end()) return 0;
+    if (it->second.guestView) {
+        rottr_VirtualFree(addr, 0, ROTTR_MEM_RELEASE);
+    } else {
+        munmap(addr, it->second.size);
+    }
+    g_views.erase(it);
+    return 1;
+}
+extern "C" uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags,
+                                   uint64_t bytes, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)heap; (void)flags;
+    void* p = std::malloc(static_cast<size_t>(bytes));
+    return reinterpret_cast<uint64_t>(p);
+}
+extern "C" uint64_t host_HeapFree(uint64_t heap, uint64_t flags,
+                                  uint64_t mem, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)heap; (void)flags;
+    if (mem) std::free(reinterpret_cast<void*>(mem));
+    return 1;
+}
+extern "C" uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags,
+                                     uint64_t mem, uint64_t bytes,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)heap; (void)flags;
+    void* p = std::realloc(reinterpret_cast<void*>(mem),
+                           static_cast<size_t>(bytes));
+    return reinterpret_cast<uint64_t>(p);
+}
+extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    return reinterpret_cast<uint64_t>(static_cast<void*>(&g_heap));
+}
+// ---- Synchronization ----
+extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    return getSrwLock(lockPtr) ? 1 : 0;
+}
+extern "C" uint64_t host_AcquireSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_wrlock(&entry->native) != 0) return 0;
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    entry->exclusiveOwner = pthread_self();
+    entry->exclusiveHeld = true;
+    return 1;
+}
+extern "C" uint64_t host_AcquireSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_rdlock(&entry->native) != 0) return 0;
+    addSharedOwner(*entry, pthread_self());
+    return 1;
+}
+extern "C" uint64_t host_TryAcquireSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_trywrlock(&entry->native) != 0) return 0;
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    entry->exclusiveOwner = pthread_self();
+    entry->exclusiveHeld = true;
+    return 1;
+}
+extern "C" uint64_t host_TryAcquireSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || pthread_rwlock_tryrdlock(&entry->native) != 0) return 0;
+    addSharedOwner(*entry, pthread_self());
+    return 1;
+}
+extern "C" uint64_t host_ReleaseSRWLockExclusive(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (!entry->exclusiveHeld ||
+            !pthread_equal(entry->exclusiveOwner, pthread_self()))
+            return 0;
+        entry->exclusiveHeld = false;
+    }
+    return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
+}
+extern "C" uint64_t host_ReleaseSRWLockShared(
+        uint64_t lockPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    auto entry = getSrwLock(lockPtr);
+    if (!entry || !removeSharedOwner(*entry, pthread_self())) return 0;
+    return pthread_rwlock_unlock(&entry->native) == 0 ? 1 : 0;
+}
+extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
+                                                   uint64_t, uint64_t,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t) {
+    if (csPtr == 0) return 0;
+    auto entry = std::make_shared<CriticalSectionEntry>();
+    pthread_mutexattr_t attributes;
+    if (pthread_mutexattr_init(&attributes) != 0) return 0;
+    const int typeResult =
+            pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+    const int initResult = typeResult == 0
+            ? pthread_mutex_init(&entry->native, &attributes)
+            : typeResult;
+    pthread_mutexattr_destroy(&attributes);
+    if (initResult != 0) return 0;
+    entry->initialized = true;
+    std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+    if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) return 0;
+    return 1;
+}
+extern "C" uint64_t host_InitializeCriticalSectionAndSpinCount(
+        uint64_t csPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    return host_InitializeCriticalSection(csPtr, 0, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<CriticalSectionEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        auto it = g_criticalSections.find(csPtr);
+        if (it == g_criticalSections.end()) return 0;
+        entry = it->second;
+    }
+    if (pthread_mutex_trylock(&entry->native) != 0) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0) entry->owner = pthread_self();
+        ++entry->recursion;
+    }
+    return 1;
+}
+extern "C" uint64_t host_EnterCriticalSection(uint64_t csPtr, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t) {
+    std::shared_ptr<CriticalSectionEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        auto it = g_criticalSections.find(csPtr);
+        if (it == g_criticalSections.end()) return 0;
+        entry = it->second;
+    }
+    if (pthread_mutex_lock(&entry->native) != 0) return 0;
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0) entry->owner = pthread_self();
+        ++entry->recursion;
+    }
+    return 1;
+}
+extern "C" uint64_t host_LeaveCriticalSection(uint64_t csPtr, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t) {
+    std::shared_ptr<CriticalSectionEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        auto it = g_criticalSections.find(csPtr);
+        if (it == g_criticalSections.end()) return 0;
+        entry = it->second;
+    }
+    {
+        std::lock_guard<std::mutex> lock(entry->stateMutex);
+        if (entry->recursion == 0 ||
+            !pthread_equal(entry->owner, pthread_self()))
+            return 0;
+        if (--entry->recursion == 0) entry->owner = pthread_t{};
+    }
+    if (pthread_mutex_unlock(&entry->native) != 0) return 0;
+    return 1;
+}
+extern "C" uint64_t host_DeleteCriticalSection(uint64_t csPtr, uint64_t,
+                                               uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t) {
+    std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+    auto it = g_criticalSections.find(csPtr);
+    if (it == g_criticalSections.end()) return 0;
+    {
+        std::lock_guard<std::mutex> stateLock(it->second->stateMutex);
+        if (it->second->recursion != 0) return 0;
+    }
+    g_criticalSections.erase(it);
+    return 1;
+}
+extern "C" uint64_t host_InitializeConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    return getConditionVariable(conditionPtr) ? 1 : 0;
+}
+extern "C" uint64_t host_WakeConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition) return 0;
+    pthread_mutex_lock(&condition->mutex);
+    const int result = pthread_cond_signal(&condition->cond);
+    pthread_mutex_unlock(&condition->mutex);
+    return result == 0 ? 1 : 0;
+}
+extern "C" uint64_t host_WakeAllConditionVariable(
+        uint64_t conditionPtr, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition) return 0;
+    pthread_mutex_lock(&condition->mutex);
+    const int result = pthread_cond_broadcast(&condition->cond);
+    pthread_mutex_unlock(&condition->mutex);
+    return result == 0 ? 1 : 0;
+}
+extern "C" uint64_t host_SleepConditionVariableCS(
+        uint64_t conditionPtr, uint64_t csPtr, uint64_t timeout,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    auto condition = getConditionVariable(conditionPtr);
+    std::shared_ptr<CriticalSectionEntry> criticalSection;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        const auto it = g_criticalSections.find(csPtr);
+        if (it != g_criticalSections.end()) criticalSection = it->second;
+    }
+    if (!condition || !criticalSection) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    pthread_mutex_lock(&condition->mutex);
+    unsigned recursion = 0;
+    if (!releaseCriticalSectionForWait(criticalSection, recursion)) {
+        pthread_mutex_unlock(&condition->mutex);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool woke = waitCondition(condition, timeout);
+    pthread_mutex_unlock(&condition->mutex);
+    reacquireCriticalSectionAfterWait(criticalSection, recursion);
+    return woke ? 1 : 0;
+}
+extern "C" uint64_t host_SleepConditionVariableSRW(
+        uint64_t conditionPtr, uint64_t lockPtr, uint64_t timeout,
+        uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if ((flags & ~1ULL) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto condition = getConditionVariable(conditionPtr);
+    if (!condition || !getSrwLock(lockPtr)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool shared = (flags & 1U) != 0;
+    pthread_mutex_lock(&condition->mutex);
+    const uint64_t released = shared
+            ? host_ReleaseSRWLockShared(lockPtr, 0, 0, 0, 0, 0, 0, 0)
+            : host_ReleaseSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    if (!released) {
+        pthread_mutex_unlock(&condition->mutex);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const bool woke = waitCondition(condition, timeout);
+    pthread_mutex_unlock(&condition->mutex);
+    if (shared)
+        host_AcquireSRWLockShared(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    else
+        host_AcquireSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
+    return woke ? 1 : 0;
+}
+extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
+                                      uint64_t initialState, uint64_t name,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)sa; (void)name;
+    auto event = std::make_shared<EventEntry>();
+    event->manualReset = manualReset != 0;
+    event->signaled = initialState != 0;
+    if (pthread_mutex_init(&event->mutex, nullptr) != 0) return 0;
+    event->mutexInitialized = true;
+    if (pthread_cond_init(&event->cond, nullptr) != 0) return 0;
+    event->condInitialized = true;
+    const uint64_t h = allocHandle(2);
+    std::lock_guard<std::mutex> lock(g_eventsMutex);
+    g_events.emplace(h, std::move(event));
+    return h;
+}
+extern "C" uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
+                                      uint64_t initialState, uint64_t name,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (name != 0) {
+        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_CreateEventA(sa, manualReset, initialState, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CreateEventExW(uint64_t sa, uint64_t name,
+                                        uint64_t flags, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    constexpr uint64_t kManualReset = 0x1U;
+    constexpr uint64_t kInitialSet = 0x2U;
+    if ((flags & ~(kManualReset | kInitialSet)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return host_CreateEventW(sa, (flags & kManualReset) != 0,
+                             (flags & kInitialSet) != 0, name,
+                             0, 0, 0, 0);
+}
+extern "C" uint64_t host_SetEvent(uint64_t event, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<EventEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_events.find(event);
+        if (it == g_events.end()) return 0;
+        entry = it->second;
+    }
+    pthread_mutex_lock(&entry->mutex);
+    entry->signaled = true;
+    pthread_cond_broadcast(&entry->cond);
+    pthread_mutex_unlock(&entry->mutex);
+    return 1;
+}
+extern "C" uint64_t host_ResetEvent(uint64_t event, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    std::shared_ptr<EventEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_events.find(event);
+        if (it == g_events.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry = it->second;
+    }
+    pthread_mutex_lock(&entry->mutex);
+    entry->signaled = false;
+    pthread_mutex_unlock(&entry->mutex);
+    return 1;
+}
+extern "C" uint64_t host_WaitForSingleObject(uint64_t handle, uint64_t timeout,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kInfinite = 0xffffffffULL;
+    constexpr uint64_t kWaitTimeout = 0x102ULL;
+    constexpr uint64_t kWaitFailed = 0xffffffffULL;
+    const uint64_t startedNs = steadyNanoseconds();
+    const auto pauseBriefly = [] {
+        timespec pause{0, 10000000L};
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+    };
+    const auto timedOut = [timeout, startedNs] {
+        return timeout != kInfinite &&
+               (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
+    };
+    timespec deadline{};
+    if (timeout != 0 && timeout != kInfinite) {
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += static_cast<time_t>(timeout / 1000U);
+        deadline.tv_nsec += static_cast<long>((timeout % 1000U) * 1000000U);
+        if (deadline.tv_nsec >= 1000000000L) {
+            ++deadline.tv_sec;
+            deadline.tv_nsec -= 1000000000L;
+        }
+    }
+    // Try event first.
+    {
+        std::shared_ptr<EventEntry> entry;
+        {
+            std::lock_guard<std::mutex> lock(g_eventsMutex);
+            auto it = g_events.find(handle);
+            if (it != g_events.end()) entry = it->second;
+        }
+        if (entry) {
+            pthread_mutex_lock(&entry->mutex);
+            while (!entry->signaled) {
+                if (timeout == 0 || x64ExecutionStopRequested()) {
+                    pthread_mutex_unlock(&entry->mutex);
+                    return kWaitTimeout;
+                }
+                timespec wakeAt{};
+                clock_gettime(CLOCK_REALTIME, &wakeAt);
+                wakeAt.tv_nsec += 50000000L;
+                if (wakeAt.tv_nsec >= 1000000000L) {
+                    ++wakeAt.tv_sec;
+                    wakeAt.tv_nsec -= 1000000000L;
+                }
+                if (timeout != kInfinite &&
+                    (deadline.tv_sec < wakeAt.tv_sec ||
+                     (deadline.tv_sec == wakeAt.tv_sec &&
+                      deadline.tv_nsec < wakeAt.tv_nsec)))
+                    wakeAt = deadline;
+                const int waitResult =
+                        pthread_cond_timedwait(&entry->cond, &entry->mutex, &wakeAt);
+                if (waitResult == ETIMEDOUT) {
+                    if (x64ExecutionStopRequested() ||
+                        (timeout != kInfinite &&
+                         (deadline.tv_sec < wakeAt.tv_sec ||
+                          (deadline.tv_sec == wakeAt.tv_sec &&
+                           deadline.tv_nsec <= wakeAt.tv_nsec)))) {
+                        pthread_mutex_unlock(&entry->mutex);
+                        return kWaitTimeout;
+                    }
+                    continue;
+                }
+                if (waitResult != 0) {
+                    pthread_mutex_unlock(&entry->mutex);
+                    return kWaitFailed;
+                }
+            }
+            if (!entry->manualReset) entry->signaled = false;
+            pthread_mutex_unlock(&entry->mutex);
+            return 0; // WAIT_OBJECT_0
+        }
+    }
+    // Try mutex
+    {
+        std::shared_ptr<MutexEntry> entry;
+        {
+            std::lock_guard<std::mutex> lock(g_mutexesMutex);
+            auto it = g_mutexes.find(handle);
+            if (it != g_mutexes.end()) entry = it->second;
+        }
+        if (entry) {
+            int lockResult;
+            do {
+                lockResult = pthread_mutex_trylock(&entry->native);
+                if (lockResult != EBUSY) break;
+                if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
+                    return kWaitTimeout;
+                pauseBriefly();
+            } while (true);
+            if (lockResult == EBUSY || lockResult == ETIMEDOUT)
+                return kWaitTimeout;
+            if (lockResult != 0) return kWaitFailed;
+            {
+                std::lock_guard<std::mutex> lock(entry->stateMutex);
+                const pthread_t self = pthread_self();
+                if (entry->owned && pthread_equal(entry->owner, self)) {
+                    ++entry->recursion;
+                } else {
+                    entry->owned = true;
+                    entry->owner = self;
+                    entry->recursion = 1;
+                }
+            }
+            return 0; // WAIT_OBJECT_0
+        }
+    }
+    // Try semaphore
+    {
+        std::shared_ptr<SemEntry> entry;
+        {
+            std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+            auto it = g_semaphores.find(handle);
+            if (it != g_semaphores.end()) entry = it->second;
+        }
+        if (entry) {
+            for (;;) {
+                if (sem_trywait(&entry->sem) == 0) return 0;
+                if (errno != EAGAIN && errno != EINTR) return kWaitFailed;
+                if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
+                    return kWaitTimeout;
+                pauseBriefly();
+            }
+        }
+    }
+    // Try thread — join until it exits
+    {
+        pthread_t* t = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_threadsMutex);
+            auto it = g_threads.find(handle);
+            if (it != g_threads.end()) t = &it->second;
+        }
+        if (t) {
+            pthread_join(*t, nullptr);
+            std::lock_guard<std::mutex> lock(g_threadsMutex);
+            g_threads.erase(handle);
+            return 0; // WAIT_OBJECT_0
+        }
+    }
+    // File handle — always signaled
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        if (g_handles.count(handle)) return 0;
+    }
+    return kWaitFailed;
+}
+extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
+                                               uint64_t timeout,
+                                               uint64_t alertable,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    if (alertable != 0) {
+        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    return host_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
+                                      uint64_t name, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)sa; (void)name;
+    auto entry = std::make_shared<MutexEntry>();
+    pthread_mutexattr_t attributes;
+    if (pthread_mutexattr_init(&attributes) != 0) return 0;
+    const int typeResult =
+            pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+    const int initResult = typeResult == 0
+            ? pthread_mutex_init(&entry->native, &attributes)
+            : typeResult;
+    pthread_mutexattr_destroy(&attributes);
+    if (initResult != 0) return 0;
+    entry->initialized = true;
+    if (initialOwner != 0) {
+        if (pthread_mutex_lock(&entry->native) != 0) return 0;
+        entry->owner = pthread_self();
+        entry->recursion = 1;
+        entry->owned = true;
+    }
+    const uint64_t h = allocHandle(3);
+    std::lock_guard<std::mutex> lock(g_mutexesMutex);
+    g_mutexes.emplace(h, std::move(entry));
+    return h;
+}
+extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    std::shared_ptr<MutexEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_mutexesMutex);
+        auto it = g_mutexes.find(mutex);
+        if (it == g_mutexes.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry = it->second;
+    }
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    if (!entry->owned || !pthread_equal(entry->owner, pthread_self())) {
+        host_SetLastError(288, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    --entry->recursion;
+    if (entry->recursion == 0) entry->owned = false;
+    if (pthread_mutex_unlock(&entry->native) != 0) {
+        host_SetLastError(288, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+// ---- C7: TlsAlloc/TlsGetValue/TlsSetValue/TlsFree over TEB slots ----
+namespace {
+constexpr uint64_t kTebTlsSlotsOffset = 0x1480;     // 64 * 8 bytes
+constexpr uint64_t kTebTlsExpansionOffset = 0x1800;  // TlsExpansionSlots
+constexpr uint64_t kTebTlsBaseSlotCount = 64;
+
+uint64_t currentTebAddress() {
+    rottr_cpu* cpu = activeGuestCpu();
+    return cpu == nullptr ? 0 : cpu->gsBase;
+}
+
+// Resolves the guest address of a TEB TLS slot. For indices >= 64 the
+// per-thread expansion block is allocated on demand (allocateExpansion).
+bool tebSlotAddress(uint64_t teb, uint64_t index, bool allocateExpansion,
+                    uint64_t& outAddress) {
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr || teb == 0) return false;
+    if (index < kTebTlsBaseSlotCount) {
+        outAddress = teb + kTebTlsSlotsOffset + index * sizeof(uint64_t);
+        return true;
+    }
+    uint64_t expansion = 0;
+    if (rottr_guest_read(mem, teb + kTebTlsExpansionOffset, &expansion,
+                         sizeof(expansion)) != 0)
+        return false;
+    if (expansion == 0) {
+        if (!allocateExpansion) return false;
+        void* block = rottr_VirtualAlloc(
+                nullptr, kTebTlsBaseSlotCount * sizeof(uint64_t),
+                ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+        if (block == nullptr) return false;
+        expansion = reinterpret_cast<uint64_t>(block);
+        if (rottr_guest_write(mem, teb + kTebTlsExpansionOffset, &expansion,
+                              sizeof(expansion)) != 0)
+            return false;
+    }
+    outAddress = expansion + (index - kTebTlsBaseSlotCount) * sizeof(uint64_t);
+    return true;
+}
+}  // namespace
+
+std::mutex g_tlsAllocatedMutex;
+std::vector<uint8_t> g_tlsAllocated;
+
+extern "C" uint64_t host_TlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (currentTebAddress() == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    std::lock_guard<std::mutex> lock(g_tlsAllocatedMutex);
+    uint64_t index = 0;
+    for (; index < g_tlsAllocated.size(); ++index) {
+        if (g_tlsAllocated[index] == 0) {
+            g_tlsAllocated[index] = 1;
+            return index;
+        }
+    }
+    if (g_tlsAllocated.size() >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;
+    }
+    g_tlsAllocated.push_back(1);
+    return index;
+}
+extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    const uint64_t teb = currentTebAddress();
+    if (teb == 0 || index >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t address = 0;
+    if (!tebSlotAddress(teb, index, false, address)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t value = 0;
+    if (rottr_guest_read(rottr_guest_default_mem(), address, &value,
+                         sizeof(value)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return value;
+}
+extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    const uint64_t teb = currentTebAddress();
+    if (teb == 0 || index >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t address = 0;
+    if (!tebSlotAddress(teb, index, true, address)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (rottr_guest_write(rottr_guest_default_mem(), address, &value,
+                          sizeof(value)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (index >= 0xffffffffULL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_tlsAllocatedMutex);
+    if (index >= g_tlsAllocated.size() || g_tlsAllocated[index] == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_tlsAllocated[index] = 0;
+    return 1;
+}
+extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
+                                          uint64_t maxCount, uint64_t name,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    (void)sa; (void)name;
+    if (maxCount == 0 || initialCount > maxCount ||
+        maxCount > std::numeric_limits<unsigned>::max())
+        return 0;
+    auto entry = std::make_shared<SemEntry>();
+    if (sem_init(&entry->sem, 0, static_cast<unsigned>(initialCount)) != 0)
+        return 0;
+    entry->initialized = true;
+    entry->maxCount = static_cast<unsigned>(maxCount);
+    const uint64_t h = allocHandle(4);
+    std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+    g_semaphores.emplace(h, std::move(entry));
+    return h;
+}
+extern "C" uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
+                                          uint64_t prevCount, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    std::shared_ptr<SemEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+        auto it = g_semaphores.find(sem);
+        if (it == g_semaphores.end()) return 0;
+        entry = it->second;
+    }
+    if (count == 0 || count > entry->maxCount) return 0;
+    std::lock_guard<std::mutex> lock(entry->releaseMutex);
+    int currentCount = 0;
+    if (sem_getvalue(&entry->sem, &currentCount) != 0 ||
+        currentCount < 0 ||
+        static_cast<uint64_t>(currentCount) + count > entry->maxCount)
+        return 0;
+    if (prevCount != 0)
+        *reinterpret_cast<uint32_t*>(prevCount) =
+                static_cast<uint32_t>(currentCount);
+    for (uint64_t i = 0; i < count; ++i) {
+        if (sem_post(&entry->sem) != 0) return 0;
+    }
+    return 1;
+}
+// ---- Dummy heap object ----
+// (defined near top of file)
+// ---- Process exit ----
+std::atomic<bool> g_exitRequested{false};
+uint32_t g_exitCode = 0;
+extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    g_exitCode = static_cast<uint32_t>(exitCode);
+    g_exitRequested = true;
+    return 0;
+}
+// =====================================================================
+// Register host modules with their exports
+// =====================================================================
+namespace rottr {
+bool isExitRequested() { return g_exitRequested.load(); }
+uint32_t getExitCode() { return g_exitCode; }
+void setExitCode(uint32_t code) {
+    g_exitCode = code;
+    g_exitRequested = true;
+}
+void resetExitRequest() {
+    g_exitCode = 0;
+    g_exitRequested.store(false);
+}
+void registerRegistryHostModule();
+void registerWindowHostModule();
+void registerComHostModule();
+void registerNetHostModule();
+void registerSystemHostModule();
+// Provided by the Android-only graphics library (rottr_runtime). Weak so the
+// core (non-Android) build links without it.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak)) void registerD3dHostModules();
+__attribute__((weak)) void registerXInputHostModule();
+__attribute__((weak)) void registerXAudioHostModule();
+__attribute__((weak)) void registerWASAPIHostModules();
+__attribute__((weak)) void registerDirectSoundHostModule();
+#endif
+void registerHostModules() {
+    HostModule k32;
+    k32.name = "kernel32.dll";
+    k32.exportsByName = {
+        {"GetLastError", reinterpret_cast<uint64_t>(&host_GetLastError)},
+        {"SetLastError", reinterpret_cast<uint64_t>(&host_SetLastError)},
+        {"ExitProcess", reinterpret_cast<uint64_t>(&host_ExitProcess)},
+        {"GetTickCount", reinterpret_cast<uint64_t>(&host_GetTickCount)},
+        {"GetTickCount64", reinterpret_cast<uint64_t>(&host_GetTickCount64)},
+        {"QueryPerformanceCounter", reinterpret_cast<uint64_t>(&host_QueryPerformanceCounter)},
+        {"QueryPerformanceFrequency", reinterpret_cast<uint64_t>(&host_QueryPerformanceFrequency)},
+        {"Sleep", reinterpret_cast<uint64_t>(&host_Sleep)},
+        {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
+        {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
+        {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
+        {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
+        {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
+        {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
+        {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
+        {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
+        {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
+        {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
+        {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
+        {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
+        {"LoadLibraryA", reinterpret_cast<uint64_t>(&host_LoadLibraryA)},
+        {"LoadLibraryW", reinterpret_cast<uint64_t>(&host_LoadLibraryW)},
+        {"LoadLibraryExW", reinterpret_cast<uint64_t>(&host_LoadLibraryExW)},
+        {"LoadLibraryExA", reinterpret_cast<uint64_t>(&host_LoadLibraryExA)},
+        {"FreeLibrary", reinterpret_cast<uint64_t>(&host_FreeLibrary)},
+        {"GetModuleHandleExW", reinterpret_cast<uint64_t>(&host_GetModuleHandleExW)},
+        {"DisableThreadLibraryCalls", reinterpret_cast<uint64_t>(&host_DisableThreadLibraryCalls)},
+        {"AddDllDirectory", reinterpret_cast<uint64_t>(&host_AddDllDirectory)},
+        {"SetDllDirectoryW", reinterpret_cast<uint64_t>(&host_SetDllDirectoryW)},
+        {"SetDefaultDllDirectories", reinterpret_cast<uint64_t>(&host_SetDefaultDllDirectories)},
+        {"FindResourceA", reinterpret_cast<uint64_t>(&host_FindResourceA)},
+        {"FindResourceW", reinterpret_cast<uint64_t>(&host_FindResourceW)},
+        {"LoadResource", reinterpret_cast<uint64_t>(&host_LoadResource)},
+        {"LockResource", reinterpret_cast<uint64_t>(&host_LockResource)},
+        {"SizeofResource", reinterpret_cast<uint64_t>(&host_SizeofResource)},
+        {"LoadStringW", reinterpret_cast<uint64_t>(&host_LoadStringW)},
+        {"VirtualAlloc", reinterpret_cast<uint64_t>(&host_VirtualAlloc)},
+        {"VirtualFree", reinterpret_cast<uint64_t>(&host_VirtualFree)},
+        {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},
+        {"VirtualQuery", reinterpret_cast<uint64_t>(&host_VirtualQuery)},
+        {"CreateFileA", reinterpret_cast<uint64_t>(&host_CreateFileA)},
+        {"CreateFileW", reinterpret_cast<uint64_t>(&host_CreateFileW)},
+        {"DeleteFileA", reinterpret_cast<uint64_t>(&host_DeleteFileA)},
+        {"DeleteFileW", reinterpret_cast<uint64_t>(&host_DeleteFileW)},
+        {"CreateDirectoryW", reinterpret_cast<uint64_t>(&host_CreateDirectoryW)},
+        {"RemoveDirectoryW", reinterpret_cast<uint64_t>(&host_RemoveDirectoryW)},
+        {"GetFileAttributesW", reinterpret_cast<uint64_t>(&host_GetFileAttributesW)},
+        {"MultiByteToWideChar", reinterpret_cast<uint64_t>(&host_MultiByteToWideChar)},
+        {"WideCharToMultiByte", reinterpret_cast<uint64_t>(&host_WideCharToMultiByte)},
+        {"GetFileType", reinterpret_cast<uint64_t>(&host_GetFileType)},
+        {"GetFileSize", reinterpret_cast<uint64_t>(&host_GetFileSize)},
+        {"GetFileSizeEx", reinterpret_cast<uint64_t>(&host_GetFileSizeEx)},
+        {"ReadFile", reinterpret_cast<uint64_t>(&host_ReadFile)},
+        {"WriteFile", reinterpret_cast<uint64_t>(&host_WriteFile)},
+        {"FlushFileBuffers", reinterpret_cast<uint64_t>(&host_FlushFileBuffers)},
+        {"SetEndOfFile", reinterpret_cast<uint64_t>(&host_SetEndOfFile)},
+        {"CloseHandle", reinterpret_cast<uint64_t>(&host_CloseHandle)},
+        {"SetFilePointer", reinterpret_cast<uint64_t>(&host_SetFilePointer)},
+        {"SetFilePointerEx", reinterpret_cast<uint64_t>(&host_SetFilePointerEx)},
+        {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},
+        {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
+        {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
+        {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
+        {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
+        {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
+        {"MapViewOfFile", reinterpret_cast<uint64_t>(&host_MapViewOfFile)},
+        {"MapViewOfFileEx", reinterpret_cast<uint64_t>(&host_MapViewOfFileEx)},
+        {"FlushViewOfFile", reinterpret_cast<uint64_t>(&host_FlushViewOfFile)},
+        {"UnmapViewOfFile", reinterpret_cast<uint64_t>(&host_UnmapViewOfFile)},
+        {"HeapAlloc", reinterpret_cast<uint64_t>(&host_HeapAlloc)},
+        {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
+        {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
+        {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
+        {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
+        {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},
+        {"AcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_AcquireSRWLockShared)},
+        {"TryAcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockExclusive)},
+        {"TryAcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockShared)},
+        {"ReleaseSRWLockExclusive", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockExclusive)},
+        {"ReleaseSRWLockShared", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockShared)},
+        {"InitializeCriticalSection", reinterpret_cast<uint64_t>(&host_InitializeCriticalSection)},
+        {"InitializeCriticalSectionAndSpinCount", reinterpret_cast<uint64_t>(&host_InitializeCriticalSectionAndSpinCount)},
+        {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
+        {"TryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_TryEnterCriticalSection)},
+        {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
+        {"DeleteCriticalSection", reinterpret_cast<uint64_t>(&host_DeleteCriticalSection)},
+        {"InitializeConditionVariable", reinterpret_cast<uint64_t>(&host_InitializeConditionVariable)},
+        {"SleepConditionVariableCS", reinterpret_cast<uint64_t>(&host_SleepConditionVariableCS)},
+        {"SleepConditionVariableSRW", reinterpret_cast<uint64_t>(&host_SleepConditionVariableSRW)},
+        {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
+        {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
+        {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
+        {"CreateEventW", reinterpret_cast<uint64_t>(&host_CreateEventW)},
+        {"CreateEventExW", reinterpret_cast<uint64_t>(&host_CreateEventExW)},
+        {"SetEvent", reinterpret_cast<uint64_t>(&host_SetEvent)},
+        {"ResetEvent", reinterpret_cast<uint64_t>(&host_ResetEvent)},
+        {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
+        {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
+        {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
+        {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
+        {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
+        {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
+        {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
+        {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
+        {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
+        {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
+        {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
+        {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
+        {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},
+        {"ResetWriteWatch", reinterpret_cast<uint64_t>(&host_ResetWriteWatch)},
+        {"SetProcessWorkingSetSize", reinterpret_cast<uint64_t>(&host_SetProcessWorkingSetSize)},
+        {"GetLargePageMinimum", reinterpret_cast<uint64_t>(&host_GetLargePageMinimum)},
+        {"RaiseException", reinterpret_cast<uint64_t>(&host_RaiseException)},
+        {"AddVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_AddVectoredExceptionHandler)},
+        {"RemoveVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_RemoveVectoredExceptionHandler)},
+        {"SetUnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_SetUnhandledExceptionFilter)},
+        {"UnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_UnhandledExceptionFilter)},
+        {"RaiseFailFastException", reinterpret_cast<uint64_t>(&host_RaiseFailFastException)},
+    };
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(k32));
+    }
+    registerRegistryHostModule();
+    registerWindowHostModule();
+    registerUserHostModules();
+    registerExtraHostModules();
+    registerLocaleHostModule();
+#if defined(__GNUC__) || defined(__clang__)
+    if (registerD3dHostModules != nullptr) registerD3dHostModules();
+    if (registerXInputHostModule != nullptr) registerXInputHostModule();
+    if (registerXAudioHostModule != nullptr) registerXAudioHostModule();
+    if (registerWASAPIHostModules != nullptr) registerWASAPIHostModules();
+    if (registerDirectSoundHostModule != nullptr) registerDirectSoundHostModule();
+#endif
+    registerComHostModule();
+    registerNetHostModule();
+    registerSystemHostModule();
+    // ntdll.dll exports needed by guest CRT and system libraries.
+    {
+        HostModule ntdll;
+        ntdll.name = "ntdll.dll";
+        ntdll.exportsByName = {
+            {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
+            {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},
+            {"RtlVirtualUnwind", reinterpret_cast<uint64_t>(&host_RtlVirtualUnwind)},
+            {"RtlUnwindEx", reinterpret_cast<uint64_t>(&host_RtlUnwindEx)},
+            {"RtlAddFunctionTable", reinterpret_cast<uint64_t>(&host_RtlAddFunctionTable)},
+            {"RtlDeleteFunctionTable", reinterpret_cast<uint64_t>(&host_RtlDeleteFunctionTable)},
+            {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
+            {"RtlGetVersion", reinterpret_cast<uint64_t>(&host_RtlGetVersion)},
+            {"RtlInitUnicodeString", reinterpret_cast<uint64_t>(&host_RtlInitUnicodeString)},
+            {"RtlAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlAllocateHeap)},
+            {"RtlFreeHeap", reinterpret_cast<uint64_t>(&host_RtlFreeHeap)},
+            {"RtlReAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlReAllocateHeap)},
+            {"RtlSizeHeap", reinterpret_cast<uint64_t>(&host_RtlSizeHeap)},
+            {"RtlEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlEnterCriticalSection)},
+            {"RtlLeaveCriticalSection", reinterpret_cast<uint64_t>(&host_RtlLeaveCriticalSection)},
+            {"RtlTryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlTryEnterCriticalSection)},
+            {"RtlInitializeSListHead", reinterpret_cast<uint64_t>(&host_RtlInitializeSListHead)},
+            {"RtlInterlockedPushEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPushEntrySList)},
+            {"RtlInterlockedPopEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPopEntrySList)},
+            {"RtlFlushSList", reinterpret_cast<uint64_t>(&host_RtlFlushSList)},
+            {"NtQueryInformationProcess", reinterpret_cast<uint64_t>(&host_NtQueryInformationProcess)},
+            {"NtQueryInformationThread", reinterpret_cast<uint64_t>(&host_NtQueryInformationThread)},
+            {"NtQuerySystemInformation", reinterpret_cast<uint64_t>(&host_NtQuerySystemInformation)},
+            {"NtQueryVirtualMemory", reinterpret_cast<uint64_t>(&host_NtQueryVirtualMemory)},
+            {"NtDelayExecution", reinterpret_cast<uint64_t>(&host_NtDelayExecution)},
+            {"NtYieldExecution", reinterpret_cast<uint64_t>(&host_NtYieldExecution)},
+            {"NtContinue", reinterpret_cast<uint64_t>(&host_NtContinue)},
+            {"NtRaiseException", reinterpret_cast<uint64_t>(&host_NtRaiseException)},
+            {"NtTerminateProcess", reinterpret_cast<uint64_t>(&host_NtTerminateProcess)},
+            {"NtClose", reinterpret_cast<uint64_t>(&host_NtClose)},
+            {"NtWaitForSingleObject", reinterpret_cast<uint64_t>(&host_NtWaitForSingleObject)},
+            {"NtSetEvent", reinterpret_cast<uint64_t>(&host_NtSetEvent)},
+        };
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(ntdll));
+    }
+    // kernelbase.dll is an alias of kernel32 exports for guest modules that
+    // import from it directly.
+    {
+        HostModule kbase;
+        kbase.name = "kernelbase.dll";
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(kbase));
+    }
+    // Allocate guest call addresses for each host export so the IAT can
+    // point to them.
+    for (HostModule& mod : hostModules()) {
+        for (auto& kv : mod.exportsByName) {
+            uint64_t guestAddr = addHostCallProc(
+                reinterpret_cast<HostProc>(kv.second), mod.name, kv.first);
+            kv.second = guestAddr; // overwrite with guest call address
+        }
+        for (auto& kv : mod.exportsByOrdinal) {
+            uint64_t guestAddr = addHostCallProc(
+                reinterpret_cast<HostProc>(kv.second), mod.name,
+                "#" + std::to_string(kv.first));
+            kv.second = guestAddr;
+        }
+    }
+}
+// =====================================================================
+// ntdll.dll / kernelbase.dll host implementations
+// =====================================================================
+namespace rottr {
+extern "C" uint64_t host_RtlCaptureContext(uint64_t contextPtr, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || contextPtr == 0) return 0;
+    return captureGuestContext(*cpu, *memory, contextPtr) ? 1 : 0;
+}
+extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t controlPc,
+                                                uint64_t imageBasePtr,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlLookupFunctionEntry(*cpu, *memory, controlPc, imageBasePtr);
+}
+extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t imageBase,
+                                          uint64_t controlPc, uint64_t,
+                                          uint64_t contextRecord, uint64_t,
+                                          uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlVirtualUnwind(*cpu, *memory, imageBase, controlPc,
+                            contextRecord);
+}
+extern "C" uint64_t host_RtlUnwindEx(uint64_t targetFrame, uint64_t targetIp,
+                                     uint64_t exceptionRecord,
+                                     uint64_t contextRecord, uint64_t,
+                                     uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    return rtlUnwindEx(*cpu, *memory, targetFrame, targetIp, exceptionRecord,
+                       contextRecord);
+}
+extern "C" uint64_t host_RaiseException(uint64_t code, uint64_t flags,
+                                        uint64_t argc, uint64_t args,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    uint64_t info0 = 0;
+    uint64_t info1 = 0;
+    if (argc > 0 && args != 0)
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(args), &info0, sizeof(info0));
+    if (argc > 1 && args != 0)
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(args + 8), &info1,
+                         sizeof(info1));
+    raiseGuestException(*cpu, *memory, code, flags, cpu->rip, info0, info1);
+    return 0;
+}
+extern "C" uint64_t host_AddVectoredExceptionHandler(uint64_t first,
+                                                     uint64_t handler,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t) {
+    return addVectoredExceptionHandler(first, handler);
+}
+extern "C" uint64_t host_RemoveVectoredExceptionHandler(uint64_t handle,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t) {
+    return removeVectoredExceptionHandler(handle);
+}
+extern "C" uint64_t host_SetUnhandledExceptionFilter(uint64_t filter,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t) {
+    setUnhandledExceptionFilter(filter);
+    return 0;
+}
+extern "C" uint64_t host_UnhandledExceptionFilter(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 1;  // EXCEPTION_EXECUTE_HANDLER
+}
+extern "C" uint64_t host_RaiseFailFastException(uint64_t code, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    if (cpu == nullptr) return 0;
+    raiseFailFast(*cpu, code);
+    return 0;
+}
+extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_RtlDeleteFunctionTable(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_RtlCaptureStackBackTrace(uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return 0;
+}
+extern "C" uint64_t host_RtlGetVersion(uint64_t versionInfoPtr,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (versionInfoPtr == 0) return 0;
+    uint8_t* p = reinterpret_cast<uint8_t*>(versionInfoPtr);
+    uint32_t size = 96;
+    std::memcpy(p, &size, sizeof(size));
+    uint32_t major = 10;
+    std::memcpy(p + 4, &major, sizeof(major));
+    uint32_t minor = 0;
+    std::memcpy(p + 8, &minor, sizeof(minor));
+    uint32_t build = 19045;
+    std::memcpy(p + 12, &build, sizeof(build));
+    uint32_t platform = 2;
+    std::memcpy(p + 16, &platform, sizeof(platform));
+    return 0;
+}
+extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
+                                              uint64_t srcPtr,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    if (dstPtr == 0 || srcPtr == 0) return 0;
+    uint8_t* dst = reinterpret_cast<uint8_t*>(dstPtr);
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(srcPtr);
+    uint32_t length = 0;
+    while (src[length] != 0) ++length;
+    length = static_cast<uint32_t>(length * 2);
+    uint16_t len16 = static_cast<uint16_t>(length);
+    uint16_t max16 = static_cast<uint16_t>(length + 2);
+    std::memcpy(dst, &srcPtr, sizeof(srcPtr));
+    std::memcpy(dst + 2, &len16, sizeof(len16));
+    std::memcpy(dst + 4, &max16, sizeof(max16));
+    return 0;
+}
+// =====================================================================
+// More ntdll.dll / kernelbase.dll host implementations
+// =====================================================================
+namespace rottr {
+extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
+                                         uint64_t size, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (size == 0) return 0;
+    void* p = std::malloc(static_cast<size_t>(size));
+    if (!p) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    (void)flags;
+    return reinterpret_cast<uint64_t>(p);
+}
+extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t flags,
+                                     uint64_t ptr, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    if (ptr == 0) return 1;
+    std::free(reinterpret_cast<void*>(ptr));
+    (void)flags;
+    return 1;
+}
+extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t flags,
+                                           uint64_t ptr, uint64_t size,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    if (ptr == 0) return host_RtlAllocateHeap(0, flags, size, 0, 0, 0, 0, 0);
+    void* p = std::realloc(reinterpret_cast<void*>(ptr),
+                           static_cast<size_t>(size));
+    if (!p && size != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    (void)flags;
+    return reinterpret_cast<uint64_t>(p);
+}
+extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
+                                     uint64_t ptr, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    if (ptr == 0) return 0;
+    return static_cast<uint64_t>(std::malloc_usable_size
+        ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
+}
+extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_lock(m) != 0) return 0;
+    return 1;
+}
+extern "C" uint64_t host_RtlLeaveCriticalSection(uint64_t address,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_unlock(m) != 0) return 0;
+    return 1;
+}
+extern "C" uint64_t host_RtlTryEnterCriticalSection(uint64_t address,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t) {
+    if (address == 0) return 0;
+    pthread_mutex_t* m = reinterpret_cast<pthread_mutex_t*>(address);
+    if (pthread_mutex_trylock(m) == 0) return 1;
+    return 0;
+}
+extern "C" uint64_t host_RtlInitializeSListHead(uint64_t address,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t) {
+    if (address == 0) return 0;
+    uint8_t* head = reinterpret_cast<uint8_t*>(address);
+    std::memset(head, 0, 16);
+    return 1;
+}
+extern "C" uint64_t host_RtlInterlockedPushEntrySList(uint64_t headPtr,
+                                                      uint64_t entryPtr,
+                                                      uint64_t, uint64_t,
+                                                      uint64_t, uint64_t,
+                                                      uint64_t, uint64_t) {
+    if (headPtr == 0 || entryPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t next = *head;
+    *head = entryPtr;
+    return next;
+}
+extern "C" uint64_t host_RtlInterlockedPopEntrySList(uint64_t headPtr,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t) {
+    if (headPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t entry = *head;
+    return entry;
+}
+extern "C" uint64_t host_RtlFlushSList(uint64_t headPtr, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    if (headPtr == 0) return 0;
+    uint64_t* head = reinterpret_cast<uint64_t*>(headPtr);
+    uint64_t first = *head;
+    *head = 0;
+    return first;
+}
+// =====================================================================
+// Nt* system call implementations (part 1)
+// =====================================================================
+namespace rottr {
+extern "C" uint64_t host_NtQueryInformationProcess(uint64_t processHandle,
+                                                  uint64_t infoClass,
+                                                  uint64_t infoPtr,
+                                                  uint64_t infoSize,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    (void)processHandle; (void)infoClass;
+    return 0;
+}
+extern "C" uint64_t host_NtQueryInformationThread(uint64_t threadHandle,
+                                                 uint64_t infoClass,
+                                                 uint64_t infoPtr,
+                                                 uint64_t infoSize,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    (void)threadHandle; (void)infoClass;
+    return 0;
+}
+extern "C" uint64_t host_NtQuerySystemInformation(uint64_t infoClass,
+                                                  uint64_t infoPtr,
+                                                  uint64_t infoSize,
+                                                  uint64_t returnLen,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    if (infoPtr == 0 || infoSize == 0) return 0xC000000D;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(infoPtr);
+    std::memset(buf, 0, static_cast<size_t>(infoSize));
+    if (returnLen != 0) {
+        uint32_t len = 0;
+        std::memcpy(reinterpret_cast<uint8_t*>(returnLen), &len, sizeof(len));
+    }
+    (void)infoClass;
+    return 0;
+}
+extern "C" uint64_t host_NtDelayExecution(uint64_t alertable,
+                                          uint64_t delayPtr,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    if (delayPtr == 0) return 0xC000000D;
+    int64_t delay = 0;
+    std::memcpy(&delay, reinterpret_cast<const uint8_t*>(delayPtr),
+                sizeof(delay));
+    if (delay < 0) {
+        uint64_t ms = static_cast<uint64_t>(-delay) / 10000ULL;
+        host_Sleep(ms, 0, 0, 0, 0, 0, 0, 0);
+    }
+    (void)alertable;
+    return 0;
+}
+extern "C" uint64_t host_NtYieldExecution(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    sched_yield();
+    return 0;
+}
+// =====================================================================
+// Nt* system call implementations (part 2)
+// =====================================================================
+namespace rottr {
+extern "C" uint64_t host_NtContinue(uint64_t contextPtr, uint64_t alertable,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t) {
+    (void)alertable;
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || contextPtr == 0) return 0;
+    return continueGuestExecution(*cpu, *memory, contextPtr) ? 0 : 0xC0000005;
+}
+extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
+                                          uint64_t contextPtr,
+                                          uint64_t firstChance,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) return 0;
+    uint32_t code = 0;
+    uint64_t address = cpu->rip;
+    uint64_t info0 = 0;
+    if (exceptionRecordPtr != 0) {
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr), &code,
+                         sizeof(code));
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr + 0x10),
+                         &address, sizeof(address));
+        rottr_guest_read(rottr_guest_default_mem(),
+                         static_cast<uintptr_t>(exceptionRecordPtr + 0x20),
+                         &info0, sizeof(info0));
+    }
+    (void)firstChance;
+    raiseGuestException(*cpu, *memory, code, 0, address, info0, 0);
+    return 0;
+}
+extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,
+                                            uint64_t exitCode,
+                                            uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t) {
+    rottr::requestX64ExecutionStop();
+    rottr::setExitCode(static_cast<uint32_t>(exitCode));
+    (void)processHandle;
+    return 0;
+}
+extern "C" uint64_t host_NtClose(uint64_t handle, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    if (it->second.file) std::fclose(it->second.file);
+    if (it->second.safFd >= 0) ::close(it->second.safFd);
+    g_handles.erase(it);
+    return 0;
+}
+extern "C" uint64_t host_NtWaitForSingleObject(uint64_t handle,
+                                               uint64_t alertable,
+                                               uint64_t timeoutPtr,
+                                               uint64_t, uint64_t,
+                                               uint64_t, uint64_t,
+                                               uint64_t) {
+    (void)alertable;
+    int64_t timeoutMs = -1;
+    if (timeoutPtr != 0) {
+        int64_t timeout = 0;
+        std::memcpy(&timeout, reinterpret_cast<const uint8_t*>(timeoutPtr),
+                    sizeof(timeout));
+        if (timeout < 0) {
+            timeoutMs = static_cast<int64_t>(
+                static_cast<uint64_t>(-timeout) / 10000ULL);
+        } else {
+            timeoutMs = -1;
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    if (it->second.signaled) return 0;
+    return 0x102;
+}
+extern "C" uint64_t host_NtSetEvent(uint64_t handle, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return 0xC0000008;
+    it->second.signaled = true;
+    return 0;
+}
+// =====================================================================
+// C3: Virtual memory completeness
+// =====================================================================
+namespace rottr {
+extern "C" uint64_t host_VirtualLock(uint64_t address, uint64_t size,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t) {
+    // VirtualLock on Android: no-op success (pages cannot be locked into
+    // RAM, but Windows semantics treat the call as advisory).
+    (void)address; (void)size;
+    return 1;
+}
+extern "C" uint64_t host_VirtualUnlock(uint64_t address, uint64_t size,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t) {
+    // VirtualUnlock: no-op success.
+    (void)address; (void)size;
+    return 1;
+}
+extern "C" uint64_t host_GetWriteWatch(uint64_t flags, uint64_t address,
+                                       uint64_t size, uint64_t buffer,
+                                       uint64_t bufferSize, uint64_t countPtr,
+                                       uint64_t, uint64_t) {
+    rottr_guest_mem* memory = rottr_guest_default_mem();
+    uint8_t* countOut = nullptr;
+    uintptr_t guestBase = 0;
+    uintptr_t first = 0;
+    uintptr_t last = 0;
+    uint64_t pageCount = 0;
+    uint64_t dirtyPages = 0;
+    std::vector<uint8_t> bitmap;
+    std::vector<uint64_t> addresses;
+    if (memory == nullptr || countPtr == 0 || size == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 1;
+    }
+    if (!callbackMemoryRange(countPtr, sizeof(uint64_t), true, countOut)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOACCESS
+        return 1;
+    }
+    guestBase = reinterpret_cast<uintptr_t>(rottr_guest_base(memory));
+    if (address < guestBase || address - guestBase > rottr_guest_size(memory) ||
+        size > rottr_guest_size(memory) - (address - guestBase)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    pageCount = rottr_guest_size(memory) / ROTTR_GUEST_PAGE_SIZE;
+    bitmap.assign(static_cast<size_t>(pageCount), 0);
+    if (rottr_guest_get_write_bitmap(memory, bitmap.data(), bitmap.size()) < 0) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    first = (address - guestBase) / ROTTR_GUEST_PAGE_SIZE;
+    last = (address - guestBase + size - 1) / ROTTR_GUEST_PAGE_SIZE;
+    for (uintptr_t page = first; page <= last; ++page) {
+        if (page < bitmap.size() && bitmap[static_cast<size_t>(page)] != 0) {
+            ++dirtyPages;
+        }
+    }
+    if (buffer == 0 || bufferSize < sizeof(uint64_t)) {
+        std::memcpy(countOut, &dirtyPages, sizeof(dirtyPages));
+        return 0;
+    }
+    {
+        uint64_t capacity = 0;
+        std::memcpy(&capacity, countOut, sizeof(capacity));
+        uint8_t* output = nullptr;
+        if (!callbackMemoryRange(buffer, bufferSize, true, output)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        }
+        for (uintptr_t page = first; page <= last && addresses.size() < capacity; ++page) {
+            if (page < bitmap.size() && bitmap[static_cast<size_t>(page)] != 0) {
+                addresses.push_back(guestBase +
+                                    static_cast<uint64_t>(page) * ROTTR_GUEST_PAGE_SIZE);
+            }
+        }
+        if (!addresses.empty()) {
+            const size_t bytes = addresses.size() * sizeof(uint64_t);
+            if (bytes > static_cast<size_t>(bufferSize)) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 1;
+            }
+            std::memcpy(output, addresses.data(), bytes);
+        }
+        dirtyPages = static_cast<uint64_t>(addresses.size());
+        std::memcpy(countOut, &dirtyPages, sizeof(dirtyPages));
+    }
+    if (flags & 0x1ULL) { // WRITE_WATCH_FLAG_RESET
+        (void)rottr_guest_clear_write_range(memory, static_cast<uintptr_t>(address),
+                                            static_cast<size_t>(size));
+    }
+    return 0;
+}
+extern "C" uint64_t host_ResetWriteWatch(uint64_t address, uint64_t size,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    rottr_guest_mem* memory = rottr_guest_default_mem();
+    if (memory == nullptr) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOT_ENOUGH_MEMORY
+        return 1;
+    }
+    if (rottr_guest_clear_write_range(memory, static_cast<uintptr_t>(address),
+                                      static_cast<size_t>(size)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 1;
+    }
+    return 0;
+}
+extern "C" uint64_t host_NtQueryVirtualMemory(uint64_t, uint64_t address,
+                                             uint64_t informationClass,
+                                             uint64_t buffer, uint64_t length,
+                                             uint64_t returnLength,
+                                             uint64_t, uint64_t) {
+    rottr_mem_region_info info;
+    uint8_t* output = nullptr;
+    uint8_t* written = nullptr;
+    if (informationClass != 0 || buffer == 0 ||
+        static_cast<size_t>(length) < sizeof(info)) { // MemoryBasicInformation
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // STATUS_INVALID_PARAMETER
+        return 0xc000000dULL;
+    }
+    std::memset(&info, 0, sizeof(info));
+    rottr_VirtualQuery(reinterpret_cast<const void*>(address), &info, sizeof(info));
+    if (!callbackMemoryRange(buffer, sizeof(info), true, output)) {
+        return 0xc000000dULL;
+    }
+    std::memcpy(output, &info, sizeof(info));
+    if (returnLength != 0 && callbackMemoryRange(returnLength, sizeof(uint64_t), true, written)) {
+        const uint64_t size = sizeof(info);
+        std::memcpy(written, &size, sizeof(size));
+    }
+    return 0; // STATUS_SUCCESS
+}
+extern "C" uint64_t host_SetProcessWorkingSetSize(uint64_t process,
+                                                  uint64_t minSize,
+                                                  uint64_t maxSize,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t) {
+    // No-op success: Android does not expose working set controls.
+    (void)process; (void)minSize; (void)maxSize;
+    return 1;
+}
+extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    // Large pages are not supported on Android; return 0 as the documented
+    // failure code (GetLastError = ERROR_NOT_SUPPORTED = 50).
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+    return 0;
+}
+extern "C" uint64_t host_FreeEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0;
+}
+extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    std::string name;
+    if (namePtr != 0 && !copyGuestString(namePtr, name)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename, uint64_t nSize,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_FlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_FlsFree(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetACP(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1252;
+}
+extern "C" uint64_t host_GetOEMCP(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 437;
+}
+extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
+                                    uint64_t, uint64_t,
+                                    uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    if (codePage == 1252 || codePage == 437) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
+                                         uint64_t charCount, uint64_t flags,
+                                         uint64_t lpCharTypes, uint64_t,
+                                         uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
+                                        uint64_t lpSrcString, uint64_t cchSrc,
+                                        uint64_t lpDestBuf, uint64_t cchDest,
+                                        uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
+                                         uint64_t lpString1, uint64_t cchString1,
+                                         uint64_t lpString2, uint64_t cchString2,
+                                         uint64_t retFlags, uint64_t,
+                                         uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 2;
+}
+extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
+                                          uint64_t lpLocaleString, uint64_t cchLocaleFont,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    (void)locale;
+    std::string value;
+    switch (LCType) {
+        case 0x1000: value = "en-US"; break;          // LOCALE_NAME
+        case 0x1001: value = "English"; break;        // LOCALE_SENGLANGUAGE
+        case 0x1002: value = "United States"; break;  // LOCALE_SENGCOUNTRY
+        case 0x1003: value = "h:mm:ss tt"; break;     // LOCALE_STIMEFORMAT
+        case 0x1004: value = "MM/dd/yyyy"; break;     // LOCALE_SSHORTDATE
+        case 0x1005: value = "dddd, MMMM d, yyyy"; break; // LOCALE_SLONGDATE
+        case 0x1009: value = "1"; break;              // LOCALE_ICALENDARTYPE
+        case 0x100c: value = "0"; break;              // LOCALE_IFIRSTDAYOFWEEK
+        case 0x100d: value = "0"; break;              // LOCALE_IFIRSTWEEKOFYEAR
+        case 0x1010: value = "1"; break;              // LOCALE_INEGNUMBER
+        case 0x0001: value = "0x0409"; break;         // LOCALE_ILANGUAGE
+        case 0x0002: value = "English"; break;        // LOCALE_SLANGUAGE
+        case 0x0004: value = "English"; break;        // LOCALE_SNATIVELANGNAME
+        case 0x0006: value = "United States"; break;  // LOCALE_SCOUNTRY
+        case 0x000e: value = "."; break;              // LOCALE_SDECIMAL
+        case 0x000f: value = ","; break;              // LOCALE_STHOUSAND
+        case 0x0010: value = "3"; break;              // LOCALE_SGROUPING
+        case 0x0012: value = "1"; break;              // LOCALE_ILZERO
+        case 0x0014: value = "$"; break;              // LOCALE_SCURRENCY
+        case 0x0015: value = "$"; break;              // LOCALE_SINTLSYMBOL
+        case 0x0016: value = "."; break;              // LOCALE_SMONDECIMALSEP
+        case 0x001e: value = "h:mm:ss tt"; break;     // LOCALE_STIME
+        case 0x001f: value = "M/d/yyyy"; break;       // LOCALE_SSHORTDATE
+        case 0x0020: value = "dddd, MMMM d, yyyy"; break; // LOCALE_SLONGDATE
+        default: value.clear(); break;
+    }
+    const size_t count = value.size() + 1;  // include null terminator
+    if (cchLocaleFont == 0) return count;
+    if (lpLocaleString == 0 || cchLocaleFont < count) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> utf16;
+    utf16.reserve(count);
+    for (char c : value) utf16.push_back(static_cast<uint16_t>(c));
+    utf16.push_back(0);
+    uint8_t* destination = nullptr;
+    if (!guestRange(lpLocaleString, count * sizeof(uint16_t), true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(destination, utf16.data(), count * sizeof(uint16_t));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return count;
+}
+extern "C" uint64_t host_GetUserDefaultLCID(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0x0809;
+}
+extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0x0009;
+}
+extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t flags,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    if (lpLocaleEnumFunc != 0) {
+        // Call callback with empty string to signal end
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_IsValidLocale(uint64_t locale, uint64_t flags,
+                                        uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_IsValidCodePage(uint64_t codePage, uint64_t flags,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return (codePage == 1252 || codePage == 437 || codePage == 65001) ? 1 : 0;
+}
+extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
+                                          uint64_t dwMessageId, uint64_t dwLanguageId,
+                                          uint64_t lpBuffer, uint64_t nSize,
+                                          uint64_t vaList, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
+                                          uint64_t dwMessageId, uint64_t dwLanguageId,
+                                          uint64_t lpBuffer, uint64_t nSize,
+                                          uint64_t vaList, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t featureFlag,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t,
+                                                     uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMinorVersion,
+                                         uint64_t spMajorVersion, uint64_t spMinorVersion,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0x00000002;
+}
+extern "C" uint64_t host_GetVersionExW(uint64_t lpVersionInformation,
+                                        uint64_t, uint64_t,
+                                        uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    if (lpVersionInformation != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
+                                             uint64_t dwType,
+                                             uint64_t conditions,
+                                             uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
+                                                    uint64_t lpFileInformation,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t) {
+    if (lpFileInformation != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
+                                                   uint64_t lpFileName,
+                                                   uint64_t nFileNameLength,
+                                                   uint64_t, uint64_t) {
+    if (lpFileName != 0 && nFileNameLength != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return INVALID_FILE_ATTRIBUTES
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+    return 0xFFFFFFFF;
+}
+extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return INVALID_FILE_ATTRIBUTES
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+    return 0xFFFFFFFF;
+}
+
+extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Return current thread ID
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(pthread_self());
+}
+
+extern "C" uint64_t host_SuspendThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_ResumeThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_UCRTBASE_Init(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_CRT_LoadDLLs(uint64_t gameFolder, uint64_t commonRedist,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    // Simplified: return success
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_memcpy(uint64_t dst, uint64_t src, uint64_t count,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Host-accelerated memcpy
+    std::memcpy(reinterpret_cast<void*>(dst), reinterpret_cast<const void*>(src), static_cast<size_t>(count));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return count;
+}
+
+extern "C" uint64_t host_memset(uint64_t dst, uint64_t value, uint64_t count,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Host-accelerated memset
+    std::memset(reinterpret_cast<void*>(dst), static_cast<int>(value), static_cast<size_t>(count));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return count;
+}
+}  // namespace rottr

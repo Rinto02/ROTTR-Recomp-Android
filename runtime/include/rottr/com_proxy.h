@@ -1,0 +1,34 @@
+// F3: COM proxy runtime.
+//
+// A GuestComProxy lives in guest memory as { vtable*, hostObject*, refcount }.
+// Its vtable slots point at the per-method guest-callable trap thunks produced
+// by F2 (registered through addHostCallProc). A guest call traps, reaches
+// rottr_com_dispatch, which forwards to the real host (DXVK) object's vtable,
+// translating `this` and marshalling arguments. AddRef/Release/QueryInterface
+// forward to the host object and keep the proxy refcount in sync. Returned
+// interface pointers are wrapped in new proxies through a host->guest map so
+// the same host object always yields the same guest pointer.
+#pragma once
+
+#include <cstdint>
+
+namespace rottr {
+
+// Registers the per-method host call thunks and builds the per-interface vtable
+// templates. Idempotent; safe to call before any proxy is created.
+void com_proxy_init();
+
+// Creates a guest proxy for \p hostObj of interface \p ifaceId (a kIface_*).
+// Returns the guest proxy address, or 0 on failure.
+uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId);
+
+// Returns the host object behind a guest proxy, or nullptr.
+void* com_proxy_host_object(uint64_t guestProxy);
+
+// Strong dispatch (overrides the weak stub in com_dispatch_stub.cpp). Defined
+// only when the generated tables are compiled in (ROTTR_HAVE_COM_GEN).
+uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
+                            uint64_t r1, uint64_t r2, uint64_t r3, uint64_t r4,
+                            uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8);
+
+}  // namespace rottr

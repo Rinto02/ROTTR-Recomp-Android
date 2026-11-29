@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# F2: Guest COM thunk generator.
+#
+# Parses mingw-w64 d3d11*.h / dxgi*.h (and d3dcommon.h) for the C vtable blocks
+# `typedef struct <Name>Vtbl { ... } <Name>Vtbl;` and emits:
+#   * a metadata table: interface, method name, slot index, argument kinds
+#     (value / float / in-pointer / out-pointer / string / interface-in/out /
+#     array+count), and
+#   * one C++ thunk per method, `com_thunk_<iface>_<method>(thisPtr, r1..r8)`,
+#     that forwards the raw Win64 argument words to the host
+#     `rottr_com_dispatch(ifaceId, slot, thisPtr, r1..r8)`.
+#
+# The Win64->AAPCS64 register/stack marshalling and the nested-pointer fixups
+# live in the proxy runtime (F3); this generator produces the coverage tables
+# and the per-method entry points that the proxy installs into guest vtables.
+#
+# Usage:
+#   gen_com_thunks.py --headers-dir bin_input --out-dir build/generated \
+#       [--headers d3d11.h dxgi.h ...]
+#
+# The script is a no-op (emits empty tables) when no headers are found, so the
+# CMake configure step never fails on a checkout without the mingw headers.
+
+import argparse
+import os
+import re
+import sys
+
+# Argument kind codes (kept in sync with the C++ enum in the generated header).
+K_VALUE = 0
+K_FLOAT = 1
+K_IN = 2
+K_OUT = 3
+K_STRING = 4
+K_IFACE_IN = 5
+K_IFACE_OUT = 6
+K_ARRAY = 7
+
+DEFAULT_HEADERS = [
+    "d3d11.h", "d3d11_1.h", "d3d11_2.h", "d3d11_3.h", "d3d11_4.h",
+    "d3d11shader.h", "d3d11sdklayers.h", "d3dcommon.h",
+    "dxgi.h", "dxgi1_2.h", "dxgi1_3.h", "dxgi1_4.h", "dxgi1_5.h", "dxgi1_6.h",
+]
+
+VTBL_RE = re.compile(r"typedef\s+struct\s+(\w+)Vtbl\s*\{(.*?)\}\s*\1Vtbl\s*;", re.S)
+METHOD_RE = re.compile(
+    r"([A-Za-z_][\w\s\*]*?)\s*\(\s*STDMETHODCALLTYPE\s*\*\s*(\w+)\s*\)\s*\(([^;]*?)\)\s*;",
+    re.S)
+
+
+def split_args(argstr):
+    argstr = argstr.strip()
+    if not argstr or argstr == "void":
+        return []
+    out, depth, cur = [], 0, ""
+    for ch in argstr:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def classify(param):
+    p = param.strip()
+    if not p:
+        return K_VALUE
+    # Strip default value.
+    if "=" in p:
+        p = p.split("=", 1)[0].strip()
+    low = p.lower()
+    is_const = "const" in low
+    # String pointer types.
+    if any(t in p for t in ("LPCSTR", "LPCWSTR", "LPSTR", "LPWSTR", "char *", "char*", "WCHAR *", "WCHAR*")):
+        return K_STRING
+    # Interface pointer out: <Iface> **  or void **
+    if "**" in p:
+        return K_IFACE_OUT
+    # Generic out pointer (non-const single pointer to a struct).
+    if "*" in p:
+        if is_const:
+            # const T* -> in-pointer (REFIID/REFGUID arrive as pointers too).
+            return K_IN
+        # Non-const single pointer: out/in-out struct.
+        return K_OUT
+    # Plain value (int, float, enum, handle). Floats are rare in these APIs.
+    if "float" in low:
+        return K_FLOAT
+    return K_VALUE
+
+
+def parse_header(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    # Remove block comments to avoid matching commented-out methods.
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    result = []
+    for m in VTBL_RE.finditer(text):
+        iface = m.group(1)
+        body = m.group(2)
+        slot = 0
+        for mm in METHOD_RE.finditer(body):
+            name = mm.group(2)
+            args = split_args(mm.group(3))
+            kinds = [K_VALUE] + [classify(a) for a in args[1:]]  # args[0] is `This`
+            result.append((iface, name, slot, kinds))
+            slot += 1
+    return result
+
+
+def cident(name):
+    return re.sub(r"\W", "_", name)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--headers-dir", required=True)
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--headers", nargs="*", default=None)
+    args = ap.parse_args()
+
+    headers = args.headers if args.headers else DEFAULT_HEADERS
+    methods = []
+    seen = set()
+    for h in headers:
+        path = os.path.join(args.headers_dir, h)
+        if not os.path.exists(path):
+            continue
+        for iface, name, slot, kinds in parse_header(path):
+            key = (iface, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            methods.append((iface, name, slot, kinds))
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    write_header(args.out_dir, methods)
+    write_source(args.out_dir, methods)
+    print("gen_com_thunks: %d methods across %d interfaces"
+          % (len(methods), len({m[0] for m in methods})))
+
+
+def write_header(out_dir, methods):
+    ifaces = sorted({m[0] for m in methods})
+    lines = [
+        "// Generated by tools/gen_com_thunks.py. Do not edit.",
+        "#pragma once",
+        "#include <cstdint>",
+        "#include <cstddef>",
+        "",
+        "namespace rottr {",
+        "",
+        "enum ComArgKind : uint8_t {",
+        "  COM_ARG_VALUE = 0, COM_ARG_FLOAT = 1, COM_ARG_IN = 2,",
+        "  COM_ARG_OUT = 3, COM_ARG_STRING = 4, COM_ARG_IFACE_IN = 5,",
+        "  COM_ARG_IFACE_OUT = 6, COM_ARG_ARRAY = 7,",
+        "};",
+        "",
+        "struct ComMethodMeta {",
+        "  const char* iface;",
+        "  const char* name;",
+        "  uint32_t slot;",
+        "  uint8_t argCount;",
+        "  uint8_t argKinds[16];",
+        "};",
+        "",
+        "extern const ComMethodMeta kComMethodTable[];",
+        "extern const size_t kComMethodCount;",
+        "",
+        "typedef uint64_t (*ComThunkFn)(uint64_t, uint64_t, uint64_t, uint64_t,",
+        "                               uint64_t, uint64_t, uint64_t, uint64_t,",
+        "                               uint64_t);",
+        "extern const ComThunkFn kComThunkTable[];",
+        "",
+        "// Host dispatch implemented by the COM proxy runtime (F3).",
+        "uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot,",
+        "                            uint64_t thisPtr, uint64_t r1, uint64_t r2,",
+        "                            uint64_t r3, uint64_t r4, uint64_t r5,",
+        "                            uint64_t r6, uint64_t r7, uint64_t r8);",
+        "",
+        "}  // namespace rottr",
+        "",
+    ]
+    # Interface id enum.
+    lines.append("namespace rottr {")
+    lines.append("enum ComIfaceId : uint32_t {")
+    for i, iface in enumerate(ifaces):
+        lines.append("  kIface_%s = %d," % (cident(iface), i))
+    lines.append("};")
+    lines.append("")
+    lines.append("extern const char* const kComIfaceNames[];")
+    lines.append("extern const uint32_t kComIfaceCount;")
+    lines.append("}  // namespace rottr")
+    lines.append("")
+    with open(os.path.join(out_dir, "com_thunks_gen.h"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+
+def write_source(out_dir, methods):
+    lines = [
+        "// Generated by tools/gen_com_thunks.py. Do not edit.",
+        '#include "com_thunks_gen.h"',
+        "",
+        "namespace rottr {",
+        "",
+        "const ComMethodMeta kComMethodTable[] = {",
+    ]
+    for iface, name, slot, kinds in methods:
+        count = min(len(kinds), 16)
+        padded = list(kinds[:16]) + [K_VALUE] * (16 - count)
+        arr = ", ".join(str(k) for k in padded)
+        lines.append('  {"%s", "%s", %d, %d, {%s}},' % (
+            iface, name, slot, count, arr))
+    lines.append("};")
+    lines.append("")
+    lines.append("const size_t kComMethodCount = %d;" % len(methods))
+    lines.append("")
+    ifaces = sorted({m[0] for m in methods})
+    lines.append("const char* const kComIfaceNames[] = {")
+    for iface in ifaces:
+        lines.append('  "%s",' % iface)
+    lines.append("};")
+    lines.append("const uint32_t kComIfaceCount = %d;" % len(ifaces))
+    lines.append("")
+    # Per-method thunks.
+    for iface, name, slot, kinds in methods:
+        lines.append("extern \"C\" uint64_t com_thunk_%s_%s("
+                     % (cident(iface), cident(name)))
+        lines.append("    uint64_t thisPtr, uint64_t r1, uint64_t r2, uint64_t r3,")
+        lines.append("    uint64_t r4, uint64_t r5, uint64_t r6, uint64_t r7,")
+        lines.append("    uint64_t r8) {")
+        lines.append("  return rottr_com_dispatch(kIface_%s, %dU, thisPtr,"
+                     % (cident(iface), slot))
+        lines.append("                            r1, r2, r3, r4, r5, r6, r7, r8);")
+        lines.append("}")
+        lines.append("")
+    # Thunk pointer table (parallel to kComMethodTable).
+    lines.append("const ComThunkFn kComThunkTable[] = {")
+    for iface, name, slot, kinds in methods:
+        lines.append("  &com_thunk_%s_%s," % (cident(iface), cident(name)))
+    lines.append("};")
+    lines.append("")
+    lines.append("}  // namespace rottr")
+    lines.append("")
+    with open(os.path.join(out_dir, "com_thunks_gen.cpp"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main()

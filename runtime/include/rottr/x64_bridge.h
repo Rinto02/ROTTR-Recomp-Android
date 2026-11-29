@@ -1,0 +1,111 @@
+#pragma once
+
+#include "rottr/guest.h"
+#include "rottr/x64_runtime.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace rottr {
+
+// A host-implemented Windows API function.
+// Args follow Windows x64 convention: RCX, RDX, R8, R9, then stack.
+// Returns value in RAX.
+using HostProc = uint64_t (*)(uint64_t rcx, uint64_t rdx, uint64_t r8,
+                              uint64_t r9, uint64_t a5, uint64_t a6,
+                              uint64_t a7, uint64_t a8);
+
+struct HostModule {
+    std::string name;
+    std::unordered_map<std::string, uint64_t> exportsByName;
+    std::unordered_map<uint16_t, uint64_t> exportsByOrdinal;
+};
+
+struct ApiCallRecord {
+    uint64_t sequence = 0;
+    uint64_t threadId = 0;
+    std::string module;
+    std::string function;
+    std::array<uint64_t, 8> arguments{};
+    uint64_t result = 0;
+};
+
+struct ApiImportCount {
+    std::string module;
+    std::string function;
+    uint64_t calls = 0;
+};
+
+void registerHostModule(HostModule module);
+uint64_t resolveHostExport(const std::string& module, const std::string& name,
+                           uint16_t ordinal, bool byOrdinal);
+
+// Initialize host modules (Windows API implementations). Call once before
+// resolving imports.
+void registerHostModules();
+void ensureHostModulesRegistered();
+
+// Internal: access to host module registry (used by win32_host.cpp).
+std::mutex& hostModulesMutex();
+std::vector<HostModule>& hostModules();
+
+// Reserve a guest call address for a host function and record the mapping.
+// Returns the guest address that guest code should call.
+uint64_t addHostCallProc(HostProc proc, const std::string& module = {},
+                         const std::string& function = {});
+
+// Look up a host function pointer by guest call address.
+HostProc resolveHostCallProc(uint64_t guestAddr);
+std::vector<ApiCallRecord> recentApiCalls(size_t maximum = 64);
+std::vector<ApiImportCount> topApiImports(size_t maximum = 50);
+uint64_t droppedApiCallCount();
+void writeApiTraceSignalSafe(int fd);
+
+// Call a host function from guest context. Reads stack args from guest memory.
+// Returns the host function's return value (to be placed in guest RAX).
+bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
+                  const X64GuestMemory& memory, uint64_t& result);
+rottr_cpu* activeGuestCpu();
+const X64GuestMemory* activeGuestMemory();
+// Copies a bounded, null-terminated string from the active guest call's memory.
+bool copyGuestString(uint64_t address, std::string& value,
+                     size_t maximumLength = 4096);
+bool copyGuestWideString(uint64_t address, std::string& value,
+                         size_t maximumLength = 4096);
+
+// ---- Host-to-guest callbacks (step 30) ----
+// A guest function that host code can call.
+// Signature follows Windows x64 convention; host calls via the bridge.
+using GuestProc = uint64_t (*)(uint64_t rcx, uint64_t rdx, uint64_t r8,
+                               uint64_t r9);
+
+// Register a guest function address so host code can call it through the bridge.
+// Returns a host-side call handle (opaque cookie).
+uint64_t registerGuestCallback(uint64_t guestAddr);
+
+// Look up a guest function address by host call handle.
+uint64_t resolveGuestCallback(uint64_t handle);
+
+// Call a guest function from host context. Writes return value into guest RAX
+// and restores guest RIP to the return address. Returns false if the guest
+// faults or does not return cleanly.
+bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
+                   const X64GuestMemory& memory,
+                   uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9,
+                   uint64_t& outResult);
+
+// Process exit (step 31).
+bool isExitRequested();
+uint32_t getExitCode();
+void resetExitRequest();
+void setExitCode(uint32_t code);
+
+constexpr int kHostCallStackSlots = 8;
+
+}  // namespace rottr

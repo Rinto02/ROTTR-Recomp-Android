@@ -1,0 +1,56 @@
+#pragma once
+
+#include "rottr/guest.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+namespace rottr {
+
+enum class X64StopReason : uint8_t {
+    Halted, Returned, StopRequested, InstructionBudgetExceeded, InvalidMemory,
+    ReadOnlyMemory, UnsupportedInstruction, InvalidCpuState
+};
+
+// Longest legal x86-64 instruction.
+constexpr size_t kX64MaxInstructionBytes = 15;
+
+struct X64GuestMemory {
+    uint64_t base = 0;
+    uint8_t* data = nullptr;
+    size_t size = 0;
+    bool writable = false;
+    bool executable = false;
+};
+
+struct X64RunResult {
+    X64StopReason reason = X64StopReason::InvalidCpuState;
+    uint64_t instructionsExecuted = 0;
+    uint64_t faultAddress = 0;
+    std::string detail;
+};
+
+// Limited, bounds-checked x86-64 interpreter for controlled guest-code tests.
+// Unsupported encodings stop execution; they are never silently treated as NOPs.
+X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
+                               uint64_t instructionBudget);
+// Production execution entry used by guest callbacks. Selects ARM64 DBT on
+// AArch64 and the reference interpreter elsewhere.
+X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
+                           uint64_t instructionBudget);
+using X64HeartbeatCallback =
+        std::function<void(const rottr_cpu& cpu, uint64_t instructionsExecuted)>;
+void setX64HeartbeatCallback(X64HeartbeatCallback callback);
+void resetX64ExecutionStop();
+void requestX64ExecutionStop();
+bool x64ExecutionStopRequested();
+bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted);
+bool hasX64InstructionInterpreter();
+
+// A CPU interpreter alone is not a complete Windows x86-64 execution runtime.
+bool hasWindowsX64ExecutionBackend();
+std::string describeWindowsX64ExecutionBackend();
+
+}  // namespace rottr
