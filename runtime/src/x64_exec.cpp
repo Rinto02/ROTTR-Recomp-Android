@@ -1329,11 +1329,41 @@ Executor::Flow Executor::execCpuid() {
             a = kX64XsaveAvxSize;
             b = kX64XsaveAvxOffset;
         }
+    } else if (leaf == 4 && subleaf < 3) {
+        const uint32_t waysMinusOne = 7U;
+        b = (waysMinusOne << 22U) | 63U;
+        if (subleaf == 0) {
+            a = 1U | (1U << 5U) | (1U << 8U);  // L1 data, 32 KiB
+            c = 63U;
+        } else if (subleaf == 1) {
+            a = 2U | (1U << 5U) | (1U << 8U);  // L1 instruction, 32 KiB
+            c = 63U;
+        } else {
+            a = 3U | (2U << 5U) | (1U << 8U);  // L2 unified, 512 KiB
+            c = 1023U;
+        }
+    } else if (leaf == 0x1FU && subleaf < 2) {
+        a = 0;  // one logical processor at each topology level
+        b = 1;
+        c = (subleaf & 0xFFU) | ((subleaf == 0 ? 1U : 2U) << 8U);
+        d = 0;  // x2APIC ID 0
+    } else if (leaf >= 0x80000002U && leaf <= 0x80000004U) {
+        static constexpr char brand[48] = "ROTTR Recomp x86-64 Virtual CPU";
+        const size_t offset = static_cast<size_t>(leaf - 0x80000002U) * 16U;
+        std::memcpy(&a, brand + offset, 4);
+        std::memcpy(&b, brand + offset + 4U, 4);
+        std::memcpy(&c, brand + offset + 8U, 4);
+        std::memcpy(&d, brand + offset + 12U, 4);
     } else if (leaf == 0x80000000U) {
         a = kX64ExtendedMaxLeaf;
     } else if (leaf == 0x80000001U) {
         c = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Ecx);
         d = x64CpuidFeatureMask(leaf, 0, X64CpuidRegister::Edx);
+    } else if (leaf == 0x80000005U) {
+        c = 0x20080140U;  // 32 KiB, 8-way, 64-byte L1 data cache
+        d = 0x20080140U;  // 32 KiB, 8-way, 64-byte L1 instruction cache
+    } else if (leaf == 0x80000006U) {
+        c = 0x02006140U;  // 512 KiB, 8-way, 64-byte L2 cache
     }
     cpu_.gpr[0] = a;
     cpu_.gpr[3] = b;

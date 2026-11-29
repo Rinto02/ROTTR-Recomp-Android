@@ -62,8 +62,8 @@ constexpr uint32_t x64CpuidFeatureMask(uint32_t leaf, uint32_t subleaf,
 
 inline constexpr uint64_t kX64Xcr0SupportedMask =
     ROTTR_X64_XCR0_SUPPORTED_MASK;
-inline constexpr uint32_t kX64BasicMaxLeaf = 0xDU;
-inline constexpr uint32_t kX64ExtendedMaxLeaf = 0x80000001U;
+inline constexpr uint32_t kX64BasicMaxLeaf = 0x1FU;
+inline constexpr uint32_t kX64ExtendedMaxLeaf = 0x80000006U;
 inline constexpr uint32_t kX64XsaveHeaderOffset = 512U;
 inline constexpr uint32_t kX64XsaveAreaBaseSize = 576U;
 inline constexpr uint32_t kX64XsaveAvxOffset = 576U;

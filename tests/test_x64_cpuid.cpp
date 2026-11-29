@@ -53,7 +53,7 @@ bool cpuidLeaf0() {
                 "CPUID leaf 0 must execute"))
         return false;
     uint32_t maxLeaf = static_cast<uint32_t>(run.cpu.gpr[0]);
-    if (!expect(maxLeaf == 0xDU, "CPUID leaf 0 must report basic leaf 0xD"))
+    if (!expect(maxLeaf == 0x1FU, "CPUID leaf 0 must report basic leaf 0xD"))
         return false;
     if (!expect(vendorString(run.cpu) == "ROTTR-RECOMP",
                 "CPUID must report the runtime's own vendor string"))
@@ -112,6 +112,83 @@ bool cpuidXstateLeaves() {
     if (!expect(static_cast<uint32_t>(avx.cpu.gpr[0]) == 256U &&
                 static_cast<uint32_t>(avx.cpu.gpr[3]) == 576U,
                 "CPUID leaf 0xD subleaf 2 must report the AVX component layout"))
+        return false;
+    return true;
+}
+
+bool cpuidBrandString() {
+    char brand[49] = {};
+    for (uint32_t leaf = 0x80000002U; leaf <= 0x80000004U; ++leaf) {
+        Run run = runWith(leaf, 0, {0x0f, 0xa2, 0xf4});
+        const uint32_t registers[4] = {
+            static_cast<uint32_t>(run.cpu.gpr[0]),
+            static_cast<uint32_t>(run.cpu.gpr[3]),
+            static_cast<uint32_t>(run.cpu.gpr[1]),
+            static_cast<uint32_t>(run.cpu.gpr[2])
+        };
+        std::memcpy(brand + (leaf - 0x80000002U) * 16U,
+                    registers, sizeof(registers));
+    }
+    if (!expect(std::string(brand).find("ROTTR Recomp x86-64 Virtual CPU") == 0,
+                "extended CPUID brand leaves must return the guest brand string"))
+        return false;
+    return true;
+}
+
+bool cpuidDeterministicCaches() {
+    Run l1d = runWith(4, 0, {0x0f, 0xa2, 0xf4});
+    const uint32_t l1dEax = static_cast<uint32_t>(l1d.cpu.gpr[0]);
+    const uint32_t l1dEbx = static_cast<uint32_t>(l1d.cpu.gpr[3]);
+    if (!expect((l1dEax & 0x1FU) == 1U && ((l1dEax >> 5U) & 7U) == 1U,
+                "CPUID leaf 4 subleaf 0 must report L1 data cache")) return false;
+    if (!expect((l1dEbx & 0xFFFU) == 63U &&
+                (((l1dEbx >> 22U) & 0x3FFU) + 1U) == 8U &&
+                static_cast<uint32_t>(l1d.cpu.gpr[1]) + 1U == 64U,
+                "CPUID leaf 4 L1 data geometry must be 64-byte, 8-way, 64-set"))
+        return false;
+
+    Run l2 = runWith(4, 2, {0x0f, 0xa2, 0xf4});
+    if (!expect((static_cast<uint32_t>(l2.cpu.gpr[0]) & 0x1FU) == 3U &&
+                ((static_cast<uint32_t>(l2.cpu.gpr[0]) >> 5U) & 7U) == 2U &&
+                static_cast<uint32_t>(l2.cpu.gpr[1]) + 1U == 1024U,
+                "CPUID leaf 4 subleaf 2 must report the 512 KiB L2 cache"))
+        return false;
+    Run end = runWith(4, 3, {0x0f, 0xa2, 0xf4});
+    if (!expect(end.cpu.gpr[0] == 0 && end.cpu.gpr[1] == 0 &&
+                end.cpu.gpr[2] == 0 && end.cpu.gpr[3] == 0,
+                "CPUID leaf 4 must terminate after the implemented caches"))
+        return false;
+    return true;
+}
+
+bool cpuidTopology() {
+    Run smt = runWith(0x1FU, 0, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(smt.cpu.gpr[3]) == 1U &&
+                static_cast<uint32_t>(smt.cpu.gpr[1]) == 0x100U,
+                "CPUID topology subleaf 0 must report one SMT thread"))
+        return false;
+    Run core = runWith(0x1FU, 1, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(core.cpu.gpr[3]) == 1U &&
+                static_cast<uint32_t>(core.cpu.gpr[1]) == 0x201U,
+                "CPUID topology subleaf 1 must report one core"))
+        return false;
+    Run end = runWith(0x1FU, 2, {0x0f, 0xa2, 0xf4});
+    if (!expect(end.cpu.gpr[0] == 0 && end.cpu.gpr[1] == 0 &&
+                end.cpu.gpr[2] == 0 && end.cpu.gpr[3] == 0,
+                "CPUID topology must terminate after core level"))
+        return false;
+    return true;
+}
+
+bool cpuidExtendedCacheLeaves() {
+    Run l1 = runWith(0x80000005ULL, 0, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(l1.cpu.gpr[1]) == 0x20080140U &&
+                static_cast<uint32_t>(l1.cpu.gpr[2]) == 0x20080140U,
+                "extended CPUID leaf 5 must report 32 KiB L1 caches"))
+        return false;
+    Run l2 = runWith(0x80000006ULL, 0, {0x0f, 0xa2, 0xf4});
+    if (!expect(static_cast<uint32_t>(l2.cpu.gpr[1]) == 0x02006140U,
+                "extended CPUID leaf 6 must report 512 KiB L2 cache"))
         return false;
     return true;
 }
@@ -198,6 +275,10 @@ bool xgetbvSupported() {
 
 int main() {
     if (!cpuidLeaf0()) return 1;
+    if (!cpuidBrandString()) return 1;
+    if (!cpuidDeterministicCaches()) return 1;
+    if (!cpuidTopology()) return 1;
+    if (!cpuidExtendedCacheLeaves()) return 1;
     if (!cpuidLeaf1AdvertisesImplementedFeatures()) return 1;
     if (!cpuidLeaf7BmiAndAvx2()) return 1;
     if (!cpuidXstateLeaves()) return 1;
