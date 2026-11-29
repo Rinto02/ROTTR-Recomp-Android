@@ -1191,6 +1191,19 @@ Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint cou
 // cache is dropped; the translated code cache is retained because releasing it
 // mid-execution would crash the running guest.
 JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetDxvkShaderCachePath(
+        JNIEnv* env, jclass, jstring path) {
+    if (path == nullptr) return;
+    const char* utfPath = env->GetStringUTFChars(path, nullptr);
+    if (utfPath == nullptr) return;
+    if (setenv("DXVK_SHADER_CACHE_PATH", utfPath, 1) != 0)
+        LOGE("Could not set DXVK_SHADER_CACHE_PATH");
+    else
+        LOGI("DXVK shader cache path: %s", utfPath);
+    env->ReleaseStringUTFChars(path, utfPath);
+}
+
+JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level) {
     rottr::x64ThreadDecodeCache().releaseMemory();
     LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);
