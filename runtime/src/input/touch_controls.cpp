@@ -108,6 +108,14 @@ void touch_controls_init_layout(int width, int height) {
     g_layout.dpad.center_y = 0.20f;
     g_layout.dpad.size = 0.08f;
 
+    // Start all virtual axes at their neutral centers before the first touch.
+    g_layout.left_stick.current_x = g_layout.left_stick.center_x;
+    g_layout.left_stick.current_y = g_layout.left_stick.center_y;
+    g_layout.right_stick.current_x = g_layout.right_stick.center_x;
+    g_layout.right_stick.current_y = g_layout.right_stick.center_y;
+    g_layout.dpad.current_x = g_layout.dpad.center_x;
+    g_layout.dpad.current_y = g_layout.dpad.center_y;
+
     g_layout_initialized = true;
     LOGI("Touch control layout initialized: %dx%d", width, height);
 }
