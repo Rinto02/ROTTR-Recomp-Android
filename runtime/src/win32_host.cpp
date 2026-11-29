@@ -1960,15 +1960,8 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
         std::lock_guard<std::mutex> lock(g_semaphoresMutex);
         if (g_semaphores.erase(handle) == 0) return 0;
     }
-    // If this was a thread handle, detach the pthread if still running.
-    {
-        std::lock_guard<std::mutex> tlock(g_threadsMutex);
-        auto tit = g_threads.find(handle);
-        if (tit != g_threads.end()) {
-            pthread_detach(tit->second);
-            g_threads.erase(tit);
-        }
-    }
+    // Closing a Windows thread handle does not terminate the thread.
+    // Keep its pthread joinable and tracked until it is waited or the process exits.
     return 1; // TRUE
 }
 extern "C" uint64_t host_SetFilePointer(uint64_t handle, uint64_t distance,
@@ -3562,8 +3555,8 @@ extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
     (void)flags;
 
     if (ptr == 0) return 0;
-    return static_cast<uint64_t>(malloc_usable_size
-        ? malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
+    return static_cast<uint64_t>(
+            malloc_usable_size(reinterpret_cast<void*>(ptr)));
 }
 extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
                                                  uint64_t, uint64_t,
