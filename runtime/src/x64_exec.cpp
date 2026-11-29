@@ -422,6 +422,10 @@ private:
         return false;
     }
     bool unsupported() {
+        if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0)) {
+            exceptionHandled_ = true;
+            return false;
+        }
         stop_ = X64StopReason::UnsupportedInstruction;
         faultAddress_ = start_;
         return false;
@@ -2027,8 +2031,7 @@ Executor::Flow Executor::execShldShrd(bool shiftLeft) {
 }
 
 Executor::Flow Executor::execUd2() {
-    stop_ = X64StopReason::UnsupportedInstruction;
-    faultAddress_ = start_;
+    unsupported();
     return Flow::Fail;
 }
 
@@ -2631,6 +2634,11 @@ X64RunResult Executor::run(uint64_t budget) {
             const size_t length = readableBytesAt(start_);
             if (length != 0)
                 std::memcpy(raw, mem_.data + static_cast<size_t>(start_ - mem_.base), length);
+            if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0)) {
+                ++executed;
+                updateBootReportInstructionCount(executed);
+                continue;
+            }
             result.reason = X64StopReason::UnsupportedInstruction;
             result.faultAddress = start_;
             reportUnsupported(raw, length, nullptr);
