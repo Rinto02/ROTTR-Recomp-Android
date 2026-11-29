@@ -111,7 +111,7 @@ bool querySeedDword(uint64_t root, const char* keyPath,
            value == expected;
 }
 
-bool checkSeededValues() {
+bool checkSeededValues(const char* expectedMachineGuid) {
     std::string value;
     if (!querySeedString(kHkeyCurrentUser, "Software\\Valve\\Steam",
                          "SteamPath", value) ||
@@ -125,7 +125,8 @@ bool checkSeededValues() {
                          "SOFTWARE\\Microsoft\\Cryptography",
                          "MachineGuid", value) ||
         value.size() != 36 || value[8] != '-' || value[13] != '-' ||
-        value[18] != '-' || value[23] != '-')
+        value[18] != '-' || value[23] != '-' ||
+        (expectedMachineGuid != nullptr && value != expectedMachineGuid))
         return false;
     if (!querySeedString(kHkeyLocalMachine,
                          "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
@@ -144,9 +145,10 @@ bool checkSeededValues() {
     return true;
 }
 
-int child(const char* path, bool expectDeleted) {
+int child(const char* path, bool expectDeleted,
+          const char* expectedMachineGuid) {
     setenv("ROTTR_REGISTRY_FILE", path, 1);
-    if (!checkSeededValues()) return 20;
+    if (!checkSeededValues(expectedMachineGuid)) return 20;
     uint64_t key = 0;
     if (rottr::host_RegOpenKeyExA(kHkeyCurrentUser,
                                   reinterpret_cast<uint64_t>("Software\\ROTTR"),
@@ -181,13 +183,15 @@ int child(const char* path, bool expectDeleted) {
     return 0;
 }
 
-bool runChild(const char* executable, const char* mode, const char* path) {
+bool runChild(const char* executable, const char* mode, const char* path,
+              const char* expectedMachineGuid) {
     const pid_t pid = fork();
     if (pid < 0) return false;
     if (pid == 0) {
         char* const args[] = {const_cast<char*>(executable),
                               const_cast<char*>(mode),
-                              const_cast<char*>(path), nullptr};
+                              const_cast<char*>(path),
+                              const_cast<char*>(expectedMachineGuid), nullptr};
         execv(executable, args);
         _exit(127);
     }
@@ -204,11 +208,11 @@ bool runChild(const char* executable, const char* mode, const char* path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 3 && std::strcmp(argv[1], "--child") == 0) {
-        return child(argv[2], false);
+    if (argc == 4 && std::strcmp(argv[1], "--child") == 0) {
+        return child(argv[2], false, argv[3]);
     }
-    if (argc == 3 && std::strcmp(argv[1], "--check-deleted") == 0) {
-        return child(argv[2], true);
+    if (argc == 4 && std::strcmp(argv[1], "--check-deleted") == 0) {
+        return child(argv[2], true, argv[3]);
     }
 
     char path[512] = {};
@@ -327,6 +331,14 @@ int main(int argc, char** argv) {
                 "SHGetFolderPathA(CSIDL_APPDATA) must return a path"))
         return 1;
 
+    // Capture the generated identity so child processes can prove it persisted.
+    std::string machineGuid;
+    if (!expect(querySeedString(
+                    kHkeyLocalMachine, "SOFTWARE\\Microsoft\\Cryptography",
+                    "MachineGuid", machineGuid),
+                "MachineGuid must be seeded before restart"))
+        return 1;
+
     // ---- Persist and restart: a fresh child process reads the values ----
     if (!expect(rottr::host_RegFlushKey(key, 0, 0, 0, 0, 0, 0, 0) == kSuccess,
                 "RegFlushKey must succeed"))
@@ -337,12 +349,12 @@ int main(int argc, char** argv) {
     if (realpath(argv[0], executable) == nullptr) {
         std::snprintf(executable, sizeof(executable), "%s", argv[0]);
     }
-    if (!expect(runChild(executable, "--child", path),
+    if (!expect(runChild(executable, "--child", path, machineGuid.c_str()),
                 "fresh child process must read the persisted registry values"))
         return 1;
     // A second fresh process must observe the first child's deletion, proving
     // both writes and deletes survive restarts.
-    if (!expect(runChild(executable, "--check-deleted", path),
+    if (!expect(runChild(executable, "--check-deleted", path, machineGuid.c_str()),
                 "deletion must persist across the restart"))
         return 1;
 
