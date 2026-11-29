@@ -367,6 +367,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* commandLineWide = allocate_guest_region(state, kPageSize);
     void* commandLineAnsi = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
+    void* threadStartStub = allocate_guest_region(state, kPageSize);
     const size_t loaderDataSize = state.modules->pebLoaderDataSize();
     void* loaderData = loaderDataSize == 0 ? nullptr :
             allocate_guest_region(state, loaderDataSize);
@@ -374,7 +375,7 @@ std::string attempt_guest_startup(GuestImageState& state,
         tlsVector == nullptr || processParameters == nullptr ||
         imagePathWide == nullptr || commandLineWide == nullptr ||
         commandLineAnsi == nullptr || environment == nullptr ||
-        loaderData == nullptr) {
+        threadStartStub == nullptr || loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail =
                 "Could not allocate the guest stack, PEB/TEB, TLS vector, or loader data.";
@@ -506,10 +507,48 @@ std::string attempt_guest_startup(GuestImageState& state,
             guestBase,
             static_cast<uint8_t*>(rottr_guest_base(state.memory.get())),
             ROTTR_GUEST_DEFAULT_RANGE_SIZE, true, true};
+
+    // RtlUserThreadStart receives (entry point, PEB) in RCX/RDX. This small
+    // guest stub invokes the EXE entry, then routes its return value to
+    // kernel32!ExitProcess instead of returning into an absent caller.
+    rottr::ensureHostModulesRegistered();
+    const uint64_t exitProcessAddress = rottr::resolveHostExport(
+            "kernel32.dll", "ExitProcess", 0, false);
+    uint8_t threadStartCode[40] = {
+        0x48, 0x89, 0xC8,             // mov rax, rcx
+        0x48, 0x89, 0xD1,             // mov rcx, rdx
+        0x48, 0x83, 0xEC, 0x28,       // sub rsp, 0x28
+        0xFF, 0xD0,                   // call rax
+        0x48, 0x83, 0xC4, 0x28,       // add rsp, 0x28
+        0x48, 0x89, 0xC1,             // mov rcx, rax
+        0x48, 0xB8,                   // mov rax, ExitProcess
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0x48, 0x83, 0xEC, 0x28,       // sub rsp, 0x28
+        0xFF, 0xD0,                   // call rax
+        0x48, 0x83, 0xC4, 0x28,       // add rsp, 0x28
+        0xF4                          // hlt if ExitProcess returns
+    };
+    std::memcpy(threadStartCode + 21U, &exitProcessAddress,
+                sizeof(exitProcessAddress));
+    const uint64_t threadStartAddress =
+            reinterpret_cast<uintptr_t>(threadStartStub);
+    if (exitProcessAddress == 0 ||
+        rottr_guest_write(state.memory.get(), threadStartAddress,
+                          threadStartCode, sizeof(threadStartCode)) != 0 ||
+        rottr_guest_protect_pages(state.memory.get(),
+                                  static_cast<uintptr_t>(threadStartAddress),
+                                  kPageSize, ROTTR_MEM_READ | ROTTR_MEM_EXEC) != 0) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail = "Could not prepare the RtlUserThreadStart guest stub.";
+        return "Guest process startup failed: could not prepare RtlUserThreadStart.\\n";
+    }
+
     rottr_cpu cpu{};
     const uint64_t stackTop =
             reinterpret_cast<uintptr_t>(stack) + kStackSize - sizeof(uint64_t);
-    rottr_cpu_reset(&cpu, mainImage->entryPoint(), stackTop);
+    rottr_cpu_reset(&cpu, threadStartAddress, stackTop);
+    cpu.gpr[1] = mainImage->entryPoint();
+    cpu.gpr[2] = pebAddress;
     cpu.gsBase = tebAddress;
 
     rottr::resetExitRequest();
