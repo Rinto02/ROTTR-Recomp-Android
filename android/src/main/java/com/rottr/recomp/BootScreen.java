@@ -34,6 +34,30 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         surfaceView = new SurfaceView(activity);
         surfaceView.getHolder().addCallback(this);
         surfaceView.getHolder().setFixedSize(1280, 720);
+        surfaceView.setOnTouchListener((view, event) -> {
+            int action = event.getActionMasked();
+            int index = event.getActionIndex();
+            if (action == android.view.MotionEvent.ACTION_DOWN
+                    || action == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+                NativeBridge.touchDown(event.getPointerId(index),
+                        (int) event.getX(index), (int) event.getY(index));
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                for (int i = 0; i < event.getPointerCount(); ++i) {
+                    NativeBridge.touchMove(event.getPointerId(i),
+                            (int) event.getX(i), (int) event.getY(i));
+                }
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_POINTER_UP) {
+                NativeBridge.touchUp(event.getPointerId(index),
+                        (int) event.getX(index), (int) event.getY(index));
+            } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                for (int i = 0; i < event.getPointerCount(); ++i) {
+                    NativeBridge.touchUp(event.getPointerId(i),
+                            (int) event.getX(i), (int) event.getY(i));
+                }
+            }
+            return true;
+        });
         addView(surfaceView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         float density = getResources().getDisplayMetrics().density;
@@ -130,6 +154,7 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         LogUtils.i("ROTTR-Boot", "Surface " + width + "x" + height);
+        NativeBridge.initTouchControls(width, height);
         boolean running = NativeBridge.setSurface(holder.getSurface());
         vulkanLine = running ? "Vulkan presentation test running (ROTTR not rendering)"
                 : "Vulkan: failed to start (see the log in ROTTR-logs)";
