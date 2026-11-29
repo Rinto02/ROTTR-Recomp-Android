@@ -49,12 +49,12 @@ CPU execution, PE loading, Windows compatibility and graphics translation are se
 - [docs/BUILDING.md](docs/BUILDING.md) — native build and test commands.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — implementation and verification gates.
 
-No build or test was run as part of the latest documentation-only update. Do not treat authored test files as passing tests.
+This documentation update is code-only: no build, test, or on-device run was performed as part of it. Authored test files are not claimed as passing. The step-by-step status is tracked in [ROTTR_BOOT_PLAN.md](ROTTR_BOOT_PLAN.md) and summarised in [docs/BOOT_STATUS.md](docs/BOOT_STATUS.md).
 
 ## Repository rules
 
 - Keep active development on `main`; do not create unnecessary branches.
-- GitHub Actions must remain manual-only (`workflow_dispatch`); no push/PR automation.
+- CI is not configured in this repository; the only workflow file (`.gitlab/workflows/build-android.yml`) is currently removed in the working tree and must not be relied on until restored.
 - Do not commit game executables, proprietary assets, credentials or signing keys.
 - Preserve Steam/EOS ownership and DRM checks.
 - Mark work complete only when code is present, integrated as claimed, and relevant tests/device checks have actually passed.

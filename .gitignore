@@ -7,6 +7,7 @@ wineprefix/
 *.tiger
 *.apk
 *.log
+logs/
 bin_input/*
 !bin_input/README.md
 generated/

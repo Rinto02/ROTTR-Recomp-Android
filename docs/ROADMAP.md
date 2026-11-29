@@ -201,4 +201,4 @@ Required after first real frame/gameplay:
 - Link the exact implementation/test evidence where possible.
 - Do not mark a milestone complete because a stub, interface, test source or optional adapter exists.
 - Update this file when code or actual test/device evidence changes.
-- Keep active development on `main`; GitHub Actions remain manual-only.
+- Keep active development on `main`; CI is not configured in this repository (the only workflow file is currently removed in the working tree).
