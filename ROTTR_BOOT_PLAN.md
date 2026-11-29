@@ -1,3 +1,5 @@
+> **REFERENCE ONLY.** `ROTTR_CODING_PLAN.md` is the only task list. This document's status counts disagree with the code and must not be used to track work.
+
 # ROTTR Android: Non-Stop Boot Plan (code only)
 
 For: `PirateHunterZoro69/ROTTR-Recompiled-Android` · Written 28 Nov 2026

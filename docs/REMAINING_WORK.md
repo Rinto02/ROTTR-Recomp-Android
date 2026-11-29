@@ -1,3 +1,5 @@
+> **REFERENCE ONLY.** `ROTTR_CODING_PLAN.md` is the only task list. This document's status counts disagree with the code and must not be used to track work.
+
 # Remaining work (micro-step breakdown)
 
 NEXT: E1.1 guest-load game DLLs

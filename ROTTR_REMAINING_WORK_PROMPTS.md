@@ -1,3 +1,5 @@
+> **REFERENCE ONLY.** `ROTTR_CODING_PLAN.md` is the only task list. This document's status counts disagree with the code and must not be used to track work.
+
 # ROTTR: Remaining Work Prompts (breakdown + implementation)
 
 Written 29 Nov 2026 after reading the repo `Rinto02/ROTTR-Recomp-Android` and the ledger in `ROTTR_BOOT_PLAN.md`.

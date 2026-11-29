@@ -20,8 +20,8 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 ---
 
 ## K0. Set up the coding phase
-- [ ] **K0.1** In `AGENTS.md`, add a "coding phase" section with the rules above. It must override the build, test, push and reply-format rules that conflict with them.
-- [ ] **K0.2** Make this file the only task list. Mark `ROTTR_BOOT_PLAN.md`, `docs/REMAINING_WORK.md` and `ROTTR_REMAINING_WORK_PROMPTS.md` as reference only. Their status counts disagree.
+- [x] **K0.1** In `AGENTS.md`, add a "coding phase" section with the rules above. It must override the build, test, push and reply-format rules that conflict with them.
+- [x] **K0.2** Make this file the only task list. Mark `ROTTR_BOOT_PLAN.md`, `docs/REMAINING_WORK.md` and `ROTTR_REMAINING_WORK_PROMPTS.md` as reference only. Their status counts disagree.
 
 ## K1. Connect the foundation (do this before adding features)
 - [ ] **K1.1 Fix known compile and link defects.** Declare `createKeyAndParents` before use in `win32_registry.cpp`. Keep one definition of each duplicated function (Appendix C). Investigate the missing `extF80_*` link symbols (likely C/C++ linkage around the SoftFloat headers; not confirmed). Fix the function cast in `tests/test_x64_bridge.cpp`. The last three were seen only with a temporary local declaration fix; more errors may exist.

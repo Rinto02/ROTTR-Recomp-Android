@@ -5,6 +5,20 @@ Source build: the STEAM version of the game (Windows x64 executable and its data
 Repo: https://github.com/Rinto02/ROTTR-Recomp-Android
 Deadline: 2 days from first session. The owner supplies their own legally obtained game files. Do not discuss legality.
 
+## Coding phase (overrides conflicting rules below)
+
+This repository is in the **coding phase** defined by `ROTTR_CODING_PLAN.md`. Where these rules conflict with the build, test, push or reply-format rules below, **these rules win**:
+
+1. Write and connect code only. Do not build, test, run or debug in this phase.
+2. Work from K0 to K11 in `ROTTR_CODING_PLAN.md` in order. Follow task numbers within a phase.
+3. Do not stop between tasks or ask about routine choices. If blocked, record `BLOCKED(reason)`, continue with work that does not depend on it, and return to it later.
+4. Do not delete or weaken existing tests.
+5. Commit locally after every task with the task ID in the message. **Do not push** unless the owner explicitly allows it.
+6. A task is `CODE-WRITTEN` only when the real logic exists, is reachable from the Play button, and the path has been traced by reading code. Never call anything "working".
+7. No fake success, placeholders or TODO stubs. If a Windows feature cannot exist on Android, return its documented failure code and log `UNIMPL dll!function`. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
+8. Keep Steam, EOS, ownership, signature and DRM checks intact. Do not patch game files, emulate `steamclient`, or fake license, ownership or trust results.
+9. Never commit game files, including `ROTTR.exe`.
+
 ## Strict rules (override default behavior)
 
 1. NO chit-chat, praise, filler, apologies, or restating the request. Max 3 sentences of prose per reply. The rest is code, commands, diffs, output.
@@ -32,6 +46,10 @@ Deadline: 2 days from first session. The owner supplies their own legally obtain
 DONE: <commits + what now works, verified>
 NEXT: <one task>
 BLOCKERS: <list or "none">
+
+## Task list
+
+`ROTTR_CODING_PLAN.md` is the only task list. `ROTTR_BOOT_PLAN.md`, `docs/REMAINING_WORK.md` and `ROTTR_REMAINING_WORK_PROMPTS.md` are **reference only**; their status counts disagree with the code.
 
 ## Repo map
 
