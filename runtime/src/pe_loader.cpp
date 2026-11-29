@@ -788,12 +788,10 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
     std::vector<uint8_t> block;
     std::vector<size_t> entryOffsets;
     std::vector<size_t> nameOffsets;
-    std::vector<size_t> nameSizes;
     try {
         block.assign(requiredSize, 0);
         entryOffsets.reserve(images.size());
         nameOffsets.reserve(images.size());
-        nameSizes.reserve(images.size());
     } catch (const std::bad_alloc&) {
         return false;
     }
@@ -815,7 +813,6 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
         nextEntry += nameBytes;
         entryOffsets.push_back(entryOffset);
         nameOffsets.push_back(nameOffset);
-        nameSizes.push_back(nameBytes);
 
         const uint64_t imageBase = image->base();
         const uint64_t entryPoint = image->entryPoint();
@@ -866,8 +863,6 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
         }
         std::memcpy(block.data() + headOffset, &head, sizeof(head));
         for (size_t index = 0; index < order.size(); ++index) {
-            const uint64_t nodeAddress =
-                    entryAddress(order[index]) + linkOffset;
             const uint64_t next = index + 1U < order.size()
                     ? entryAddress(order[index + 1U]) + linkOffset
                     : headAddress;
@@ -880,7 +875,6 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
                     images.begin());
             std::memcpy(block.data() + entryOffsets[entryIndex] + linkOffset,
                         &links, sizeof(links));
-            (void)nodeAddress;
         }
     };
 
