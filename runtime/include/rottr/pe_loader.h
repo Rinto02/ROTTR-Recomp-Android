@@ -297,7 +297,6 @@ private:
     };
 
     static std::string normalize(const std::string& name);
-    static std::string resolveApiSetModule(const std::string& name);
     Module* findModuleEntry(const std::string& name);
     const Module* findModuleEntry(const std::string& name) const;
     bool resolveImportAtDepth(const PeImportRequest& request, uint64_t& address,
