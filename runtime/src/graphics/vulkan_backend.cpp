@@ -67,30 +67,19 @@ void VulkanBackend::loadPipelineCache(const std::string& path) {
     if (blob.empty()) return;
     VkPipelineCacheCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    info.initialSize = blob.size();
+    info.initialDataSize = blob.size();
     info.pInitialData = blob.data();
     VkPipelineCache loaded = VK_NULL_HANDLE;
     if (vkCreatePipelineCache(device_, &info, nullptr, &loaded) != VK_SUCCESS)
         return;
-    // Merge the loaded cache into the existing one.
-    std::vector<uint8_t> merged;
-    size_t sz = 0;
-    if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, nullptr) == VK_SUCCESS &&
-        sz > 0) {
-        merged.resize(sz);
-        vkGetPipelineCacheData(device_, pipelineCache_, &sz, merged.data());
+
+    if (pipelineCache_ == VK_NULL_HANDLE) {
+        pipelineCache_ = loaded;
+        return;
     }
-    merged.insert(merged.end(), blob.begin(), blob.end());
-    VkPipelineCacheCreateInfo mergeInfo{};
-    mergeInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    mergeInfo.initialSize = merged.size();
-    mergeInfo.pInitialData = merged.data();
-    VkPipelineCache cache = VK_NULL_HANDLE;
-    if (vkCreatePipelineCache(device_, &mergeInfo, nullptr, &cache) == VK_SUCCESS) {
-        vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
-        pipelineCache_ = cache;
-    }
+    const VkResult merged = vkMergePipelineCaches(device_, pipelineCache_, 1, &loaded);
     vkDestroyPipelineCache(device_, loaded, nullptr);
+    (void)merged;
 }
 void VulkanBackend::savePipelineCache(const std::string& path) {
     if (device_ == VK_NULL_HANDLE || pipelineCache_ == VK_NULL_HANDLE || path.empty())
@@ -103,8 +92,11 @@ void VulkanBackend::savePipelineCache(const std::string& path) {
         return;
     FILE* f = std::fopen(path.c_str(), "wb");
     if (f == nullptr) return;
-    std::fwrite(blob.data(), 1, blob.size(), f);
+    const size_t written = std::fwrite(blob.data(), 1, blob.size(), f);
+    const bool flushed = std::fflush(f) == 0;
     std::fclose(f);
+    (void)written;
+    (void)flushed;
 }
 bool VulkanBackend::valid() const {
     return physical_ != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE &&
