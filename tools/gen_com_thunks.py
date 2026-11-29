@@ -174,6 +174,11 @@ def write_header(out_dir, methods):
         "extern const ComMethodMeta kComMethodTable[];",
         "extern const size_t kComMethodCount;",
         "",
+        "typedef uint64_t (*ComThunkFn)(uint64_t, uint64_t, uint64_t, uint64_t,",
+        "                               uint64_t, uint64_t, uint64_t, uint64_t,",
+        "                               uint64_t);",
+        "extern const ComThunkFn kComThunkTable[];",
+        "",
         "// Host dispatch implemented by the COM proxy runtime (F3).",
         "uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot,",
         "                            uint64_t thisPtr, uint64_t r1, uint64_t r2,",
@@ -189,6 +194,9 @@ def write_header(out_dir, methods):
     for i, iface in enumerate(ifaces):
         lines.append("  kIface_%s = %d," % (cident(iface), i))
     lines.append("};")
+    lines.append("")
+    lines.append("extern const char* const kComIfaceNames[];")
+    lines.append("extern const uint32_t kComIfaceCount;")
     lines.append("}  // namespace rottr")
     lines.append("")
     with open(os.path.join(out_dir, "com_thunks_gen.h"), "w", encoding="utf-8") as f:
@@ -214,6 +222,13 @@ def write_source(out_dir, methods):
     lines.append("")
     lines.append("const size_t kComMethodCount = %d;" % len(methods))
     lines.append("")
+    ifaces = sorted({m[0] for m in methods})
+    lines.append("const char* const kComIfaceNames[] = {")
+    for iface in ifaces:
+        lines.append('  "%s",' % iface)
+    lines.append("};")
+    lines.append("const uint32_t kComIfaceCount = %d;" % len(ifaces))
+    lines.append("")
     # Per-method thunks.
     for iface, name, slot, kinds in methods:
         lines.append("extern \"C\" uint64_t com_thunk_%s_%s("
@@ -226,6 +241,12 @@ def write_source(out_dir, methods):
         lines.append("                            r1, r2, r3, r4, r5, r6, r7, r8);")
         lines.append("}")
         lines.append("")
+    # Thunk pointer table (parallel to kComMethodTable).
+    lines.append("const ComThunkFn kComThunkTable[] = {")
+    for iface, name, slot, kinds in methods:
+        lines.append("  &com_thunk_%s_%s," % (cident(iface), cident(name)))
+    lines.append("};")
+    lines.append("")
     lines.append("}  // namespace rottr")
     lines.append("")
     with open(os.path.join(out_dir, "com_thunks_gen.cpp"), "w", encoding="utf-8") as f:

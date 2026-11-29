@@ -108,12 +108,14 @@ if(ANDROID)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/video/video.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/performance.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
         ${COM_GEN_SRC}
     )
     target_include_directories(rottr_runtime PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/runtime/include ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
     if(COM_GEN_SRC)
         target_include_directories(rottr_runtime PRIVATE ${COM_GEN_DIR})
+        target_compile_definitions(rottr_runtime PRIVATE ROTTR_HAVE_COM_GEN=1)
     endif()
     target_link_libraries(rottr_runtime PUBLIC rottr_core)
 
