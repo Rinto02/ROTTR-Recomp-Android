@@ -59,10 +59,10 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | F4 | DONE-CODE | Host window table (rottr_register_host_window) for DXVK-mapped memory. |
 | F5 | PARTIAL | D3D11CreateDevice/AndSwapChain call DXVK and wrap returned device/context/swap-chain objects; CreateDXGIFactory/1/2 call DXVK and wrap the requested factory interface. MISSING: Android WSI swap-chain presentation and complete device/context method forwarding. |
 | F6 | PARTIAL | Code path calls DXVK D3D11CreateDeviceAndSwapChain, wraps IDXGISwapChain, and forwards COM Present through the AAPCS64 bridge. DXVK 3.2 Presenter recreates VkSurfaceKHR after surface loss; Android WSI resolves the current Java Surface and releases each old ANativeWindow reference when its VkSurfaceKHR is destroyed. Build/device Present proof remains missing. |
-| F7 | PARTIAL | Thunks cover all methods; dispatch handles ~12, rest E_FAIL. BC6H/BC7 decode return false. |
-| F8 | PARTIAL | VkPipelineCache load/save exist. MISSING: load-at-start/save-on-exit wiring, DXVK state cache, async compile worker pool. |
-| F9 | PARTIAL | No guest swapchain; rottr_dxgi_present weak no-op; no render-scale/letterbox; no surface destroy/recreate. |
-| F10 | PARTIAL | Diagnostic renderer (vulkan_renderer.cpp) still draws boot-stage blocks; no stop-when-guest-swapchain, no FPS/IPS overlay. |
+| F7 | DONE-CODE (tests not run) | D3D11 device/context COM calls now use the generated metadata-driven proxy directly to DXVK; the obsolete partial dispatcher and fabricated capability responses were removed. CPU fallback decodes BC6H UF16/SF16 and BC7 UNORM/SRGB via vendored bcdec 0.985; BC6H is clamped to RGBA8. |
+| F8 | PARTIAL | Vulkan pipeline cache load uses VkPipelineCacheCreateInfo::initialDataSize and vkMergePipelineCaches. MISSING: load-at-start/save-on-exit wiring, DXVK state cache integration, async compile worker pool. |
+| F9 | PARTIAL | DXVK Presenter surface-loss recreation and Android Java-Surface replacement are wired without restarting guest execution. MISSING: guest render-scale/letterbox and runtime device proof. |
+| F10 | PARTIAL | Diagnostic renderer stops after DXVK successfully creates the guest swapchain; DXVK HUD requests FPS/frametimes/submissions. MISSING: guest IPS overlay and device proof. |
 | G1 | PARTIAL | WASAPI COM vtables and a float32 ring exist. MISSING: Oboe is not linked or used by audio.cpp (which uses AAudio/OpenSL); no Oboe callback drains rottr_audio_pull or drives event buffers. |
 | G2 | PARTIAL | DirectSound and XAudio2 host modules exist. MISSING: XAudio2 SubmitSourceBuffer is a no-op, DirectSound Lock allocates scratch memory rather than feeding the audio ring, and neither path uses the required Oboe engine. |
 | G3 | PARTIAL | Android touch controls and XInput host modules exist. MISSING: input/touch state is not wired to rottr_xinput_set_state, so guest XInput state does not track touch or physical controllers. |
