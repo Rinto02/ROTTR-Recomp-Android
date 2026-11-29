@@ -283,7 +283,7 @@ Done when: heartbeat reports executor IPS.
 
 ---
 
-## RUNTIME (C5, C6, C12, C13, C14, D1-D4, E1-E2)
+## RUNTIME (C5, C6, C12, C13, C14, D1-D4, E1-E3)
 
 ### C5.1 path/file W variants + attributes
 Goal: GetFileAttributesExA/W, SetFileAttributesW, FindFirstFileW/ExW, FindNextFileW, CreateDirectoryA, RemoveDirectoryA, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW, GetFullPathNameA/W.
@@ -425,9 +425,39 @@ Goal: CreateProcess returns failure and logs HG-1 into the boot report.
 Files: runtime/src/win32_host.cpp, runtime/src/jni_bridge.cpp.
 Done when: CreateProcess fails with HG-1 logged.
 
+### E3.1 Optional hardware DLL no-device result
+Goal: preserve real openvr_api/stream_engine/Tobii DLL initialization and dependency resolution; report a clean optional-hardware-unavailable result without replacing the DLL or crashing when the real DLL reports no runtime/device.
+Files: runtime/src/pe_loader.cpp, runtime/src/jni_bridge.cpp, runtime/src/boot_report.cpp.
+Done when: absent optional modules are reported distinctly, present modules reach their own initialization result, and no synthetic success or replacement DLL is used.
+
 ---
 
-## GRAPHICS (F1-F10)
+## AUDIO / INPUT / VIDEO (G1-G5)
+
+### G1.1 WASAPI event buffers on Oboe
+Goal: connect the WASAPI float32 render ring to a real Oboe stream; implement SetEventHandle/GetBuffer/ReleaseBuffer event signaling and the shared WINMM path on the same output engine.
+Files: CMakeLists.txt, android/build.gradle, runtime/src/audio/audio.cpp, runtime/src/audio/wasapi_host.cpp.
+Done when: guest Initialize/Start/RenderBuffer calls produce audible output through Oboe and event-driven buffer completion is delivered.
+
+### G2.1 XAudio2 and DirectSound queue integration
+Goal: replace XAudio2 SubmitSourceBuffer no-op and DirectSound scratch-only Lock with queued PCM buffers, voice state/callbacks, volume/frequency control, and consumption by the G1 Oboe ring.
+Files: runtime/src/audio/xaudio_host.cpp, runtime/src/audio/dsound_host.cpp, runtime/src/audio/wasapi_host.cpp.
+Done when: guest XAudio2 voices and DirectSound buffers play queued samples through the same engine and report their real playback state.
+
+### G3.1 Wire Android input into guest XInput
+Goal: publish physical key/gamepad and on-screen touch-control state through rottr_xinput_set_state; preserve vibration through the Android hook and stop reporting a connected controller with stale state.
+Files: runtime/src/input/xinput_host.cpp, runtime/src/input/input.cpp, runtime/src/input/touch_controls.cpp, runtime/src/android_main.cpp.
+Done when: XInputGetState changes with touch and physical controller input and XInputSetState reaches Android vibration.
+
+### G4.1 Verify the real Bink guest path
+Goal: load the game's bink2w64.dll as an ordinary guest module, resolve its actual imports, and route its audio/video output through G1/G2 and normal D3D11 textures without Bink-specific replacement code.
+Files: runtime/src/pe_loader.cpp, runtime/src/jni_bridge.cpp, runtime/src/graphics/d3d11_host.cpp.
+Done when: the real BinkOpen/BinkDoFrame path runs on guest threads and submits decoded frames/audio without a host crash.
+
+### G5.1 Persistent Documents/AppData save overlay and export
+Goal: map Documents\Rise of the Tomb Raider\ and AppData writes to the app-private persistent overlay and expose an Android Settings action to export logs and saves.
+Files: runtime/src/saf_fs.cpp, runtime/src/win32_user.cpp, runtime/src/win32_registry.cpp, android/src/main/java/com/rottr/recomp/LauncherScreen.java.
+Done when: guest save/config files survive app restart and the user can export the resulting folder through Android's document picker.
 
 ### F1.1 DXVK fetched + default ON
 Goal: fetch DXVK source at configure time; ROTTR_BUILD_DXVK default ON for Android.
