@@ -9,6 +9,10 @@
 
 #include "../wsi_platform.h"
 
+#include <android/native_window.h>
+#include <mutex>
+#include <vector>
+
 namespace dxvk::wsi {
 
   /**
@@ -21,6 +25,8 @@ namespace dxvk::wsi {
    */
   class AndroidWsiDriver : public WsiDriver {
   public:
+    ~AndroidWsiDriver() override;
+
     // Platform
     virtual std::vector<const char *> getInstanceExtensions();
 
@@ -67,6 +73,16 @@ namespace dxvk::wsi {
             uint32_t         width,
             uint32_t         weight);
 
+    virtual void saveWindowState(
+            HWND             hWindow,
+            DxvkWindowState* pState,
+            bool             saveStyle);
+
+    virtual void restoreWindowState(
+            HWND             hWindow,
+            DxvkWindowState* pState,
+            bool             restoreCoordinates);
+
     virtual bool setWindowMode(
             HMONITOR         hMonitor,
             HWND             hWindow,
@@ -81,8 +97,7 @@ namespace dxvk::wsi {
 
     virtual bool leaveFullscreenMode(
             HWND             hWindow,
-            DxvkWindowState* pState,
-            bool             restoreCoordinates);
+            DxvkWindowState* pState);
 
     virtual bool restoreDisplayMode();
 
@@ -104,6 +119,12 @@ namespace dxvk::wsi {
             PFN_vkGetInstanceProcAddr pfnVkGetInstanceProcAddr,
             VkInstance          instance,
             VkSurfaceKHR*       pSurface);
+
+  private:
+    // Keep each acquired ANativeWindow alive until DXVK shuts down its WSI
+    // driver, which outlives the VkSurfaceKHR objects created from it.
+    std::mutex m_windowMutex;
+    std::vector<ANativeWindow*> m_surfaceWindows;
   };
 
 }
