@@ -3953,6 +3953,160 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B5.2a SSE4.1 blend/round/dp/ptest (PBLENDW/PBLENDVB/BLENDPS/BLENDPD/
+    // BLENDVPS/BLENDVPD/DPPS/DPPD/PTEST/ROUNDPS/ROUNDPD/ROUNDSS/ROUNDSD).
+    {
+        auto b52a = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_PBLENDW: return 0;
+                case ZYDIS_MNEMONIC_PBLENDVB: return 1;
+                case ZYDIS_MNEMONIC_BLENDPS: return 2;
+                case ZYDIS_MNEMONIC_BLENDPD: return 3;
+                case ZYDIS_MNEMONIC_BLENDVPS: return 4;
+                case ZYDIS_MNEMONIC_BLENDVPD: return 5;
+                case ZYDIS_MNEMONIC_DPPS: return 6;
+                case ZYDIS_MNEMONIC_DPPD: return 7;
+                case ZYDIS_MNEMONIC_PTEST: return 8;
+                case ZYDIS_MNEMONIC_ROUNDPS: return 9;
+                case ZYDIS_MNEMONIC_ROUNDPD: return 10;
+                case ZYDIS_MNEMONIC_ROUNDSS: return 11;
+                case ZYDIS_MNEMONIC_ROUNDSD: return 12;
+                default: return -1;
+            }
+        };
+        const int k = b52a(m);
+        if (k >= 0) {
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            if (k == 8) {  // PTEST
+                uint8_t andv = 0;
+                uint8_t andnv = 0;
+                for (int j = 0; j < 16; ++j) {
+                    andv |= static_cast<uint8_t>(dst[j] & srcb[j]);
+                    andnv |= static_cast<uint8_t>(~dst[j] & srcb[j]);
+                }
+                flags();
+                uint64_t& fl = cpu_.rflags;
+                fl &= ~((1ull << 6) | (1ull << 0));
+                if (andv == 0) fl |= (1ull << 6);
+                if (andnv == 0) fl |= (1ull << 0);
+                return Flow::Next;
+            }
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            if (k <= 5) {  // blends
+                if (k == 0) {  // PBLENDW
+                    Loc ploc;
+                    if (!locate(ops[2], ploc)) return Flow::Fail;
+                    const uint64_t imm = ploc.imm;
+                    for (int j = 0; j < 8; ++j) {
+                        if ((imm >> j) & 1u) memcpy(out + j * 2, srcb + j * 2, 2);
+                    }
+                } else if (k == 1) {  // PBLENDVB (mask xmm0)
+                    uint8_t mask[16];
+                    xmmRead(cpu_, 0, mask);
+                    for (int j = 0; j < 16; ++j)
+                        if (mask[j] & 0x80u) out[j] = srcb[j];
+                } else if (k == 2) {  // BLENDPS
+                    Loc ploc;
+                    if (!locate(ops[2], ploc)) return Flow::Fail;
+                    const uint64_t imm = ploc.imm;
+                    for (int j = 0; j < 4; ++j)
+                        if ((imm >> j) & 1u) memcpy(out + j * 4, srcb + j * 4, 4);
+                } else if (k == 3) {  // BLENDPD
+                    Loc ploc;
+                    if (!locate(ops[2], ploc)) return Flow::Fail;
+                    const uint64_t imm = ploc.imm;
+                    for (int j = 0; j < 2; ++j)
+                        if ((imm >> j) & 1u) memcpy(out + j * 8, srcb + j * 8, 8);
+                } else if (k == 4) {  // BLENDVPS
+                    uint8_t mask[16];
+                    xmmRead(cpu_, 0, mask);
+                    for (int j = 0; j < 4; ++j) {
+                        uint8_t top = mask[j * 4 + 3];
+                        if (top & 0x80u) memcpy(out + j * 4, srcb + j * 4, 4);
+                    }
+                } else {  // BLENDVPD
+                    uint8_t mask[16];
+                    xmmRead(cpu_, 0, mask);
+                    for (int j = 0; j < 2; ++j) {
+                        uint8_t top = mask[j * 8 + 7];
+                        if (top & 0x80u) memcpy(out + j * 8, srcb + j * 8, 8);
+                    }
+                }
+            } else if (k == 6 || k == 7) {  // DPPS/DPPD
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                if (k == 6) {
+                    float a[4];
+                    float b[4];
+                    memcpy(a, dst, 16);
+                    memcpy(b, srcb, 16);
+                    float sum = 0.0f;
+                    for (int j = 0; j < 4; ++j)
+                        if ((imm >> j) & 1u) sum += a[j] * b[j];
+                    for (int j = 0; j < 4; ++j) memcpy(out + j * 4, &sum, 4);
+                } else {
+                    double a[2];
+                    double b[2];
+                    memcpy(a, dst, 16);
+                    memcpy(b, srcb, 16);
+                    double sum = 0.0;
+                    for (int j = 0; j < 2; ++j)
+                        if ((imm >> j) & 1u) sum += a[j] * b[j];
+                    for (int j = 0; j < 2; ++j) memcpy(out + j * 8, &sum, 8);
+                }
+            } else {  // ROUNDPS/PD/SS/SD
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                const bool pd = (k == 10);
+                const bool scalar = (k >= 11);
+                const int lanes = scalar ? 1 : (pd ? 2 : 4);
+                int mode = FE_TONEAREST;
+                switch (imm & 3u) {
+                    case 0: mode = FE_TONEAREST; break;
+                    case 1: mode = FE_DOWNWARD; break;
+                    case 2: mode = FE_UPWARD; break;
+                    default: mode = FE_TOWARDZERO; break;
+                }
+                const int saved = std::fegetround();
+                std::fesetround(mode);
+                for (int j = 0; j < lanes; ++j) {
+                    if (pd) {
+                        double v = 0.0;
+                        memcpy(&v, srcb + j * 8, 8);
+                        double r = std::nearbyint(v);
+                        memcpy(out + j * 8, &r, 8);
+                    } else {
+                        float v = 0.0f;
+                        memcpy(&v, srcb + j * 4, 4);
+                        float r = std::nearbyintf(v);
+                        memcpy(out + j * 4, &r, 4);
+                    }
+                }
+                std::fesetround(saved);
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
