@@ -429,10 +429,22 @@ extern "C" uint64_t host_GetSaveFileNameW(uint64_t, uint64_t, uint64_t, uint64_t
 }
 
 // ===================== SHELL32 =====================
-extern "C" uint64_t host_SHGetFolderPathW(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t pathPtr, uint64_t, uint64_t,
-                                          uint64_t) {
-    writeWideString(pathPtr, widen("C:\\Documents"));
+extern "C" uint64_t host_SHGetFolderPathW(uint64_t, uint64_t csidl, uint64_t,
+                                          uint64_t, uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t) {
+    std::wstring path;
+    switch (csidl) {
+        case 0x0005: path = widen("C:\\Users\\Player\\Documents"); break;  // PERSONAL
+        case 0x001a: path = widen("C:\\Users\\Player\\AppData\\Roaming"); break;
+        case 0x001c: path = widen("C:\\Users\\Player\\AppData\\Local"); break;
+        case 0x0023: path = widen("C:\\ProgramData"); break;              // COMMON_APPDATA
+        case 0x0024: path = widen("C:\\Windows"); break;
+        case 0x0025: path = widen("C:\\Windows\\System32"); break;
+        case 0x0026: path = widen("C:\\Program Files"); break;
+        case 0x002a: path = widen("C:\\Program Files (x86)"); break;      // PROGRAM_FILESX86
+        default: path = widen("C:\\Documents"); break;
+    }
+    writeWideString(pathPtr, path);
     return 0;
 }
 extern "C" uint64_t host_SHGetKnownFolderPath(uint64_t, uint64_t, uint64_t,
