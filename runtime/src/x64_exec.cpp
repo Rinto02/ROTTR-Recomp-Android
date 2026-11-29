@@ -2930,7 +2930,7 @@ Executor::Flow Executor::execBmi(ZydisMnemonic m) {
         Loc dst, src;
         if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
         // immediate count in ops[2]
-        uint64_t count = (cur_.info.operand_count_visible >= 3) ? cur_.operands[2].imm.value : 1;
+        uint64_t count = (cur_.info.operand_count_visible >= 3) ? cur_.operands[2].imm.value.u : 1;
         uint64_t s = 0;
         if (!load(src, s)) return Flow::Fail;
         const size_t size = src.size;
