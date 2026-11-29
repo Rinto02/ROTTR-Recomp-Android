@@ -6,6 +6,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
+
+# F1: DXVK (native) is built from an untracked checkout (default bin_input).
+option(ROTTR_BUILD_DXVK "Build DXVK native for Android arm64 and link it in" OFF)
+set(DXVK_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/bin_input/dxvk source" CACHE PATH "DXVK source checkout")
 set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -31,6 +35,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/se_unwind.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/exception_dispatch.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/native_helpers.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_runtime.cpp
@@ -111,6 +116,14 @@ if(ANDROID)
     target_link_libraries(rottr_android PRIVATE rottr_runtime android log OpenSLES vulkan aaudio)
     target_compile_options(rottr_android PRIVATE -Wall -Wextra -Werror)
     set_target_properties(rottr_android PROPERTIES ANDROID_SO_UNDEFINED OFF)
+
+    # F1: build DXVK (native) for Android arm64 and link its D3D11/DXGI into the
+    # app. Opt-in; requires -DROTTR_BUILD_DXVK=ON and a DXVK checkout.
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/DxvkNative.cmake)
+    rottr_add_dxvk_native()
+    if(TARGET rottr_dxvk_d3d11)
+        target_link_libraries(rottr_android PRIVATE rottr_dxvk_d3d11 rottr_dxvk_dxgi)
+    endif()
     return()
 endif()
 
