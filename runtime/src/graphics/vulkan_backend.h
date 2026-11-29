@@ -4,6 +4,7 @@
 #include <vulkan/vulkan.h>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -42,6 +43,12 @@ public:
     bool bindIndexBuffer(uint64_t handle, IndexFormat format, uint32_t offset) override;
     bool draw(uint32_t, uint32_t, uint32_t, uint32_t) override;
     bool drawIndexed(uint32_t, uint32_t, int32_t, uint32_t) override;
+
+    // F8: pipeline cache persistence. Loads a previously saved cache blob into
+    // the VkPipelineCache (merging with any existing entries) and writes the
+    // current cache back to disk. Both are best-effort and never fail the run.
+    void loadPipelineCache(const std::string& path);
+    void savePipelineCache(const std::string& path);
 
 private:
     struct Allocation {

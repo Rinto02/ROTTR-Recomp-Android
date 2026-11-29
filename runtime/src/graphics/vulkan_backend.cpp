@@ -2,6 +2,8 @@
 #include "graphics/dxgi_vk_format.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -51,6 +53,58 @@ VulkanBackend::~VulkanBackend() {
     allocations_.clear();
     if (pipelineCache_ != VK_NULL_HANDLE) vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
     if (pool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, pool_, nullptr);
+}
+void VulkanBackend::loadPipelineCache(const std::string& path) {
+    if (device_ == VK_NULL_HANDLE || path.empty()) return;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return;
+    std::vector<uint8_t> blob;
+    uint8_t buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+        blob.insert(blob.end(), buf, buf + n);
+    std::fclose(f);
+    if (blob.empty()) return;
+    VkPipelineCacheCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    info.initialSize = blob.size();
+    info.pInitialData = blob.data();
+    VkPipelineCache loaded = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(device_, &info, nullptr, &loaded) != VK_SUCCESS)
+        return;
+    // Merge the loaded cache into the existing one.
+    std::vector<uint8_t> merged;
+    size_t sz = 0;
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, nullptr) == VK_SUCCESS &&
+        sz > 0) {
+        merged.resize(sz);
+        vkGetPipelineCacheData(device_, pipelineCache_, &sz, merged.data());
+    }
+    merged.insert(merged.end(), blob.begin(), blob.end());
+    VkPipelineCacheCreateInfo mergeInfo{};
+    mergeInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    mergeInfo.initialSize = merged.size();
+    mergeInfo.pInitialData = merged.data();
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(device_, &mergeInfo, nullptr, &cache) == VK_SUCCESS) {
+        vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
+        pipelineCache_ = cache;
+    }
+    vkDestroyPipelineCache(device_, loaded, nullptr);
+}
+void VulkanBackend::savePipelineCache(const std::string& path) {
+    if (device_ == VK_NULL_HANDLE || pipelineCache_ == VK_NULL_HANDLE || path.empty())
+        return;
+    size_t sz = 0;
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, nullptr) != VK_SUCCESS || sz == 0)
+        return;
+    std::vector<uint8_t> blob(sz);
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, blob.data()) != VK_SUCCESS)
+        return;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (f == nullptr) return;
+    std::fwrite(blob.data(), 1, blob.size(), f);
+    std::fclose(f);
 }
 bool VulkanBackend::valid() const {
     return physical_ != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE &&
@@ -420,7 +474,13 @@ VkPipeline VulkanBackend::createGraphicsPipeline(const VkGraphicsPipelineCreateI
     }
     if (!hasVertex || !hasFragment) return VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(device_, pipelineCache_, 1U, &createInfo, nullptr, &pipeline) != VK_SUCCESS)
+    const auto t0 = std::chrono::steady_clock::now();
+    const VkResult cr = vkCreateGraphicsPipelines(device_, pipelineCache_, 1U, &createInfo, nullptr, &pipeline);
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::fprintf(stderr, "[rottr.vk] pipeline compile %.2f ms (cache %s)\n", ms,
+                 pipelineCache_ != VK_NULL_HANDLE ? "on" : "off");
+    if (cr != VK_SUCCESS)
         return VK_NULL_HANDLE;
     try { pipelines_.push_back(pipeline); }
     catch (...) { vkDestroyPipeline(device_, pipeline, nullptr); return VK_NULL_HANDLE; }
