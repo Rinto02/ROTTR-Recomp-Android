@@ -21,7 +21,8 @@ int main() {
     const uint64_t actualWide = rottr::host_GetCommandLineW(0, 0, 0, 0, 0, 0, 0, 0);
     if (actualAnsi != reinterpret_cast<uintptr_t>(ansi) ||
         actualWide != reinterpret_cast<uintptr_t>(wide) ||
-        std::strcmp(reinterpret_cast<const char*>(actualAnsi), ansi) != 0) {
+        std::strcmp(reinterpret_cast<const char*>(actualAnsi), ansi) != 0 ||
+        std::memcmp(reinterpret_cast<const void*>(actualWide), wide, sizeof(wide)) != 0) {
         std::fprintf(stderr, "GetCommandLineA/W did not return the process buffers\n");
         return 1;
     }
