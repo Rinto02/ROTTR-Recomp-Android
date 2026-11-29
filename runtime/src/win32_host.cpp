@@ -110,6 +110,66 @@ extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlLookupFunctionEntry(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlVirtualUnwind(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlUnwindEx(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlAddFunctionTable(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlDeleteFunctionTable(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlCaptureStackBackTrace(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlGetVersion(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlInitUnicodeString(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlLeaveCriticalSection(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlTryEnterCriticalSection(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlInitializeSListHead(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlInterlockedPushEntrySList(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlInterlockedPopEntrySList(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RtlFlushSList(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtQueryInformationProcess(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtQueryInformationThread(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtQuerySystemInformation(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtDelayExecution(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtYieldExecution(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtContinue(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtRaiseException(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtTerminateProcess(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtClose(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtWaitForSingleObject(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_NtSetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
 struct EventEntry;
 struct MutexEntry;
 struct SemEntry;
@@ -3503,7 +3563,7 @@ extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
 
     if (ptr == 0) return 0;
     return static_cast<uint64_t>(malloc_usable_size
-        ? std::malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
+        ? malloc_usable_size(reinterpret_cast<void*>(ptr)) : 0);
 }
 extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
                                                  uint64_t, uint64_t,
