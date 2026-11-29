@@ -17,7 +17,7 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 | Windows API / NT compatibility | Host export modules with tested API subsets | Partial; dynamically required APIs and exact Windows semantics are incomplete |
 | DLL/dependency loading | `PeModuleRegistry` resolves host exports and maps available imported DLL files from Android's selected folder | Partial; missing dependencies/imports remain trapped, and guest dynamic loading is not integrated |
 | Vulkan Android presentation | Native surface/swapchain diagnostic renderer | Foundation present; diagnostic output, not game rendering |
-| D3D11-to-Vulkan | `runtime/src/graphics/d3d11_device.*`, `runtime/src/graphics/vulkan_backend.*` | Project primitives are partial; DXVK Native selected, not integrated |
+| D3D11-to-Vulkan | DXVK Native v3.2 pin, Android WSI patch, guest COM proxy and D3D11/DXGI entry points | Integration source is present; Android build, guest Present and real game draws remain unverified |
 | Vulkan resources and commands | `runtime/src/graphics/vulkan_backend.*` | Partial backend primitives; not connected to game calls |
 | DXBC handling | Project parser; DXVK Native's `dxbc-spirv` candidate | Parser present; DXVK compiler path not integrated |
 | Actual ROTTR draw stream/frame | No guest game runtime or connected game command stream | Not achieved |
