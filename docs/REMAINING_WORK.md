@@ -619,7 +619,7 @@ Done when: the pinned DXVK WSI registry selects Android, its driver implements t
 ### F6.1.2 DXVK guest swapchain Present path — PARTIAL
 Goal: ensure the guest-created DXGI swapchain is created by DXVK on the Android surface and Present submits to that swapchain.
 Files: runtime/src/graphics/d3d11_host.cpp, runtime/src/com_proxy.cpp, runtime/src/jni_bridge.cpp.
-Missing: confirm the active Play path creates the guest swapchain through the DXVK factory, preserve the native surface for the full VkSurfaceKHR lifetime, and handle surface loss/recreation without stopping guest execution.
+Code present: D3D11CreateDeviceAndSwapChain calls DXVK and wraps the returned IDXGISwapChain; the generic COM proxy forwards IDXGISwapChain::Present to the DXVK vtable through the AAPCS64 bridge. The Android WSI acquires and retains each ANativeWindow used to create a VkSurfaceKHR. Missing: build/device proof that this path is reached and presents frames, plus surface loss/recreation without stopping guest execution.
 Done when: a guest IDXGISwapChain::Present reaches DXVK and queues presentation to the active Android Vulkan surface.
 
 ### F7.1 forward every device/context method to DXVK
