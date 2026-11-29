@@ -294,7 +294,8 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "dpps", "dppd", "ptest", "roundps", "roundpd", "roundss", "roundsd",
         "extractps", "insertps", "pextrb", "pextrw", "pextrd", "pextrq",
         "pinsrb", "pinsrw", "pinsrd", "pinsrq", "pmuldq", "pminsb", "pminsd",
-        "pmaxsb", "pmaxsd", "pmpsadbw", "phminposuw", "protb", "protw", "protd", "protq"
+        "pmaxsb", "pmaxsd", "pmpsadbw", "phminposuw", "protb", "protw", "protd", "protq",
+        "crc32", "pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();

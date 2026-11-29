@@ -4340,6 +4340,136 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B5.3 SSE4.2 (CRC32, PCMPESTRI/PCMPESTRM/PCMPISTRI/PCMPISTRM).
+    if (m == ZYDIS_MNEMONIC_CRC32) {
+        Loc dl;
+        if (!locate(ops[0], dl)) return Flow::Fail;
+        Loc sl;
+        if (!locate(ops[1], sl)) return Flow::Fail;
+        uint64_t src = 0;
+        if (!load(sl, src)) return Flow::Fail;
+        const int esz = static_cast<int>(sl.size);
+        auto crc8 = [](uint32_t crc, uint8_t b) -> uint32_t {
+            crc ^= b;
+            for (int i = 0; i < 8; ++i)
+                crc = (crc >> 1) ^ (0x82F63B78u & static_cast<uint32_t>(-static_cast<int32_t>(crc & 1u)));
+            return crc;
+        };
+        if (dl.size >= 8) {
+            uint64_t c = 0;
+            if (!load(dl, c)) return Flow::Fail;
+            for (int i = 0; i < esz; ++i) {
+                c ^= static_cast<uint64_t>(static_cast<uint8_t>(src >> (i * 8)));
+                for (int b = 0; b < 8; ++b)
+                    c = (c >> 1) ^ (0x82F63B78ull & static_cast<uint64_t>(-static_cast<int64_t>(c & 1u)));
+            }
+            if (!store(dl, c)) return Flow::Fail;
+        } else {
+            uint32_t crc = 0;
+            if (!load(dl, crc)) return Flow::Fail;
+            crc = static_cast<uint32_t>(crc & 0xFFFFFFFFu);
+            for (int i = 0; i < esz; ++i)
+                crc = crc8(crc, static_cast<uint8_t>(src >> (i * 8)));
+            if (!store(dl, static_cast<uint64_t>(crc))) return Flow::Fail;
+        }
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPESTRM ||
+        m == ZYDIS_MNEMONIC_PCMPISTRI || m == ZYDIS_MNEMONIC_PCMPISTRM) {
+        uint8_t a[16];
+        uint8_t b[16];
+        if (!loadXmm(0, a)) return Flow::Fail;
+        if (!loadXmm(1, b)) return Flow::Fail;
+        Loc ploc;
+        if (!locate(ops[2], ploc)) return Flow::Fail;
+        const uint64_t imm = ploc.imm;
+        const bool words = (imm & 1u) != 0;
+        const bool explicitLen = (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPESTRM);
+        const bool indexForm = (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPISTRI);
+        const int esz = words ? 2 : 1;
+        const int n = 16 / esz;
+        const int mode = (imm >> 2) & 3u;
+        const int polarity = (imm >> 4) & 3u;
+        int lenA = n;
+        int lenB = n;
+        if (explicitLen) {
+            uint64_t la = 0;
+            uint64_t lb = 0;
+            if (!readReg(ZYDIS_REGISTER_EAX, la)) return Flow::Fail;
+            if (!readReg(ZYDIS_REGISTER_EDX, lb)) return Flow::Fail;
+            if (!words) { la = static_cast<uint32_t>(la); lb = static_cast<uint32_t>(lb); }
+            else { la = static_cast<uint16_t>(la); lb = static_cast<uint16_t>(lb); }
+            lenA = static_cast<int>(la < static_cast<uint64_t>(n) ? la : static_cast<uint64_t>(n));
+            lenB = static_cast<int>(lb < static_cast<uint64_t>(n) ? lb : static_cast<uint64_t>(n));
+        } else {
+            lenA = n;
+            lenB = n;
+            for (int i = 0; i < n; ++i) {
+                if (a[i * esz] == 0) { lenA = i; break; }
+                if (b[i * esz] == 0) { lenB = i; break; }
+            }
+        }
+        uint16_t mask = 0;
+        auto elemEq = [&](int i) -> bool {
+            if (mode == 0) return memcmp(a + i * esz, b + i * esz, esz) == 0;
+            if (mode == 1) {
+                // ranges: a[i] in [b[2i], b[2i+1]] OR b[i] in [a...]
+                return false;
+            }
+            if (mode == 2) return memcmp(a + i * esz, b + i * esz, esz) == 0;
+            return false;
+        };
+        for (int i = 0; i < n; ++i) {
+            bool eq = false;
+            if (mode == 0 || mode == 2) {
+                if (i < lenA && i < lenB) eq = elemEq(i);
+            } else {
+                // ranges (mode 1/3): check a[i] within b[2i]..b[2i+1]
+                if (i < lenA && (2 * i + 1) < lenB) {
+                    if (esz == 1) {
+                        const uint8_t av = a[i];
+                        const uint8_t lo = b[2 * i];
+                        const uint8_t hi = b[2 * i + 1];
+                        eq = (av >= lo && av <= hi);
+                    } else {
+                        uint16_t av = 0;
+                        uint16_t lo = 0;
+                        uint16_t hi = 0;
+                        memcpy(&av, a + i * 2, 2);
+                        memcpy(&lo, b + 2 * i * 2, 2);
+                        memcpy(&hi, b + (2 * i + 1) * 2, 2);
+                        eq = (av >= lo && av <= hi);
+                    }
+                }
+            }
+            if (eq) mask |= static_cast<uint16_t>(1u << i);
+        }
+        // polarity
+        if (polarity == 1) mask = static_cast<uint16_t>(~mask & ((1u << n) - 1));
+        else if (polarity == 2) mask = static_cast<uint16_t>((mask == 0) ? ((1u << n) - 1) : 0);
+        else if (polarity == 3) mask = static_cast<uint16_t>((mask != 0) ? 0 : ((1u << n) - 1));
+        if (indexForm) {
+            uint64_t idx = 0;
+            if (mask == 0) idx = n;
+            else {
+                int t = 0;
+                while (((mask >> t) & 1u) == 0) ++t;
+                idx = static_cast<uint64_t>(t);
+            }
+            if ((imm & 0x40u) != 0) {
+                if (!writeReg(ZYDIS_REGISTER_EDI, idx)) return Flow::Fail;
+            } else {
+                if (!writeReg(ZYDIS_REGISTER_ECX, idx)) return Flow::Fail;
+            }
+        } else {
+            uint8_t out[16];
+            memset(out, 0, 16);
+            memcpy(out, &mask, 2);
+            if (!storeXmm(0, out)) return Flow::Fail;
+        }
+        return Flow::Next;
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
