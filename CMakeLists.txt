@@ -115,7 +115,7 @@ if(NOT TARGET softfloat)
         "${softfloat_SOURCE_DIR}/source/include"
         "${softfloat_SOURCE_DIR}/source/8086-SSE"
         "${softfloat_SOURCE_DIR}/build/Linux-x86_64-GCC")
-    target_compile_definitions(softfloat PRIVATE
+    target_compile_definitions(softfloat PUBLIC
         SOFTFLOAT_FAST_INT64
         SOFTFLOAT_ROUND_ODD
         SOFTFLOAT_FAST_DIV32TO16
