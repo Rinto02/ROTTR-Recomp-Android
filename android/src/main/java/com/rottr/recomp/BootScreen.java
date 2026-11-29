@@ -15,7 +15,7 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
     private final TextView report;
     private final StringBuilder lines = new StringBuilder();
     private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
-    private final TextView performance;
+    private TextView performance;
     private final Runnable performancePoll = new Runnable() {
         @Override public void run() {
             performance.setText("Guest IPS: " + NativeBridge.guestIps());
