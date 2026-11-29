@@ -799,6 +799,11 @@ bool Executor::load(const Loc& loc, uint64_t& value) {
             if (loc.size == 0 || loc.size > 8) return unsupported();
             if (!readMem(loc.addr, &value, loc.size)) return memFault(loc.addr);
             return true;
+        case Loc::Kind::Xmm:
+            value = 0;
+            if (loc.size == 0 || loc.size > 8) return unsupported();
+            std::memcpy(&value, cpu_.xmm[loc.xmmIndex], loc.size);
+            return true;
     }
     return false;
 }
@@ -810,6 +815,10 @@ bool Executor::store(const Loc& loc, uint64_t value) {
         case Loc::Kind::Mem:
             if (loc.size == 0 || loc.size > 8) return unsupported();
             if (!writeMem(loc.addr, &value, loc.size)) return memFault(loc.addr);
+            return true;
+        case Loc::Kind::Xmm:
+            if (loc.size == 0 || loc.size > 8) return unsupported();
+            std::memcpy(cpu_.xmm[loc.xmmIndex], &value, loc.size);
             return true;
         case Loc::Kind::Imm:
             return unsupported();
@@ -1147,7 +1156,7 @@ Executor::Flow Executor::execShift(ZydisMnemonic m) {
     uint64_t result = 0;
     bool carry = false;
     bool overflow = false;
-    if (m == ZYDIS_MNEMONIC_SHL || m == ZYDIS_MNEMONIC_SAL) {
+    if (m == ZYDIS_MNEMONIC_SHL) {
         result = (a << count) & mask;
         carry = count <= bits && ((a >> (bits - count)) & 1U) != 0;
         overflow = ((result & signBitFor(size)) != 0) != carry;
@@ -1569,9 +1578,10 @@ Executor::Flow Executor::execMul(bool signedMul, int operands) {
         src1 &= maskFor(dstLoc.size);
         uint64_t imm = 0;
         // third operand immediate
-        Loc immLoc;
-        // Zydis immediate is in ops[2].imm
-        imm = cur_.operands[2].imm.value;
+        // Zydis exposes signed and unsigned immediate views separately.
+        imm = cur_.operands[2].imm.is_signed
+                ? static_cast<uint64_t>(cur_.operands[2].imm.value.s)
+                : cur_.operands[2].imm.value.u;
         imm &= maskFor(dstLoc.size);
         __int128 prod = (__int128)signExtend(src1, dstLoc.size) * (__int128)signExtend(imm, dstLoc.size);
         const uint64_t result = static_cast<uint64_t>(prod) & maskFor(dstLoc.size);
@@ -2023,8 +2033,6 @@ Executor::Flow Executor::execRolRor(bool rotateLeft, bool throughCarry) {
         if (cfOld) val |= (1ULL << bits);
         if (rotateLeft) {
             // rotate left through carry
-            uint64_t combined = (a << 1) | (cfOld ? 1ULL : 0ULL);
-            // general
             result = a;
             // use loop? simplify for common counts
         }
@@ -2058,7 +2066,6 @@ Executor::Flow Executor::execRolRor(bool rotateLeft, bool throughCarry) {
             result = ((a >> count) | (a << (bits - count))) & mask;
         }
         materialize();
-        const bool cf = (result & 1ULL) != 0; // for ROR, CF=MSB; approximated
         // CF should be last bit rotated out; for ROL CF=LSB after rotate? set last rotated bit
         if (rotateLeft) {
             if ((a >> (bits - count)) & 1ULL) cpu_.rflags |= kFlagCarry; else cpu_.rflags &= ~kFlagCarry;
@@ -2086,7 +2093,7 @@ Executor::Flow Executor::execShldShrd(bool shiftLeft) {
     uint64_t count = 0;
     if (cur_.info.operand_count_visible >= 3) {
         // third operand may be immediate or register
-        if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value;
+        if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value.u;
         else {
             Loc cloc;
             if (!locate(cur_.operands[2], cloc) || !load(cloc, count)) return Flow::Fail;
@@ -2143,7 +2150,6 @@ Executor::Flow Executor::execRdtscp() {
 Executor::Flow Executor::execLahfSahf(bool lahf) {
     if (lahf) {
         materialize();
-        uint8_t ah = static_cast<uint8_t>((cpu_.rflags >> 8) & 0x05); // SF,ZF,AF,PF,CF into bits 7,6,4,2,0? 
         // LAHF: AH = SF:ZF:0:AF:0:PF:1:CF (bit0 CF, bit2 PF, bit4 AF, bit6 ZF, bit7 SF)
         uint64_t f = cpu_.rflags;
         uint8_t v = 0;
@@ -2180,7 +2186,7 @@ Executor::Flow Executor::execFlagOps(ZydisMnemonic m) {
 
 Executor::Flow Executor::execEnter() {
     uint64_t imm = 0;
-    if (cur_.info.operand_count_visible >= 1) imm = cur_.operands[0].imm.value;
+    if (cur_.info.operand_count_visible >= 1) imm = cur_.operands[0].imm.value.u;
     const uint64_t rbp = cpu_.gpr[5];
     const uint64_t rsp = cpu_.gpr[4] - 8;
     if (!writeMem(rsp, &rbp, 8)) { memFault(rsp); return Flow::Fail; }
@@ -2242,7 +2248,6 @@ Executor::Flow Executor::execute() {
         case ZYDIS_MNEMONIC_INC: return execIncDec(true);
         case ZYDIS_MNEMONIC_DEC: return execIncDec(false);
         case ZYDIS_MNEMONIC_SHL:
-        case ZYDIS_MNEMONIC_SAL:
         case ZYDIS_MNEMONIC_SHR:
         case ZYDIS_MNEMONIC_SAR:
             return execShift(in.mnemonic);
@@ -2784,24 +2789,6 @@ X64RunResult Executor::run(uint64_t budget) {
     return result;
 }
 
-}  // namespace
-
-X64RunResult runX64Exec(rottr_cpu& cpu, const X64GuestMemory& memory,
-                        uint64_t instructionBudget) {
-    Executor executor(cpu, memory);
-    return executor.run(instructionBudget);
-}
-
-bool x64ExecIsDefaultBackend() {
-#ifdef ROTTR_X64_EXEC
-    return true;
-#else
-    return false;
-#endif
-}
-
-}  // namespace rottr
-
 Executor::Flow Executor::execBmi(ZydisMnemonic m) {
     const ZydisDecodedOperand* ops = cur_.operands;
     if (m == ZYDIS_MNEMONIC_ANDN) {
@@ -2964,7 +2951,7 @@ Executor::Flow Executor::execBmi(ZydisMnemonic m) {
         if (!locate(ops[0], dst) || !locate(ops[1], src)) return Flow::Fail;
         uint64_t count = 0;
         if (cur_.info.operand_count_visible >= 3) {
-            if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value;
+            if (cur_.operands[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) count = cur_.operands[2].imm.value.u;
             else {
                 if (!locate(cur_.operands[2], cntLoc) || !load(cntLoc, count)) return Flow::Fail;
             }
@@ -7027,3 +7014,19 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
+
+X64RunResult runX64Exec(rottr_cpu& cpu, const X64GuestMemory& memory,
+                        uint64_t instructionBudget) {
+    Executor executor(cpu, memory);
+    return executor.run(instructionBudget);
+}
+
+bool x64ExecIsDefaultBackend() {
+#ifdef ROTTR_X64_EXEC
+    return true;
+#else
+    return false;
+#endif
+}
+
+}  // namespace rottr
