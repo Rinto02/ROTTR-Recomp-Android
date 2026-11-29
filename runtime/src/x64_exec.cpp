@@ -262,6 +262,7 @@ private:
     Flow execPrefetch();
     Flow execSse(ZydisMnemonic m);
     Flow execX87();
+    Flow execVex();
     Flow execBmi(ZydisMnemonic m);
     Flow execCmpxchg16b();
     Flow callHost(uint64_t target, uint64_t returnAddress);
@@ -2031,7 +2032,11 @@ Executor::Flow Executor::execute() {
         default:
             break;
     }
-    // Try x87 first (B6), then SSE/SSE2 (B4/B5) before declaring unsupported.
+    // Try VEX (B7) first, then x87 (B6), then SSE/SSE2 (B4/B5).
+    {
+        Flow vexResult = execVex();
+        if (vexResult != Flow::Fail) return vexResult;
+    }
     {
         Flow x87Result = execX87();
         if (x87Result != Flow::Fail) return x87Result;
@@ -2482,6 +2487,162 @@ static void xmmRead(const rottr_cpu& cpu, unsigned idx, uint8_t* out) {
 }
 static void xmmWrite(rottr_cpu& cpu, unsigned idx, const uint8_t* in) {
     memcpy(cpu.xmm[idx], in, 16);
+}
+
+Executor::Flow Executor::execVex() {
+    if ((cur_.info.attributes & ZYDIS_ATTRIB_HAS_VEX) == 0) return Flow::Fail;
+    const ZydisMnemonic m = in.mnemonic;
+    const ZydisDecodedOperand* ops = cur_.operands;
+    auto regIdx = [&](int i) -> int {
+        if (i >= (int)cur_.info.operand_count_visible) return -1;
+        if (ops[i].type != ZYDIS_OPERAND_TYPE_REGISTER) return -1;
+        if (ops[i].reg.value >= ZYDIS_REGISTER_XMM0 && ops[i].reg.value <= ZYDIS_REGISTER_XMM15)
+            return (int)(ops[i].reg.value - ZYDIS_REGISTER_XMM0);
+        if (ops[i].reg.value >= ZYDIS_REGISTER_YMM0 && ops[i].reg.value <= ZYDIS_REGISTER_YMM15)
+            return (int)(ops[i].reg.value - ZYDIS_REGISTER_YMM0);
+        return -1;
+    };
+    auto isYmm = [&](int i) -> bool {
+        return i < (int)cur_.info.operand_count_visible &&
+               ops[i].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+               ops[i].reg.value >= ZYDIS_REGISTER_YMM0 &&
+               ops[i].reg.value <= ZYDIS_REGISTER_YMM15;
+    };
+    auto loadV = [&](int i, uint8_t* b32) -> bool {
+        const int xi = regIdx(i);
+        if (xi >= 0) {
+            memcpy(b32, cpu_.xmm[xi], 16);
+            memcpy(b32 + 16, cpu_.ymmHi[xi], 16);
+            return true;
+        }
+        Loc l;
+        if (!locate(ops[i], l)) return false;
+        if (l.kind != Loc::Kind::Mem) return false;
+        if (!readMem(l.addr, b32, 32)) { memFault(l.addr); return false; }
+        return true;
+    };
+    auto storeV = [&](int i, const uint8_t* b32, bool zeroHi) -> bool {
+        const int xi = regIdx(i);
+        if (xi >= 0) {
+            memcpy(cpu_.xmm[xi], b32, 16);
+            if (zeroHi) memset(cpu_.ymmHi[xi], 0, 16);
+            else memcpy(cpu_.ymmHi[xi], b32 + 16, 16);
+            return true;
+        }
+        Loc l;
+        if (!locate(ops[i], l)) return false;
+        if (l.kind != Loc::Kind::Mem) return false;
+        if (!writeMem(l.addr, b32, 32)) { memFault(l.addr); return false; }
+        return true;
+    };
+
+    // VMOVAPS/VMOVUPS/VMOVAPD/VMOVUPD/VMOVDQA/VMOVDQU (dest = src2).
+    if (m == ZYDIS_MNEMONIC_VMOVAPS || m == ZYDIS_MNEMONIC_VMOVUPS ||
+        m == ZYDIS_MNEMONIC_VMOVAPD || m == ZYDIS_MNEMONIC_VMOVUPD ||
+        m == ZYDIS_MNEMONIC_VMOVDQA || m == ZYDIS_MNEMONIC_VMOVDQU) {
+        uint8_t b[32];
+        if (!loadV(2, b)) return Flow::Fail;
+        const bool y = isYmm(0);
+        if (!storeV(0, b, !y)) return Flow::Fail;
+        return Flow::Next;
+    }
+    // Unary VSQRTPS/VSQRTPD (dest = sqrt(src2)).
+    if (m == ZYDIS_MNEMONIC_VSQRTPS || m == ZYDIS_MNEMONIC_VSQRTPD) {
+        uint8_t b[32];
+        if (!loadV(2, b)) return Flow::Fail;
+        const bool pd = (m == ZYDIS_MNEMONIC_VSQRTPD);
+        const bool y = isYmm(0);
+        const int lanes = y ? (pd ? 4 : 8) : (pd ? 2 : 4);
+        const int esz = pd ? 8 : 4;
+        uint8_t out[32];
+        memcpy(out, b, 32);
+        for (int j = 0; j < lanes; ++j) {
+            if (pd) { double v = 0.0; memcpy(&v, b + j * 8, 8); v = std::sqrt(v); memcpy(out + j * 8, &v, 8); }
+            else { float v = 0.0f; memcpy(&v, b + j * 4, 4); v = std::sqrtf(v); memcpy(out + j * 4, &v, 4); }
+        }
+        if (!storeV(0, out, !y)) return Flow::Fail;
+        return Flow::Next;
+    }
+    // Binary packed float/logic: dest = src1(vvvv) op src2.
+    {
+        enum class Op { Add, Sub, Mul, Div, Min, Max, And, Andn, Or, Xor };
+        Op op = Op::Add;
+        bool pd = false;
+        bool logic = false;
+        switch (m) {
+            case ZYDIS_MNEMONIC_VADDPS: op = Op::Add; break;
+            case ZYDIS_MNEMONIC_VADDPD: op = Op::Add; pd = true; break;
+            case ZYDIS_MNEMONIC_VSUBPS: op = Op::Sub; break;
+            case ZYDIS_MNEMONIC_VSUBPD: op = Op::Sub; pd = true; break;
+            case ZYDIS_MNEMONIC_VMULPS: op = Op::Mul; break;
+            case ZYDIS_MNEMONIC_VMULPD: op = Op::Mul; pd = true; break;
+            case ZYDIS_MNEMONIC_VDIVPS: op = Op::Div; break;
+            case ZYDIS_MNEMONIC_VDIVPD: op = Op::Div; pd = true; break;
+            case ZYDIS_MNEMONIC_VMINPS: op = Op::Min; break;
+            case ZYDIS_MNEMONIC_VMINPD: op = Op::Min; pd = true; break;
+            case ZYDIS_MNEMONIC_VMAXPS: op = Op::Max; break;
+            case ZYDIS_MNEMONIC_VMAXPD: op = Op::Max; pd = true; break;
+            case ZYDIS_MNEMONIC_VANDPS: op = Op::And; logic = true; break;
+            case ZYDIS_MNEMONIC_VANDNPS: op = Op::Andn; logic = true; break;
+            case ZYDIS_MNEMONIC_VANDPD: op = Op::And; pd = true; logic = true; break;
+            case ZYDIS_MNEMONIC_VANDNPD: op = Op::Andn; pd = true; logic = true; break;
+            case ZYDIS_MNEMONIC_VORPS: op = Op::Or; logic = true; break;
+            case ZYDIS_MNEMONIC_VORPD: op = Op::Or; pd = true; logic = true; break;
+            case ZYDIS_MNEMONIC_VXORPS: op = Op::Xor; logic = true; break;
+            case ZYDIS_MNEMONIC_VXORPD: op = Op::Xor; pd = true; logic = true; break;
+            default: return Flow::Fail;
+        }
+        uint8_t a[32];
+        uint8_t b[32];
+        if (!loadV(1, a)) return Flow::Fail;
+        if (!loadV(2, b)) return Flow::Fail;
+        const bool y = isYmm(0);
+        uint8_t out[32];
+        if (logic) {
+            for (int j = 0; j < 32; ++j) {
+                if (op == Op::And) out[j] = a[j] & b[j];
+                else if (op == Op::Andn) out[j] = (~a[j]) & b[j];
+                else if (op == Op::Or) out[j] = a[j] | b[j];
+                else out[j] = a[j] ^ b[j];
+            }
+        } else {
+            const int lanes = y ? (pd ? 4 : 8) : (pd ? 2 : 4);
+            memcpy(out, a, 32);
+            for (int j = 0; j < lanes; ++j) {
+                double av = 0.0;
+                double bv = 0.0;
+                if (pd) {
+                    double x = 0.0;
+                    double z = 0.0;
+                    memcpy(&x, a + j * 8, 8);
+                    memcpy(&z, b + j * 8, 8);
+                    av = x;
+                    bv = z;
+                } else {
+                    float x = 0.0f;
+                    float z = 0.0f;
+                    memcpy(&x, a + j * 4, 4);
+                    memcpy(&z, b + j * 4, 4);
+                    av = x;
+                    bv = z;
+                }
+                double r = 0.0;
+                switch (op) {
+                    case Op::Add: r = av + bv; break;
+                    case Op::Sub: r = av - bv; break;
+                    case Op::Mul: r = av * bv; break;
+                    case Op::Div: r = av / bv; break;
+                    case Op::Min: r = (std::isnan(av) || std::isnan(bv)) ? bv : (av < bv ? av : bv); break;
+                    default: r = (std::isnan(av) || std::isnan(bv)) ? bv : (av > bv ? av : bv); break;
+                }
+                if (pd) { const double rr = r; memcpy(out + j * 8, &rr, 8); }
+                else { const float rr = static_cast<float>(r); memcpy(out + j * 4, &rr, 4); }
+            }
+        }
+        if (!storeV(0, out, !y)) return Flow::Fail;
+        return Flow::Next;
+    }
+    return Flow::Fail;
 }
 
 Executor::Flow Executor::execX87() {
