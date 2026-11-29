@@ -209,7 +209,7 @@ bool cpuidExtended() {
     if (!expect(run.result.reason == rottr::X64StopReason::Halted,
                 "CPUID extended leaf must execute"))
         return false;
-    if (!expect(static_cast<uint32_t>(run.cpu.gpr[0]) == 0x80000001U,
+    if (!expect(static_cast<uint32_t>(run.cpu.gpr[0]) == 0x80000006U,
                 "CPUID 0x80000000 must report the implemented extended leaf"))
         return false;
     return true;

@@ -114,7 +114,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: extend CPU state to 16 YMM. VEX forms of every SSE op (3-operand: copy `src1` to `dst`, then run the SSE implementation with 128/256-bit width, zero upper bits as the ISA specifies), `vzeroupper/vzeroall`, `vbroadcast*`, `vinsert*/vextract*128`, `vperm*` (`vpermq/vpermd/vperm2f128/vpermilps/vpermilpd/vpermps`), `vgather*`, `vmaskmov*`, `vpmaskmov*`, variable shifts (`vpsllv/vpsrlv/vpsrav`), `vfmadd/vfmsub/vfnmadd/vfnmsub` (132/213/231, ps/pd/ss/sd), `vcvtph2ps/vcvtps2ph`, `xsave/xrstor/xsaveopt`, `aesenc/aesenclast/aesdec/aesdeclast/aeskeygenassist/aesimc`, `pclmulqdq`. AVX-512 is **not** implemented and must never be advertised.
   - Done when: all VEX mnemonics found by the census are supported.
 
-- [ ] **B8. CPUID/XGETBV driven by the capability table**
+- [x] **B8. CPUID/XGETBV driven by the capability table**
   - Code: one table in `x64_exec` lists implemented ISA extensions. `cpuid` leaves 1, 7, 0xD, 0x80000001+ report exactly those bits (SSE3, SSSE3, SSE4.1/4.2, POPCNT, AVX, AVX2, FMA, F16C, BMI1/2, LZCNT, AES, PCLMUL, OSXSAVE). `xgetbv` returns XCR0 matching the implemented state (x87|SSE|AVX). Also report a plausible vendor string and brand string, a core count equal to the real Android core count, cache leaves, and an invariant TSC.
   - Done when: nothing is advertised that the table does not implement.
 
