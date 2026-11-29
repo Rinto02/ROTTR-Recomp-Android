@@ -311,6 +311,26 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         return supported.find(mnemonic) != supported.end();
     if (extension == "X87")
         return supportedX87.find(mnemonic) != supportedX87.end();
+    // B7.2 VEX-encoded forms (AVX/AVX2 ISA extension).
+    static const std::unordered_set<std::string> supportedAvx = {
+        "vaddps", "vaddpd", "vsubps", "vsubpd", "vmulps", "vmulpd", "vdivps", "vdivpd",
+        "vminps", "vminpd", "vmaxps", "vmaxpd", "vsqrtps", "vsqrtpd",
+        "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
+        "vmovaps", "vmovups", "vmovapd", "vmovupd", "vmovdqa", "vmovdqu",
+        "vpxor", "vpand", "vpandn", "vpor",
+        "vpaddb", "vpaddw", "vpaddd", "vpaddq", "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+        "vpmullw", "vpmulld",
+        "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+        "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
+        "vpsllw", "vpslld", "vpsllq", "vpsrlw", "vsrld", "vsrlq", "vpsraw", "vpsrad",
+        "vpslldq", "vpsrldq",
+        "vpminsb", "vpminsd", "vpmaxsb", "vpmaxsd",
+        "vpminub", "vpminuw", "vpminud", "vpmaxub", "vpmaxuw", "vpmaxud",
+        "vpavgb", "vpavgw", "vpsadbw", "vpmaddwd",
+        "vpmovmskb", "vmovmskps", "vmovmskpd"
+    };
+    if (extension == "AVX" || extension == "AVX2")
+        return supportedAvx.find(mnemonic) != supportedAvx.end();
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")

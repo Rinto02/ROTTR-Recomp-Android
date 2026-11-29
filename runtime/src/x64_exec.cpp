@@ -2491,7 +2491,7 @@ static void xmmWrite(rottr_cpu& cpu, unsigned idx, const uint8_t* in) {
 
 Executor::Flow Executor::execVex() {
     if ((cur_.info.attributes & ZYDIS_ATTRIB_HAS_VEX) == 0) return Flow::Fail;
-    const ZydisMnemonic m = in.mnemonic;
+    const ZydisMnemonic m = cur_.info.mnemonic;
     const ZydisDecodedOperand* ops = cur_.operands;
     auto regIdx = [&](int i) -> int {
         if (i >= (int)cur_.info.operand_count_visible) return -1;
@@ -2553,7 +2553,6 @@ Executor::Flow Executor::execVex() {
         const bool pd = (m == ZYDIS_MNEMONIC_VSQRTPD);
         const bool y = isYmm(0);
         const int lanes = y ? (pd ? 4 : 8) : (pd ? 2 : 4);
-        const int esz = pd ? 8 : 4;
         uint8_t out[32];
         memcpy(out, b, 32);
         for (int j = 0; j < lanes; ++j) {
@@ -2777,6 +2776,127 @@ Executor::Flow Executor::execVex() {
                     else r = count >= 64 ? (static_cast<int64_t>(av) < 0 ? -1 : 0)
                                          : (static_cast<int64_t>(av) >> count);
                     memcpy(out + off, &r, 8);
+                }
+            }
+        }
+        if (!storeV(0, out, !y)) return Flow::Fail;
+        return Flow::Next;
+    }
+
+    // B7.2c VEX integer min/max/avg/sad/madd + movmsk.
+    {
+        // VPMOVMSKB / VMOVMSKPS / VMOVMSKPD write a GPR from src (ops[1]).
+        if (m == ZYDIS_MNEMONIC_VPMOVMSKB || m == ZYDIS_MNEMONIC_VMOVMSKPS ||
+            m == ZYDIS_MNEMONIC_VMOVMSKPD) {
+            uint8_t b[32];
+            if (!loadV(1, b)) return Flow::Fail;
+            const bool y = isYmm(1);
+            uint64_t r = 0;
+            if (m == ZYDIS_MNEMONIC_VPMOVMSKB) {
+                const int n = y ? 32 : 16;
+                for (int j = 0; j < n; ++j)
+                    if (b[j] & 0x80u) r |= (1ull << j);
+            } else {
+                const int esz = (m == ZYDIS_MNEMONIC_VMOVMSKPS) ? 4 : 8;
+                const int n = (y ? 32 : 16) / esz;
+                for (int j = 0; j < n; ++j)
+                    if (b[j * esz + esz - 1] & 0x80u) r |= (1ull << j);
+            }
+            Loc dl;
+            if (!locate(ops[0], dl)) return Flow::Fail;
+            if (!store(dl, r)) return Flow::Fail;
+            return Flow::Next;
+        }
+        enum class MOp { MinU, MaxU, MinS, MaxS, Avg, Sad, Madd };
+        MOp op = MOp::MinU;
+        int esz = 1;
+        bool have = true;
+        switch (m) {
+            case ZYDIS_MNEMONIC_VPMINUB: op = MOp::MinU; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPMINUW: op = MOp::MinU; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPMINUD: op = MOp::MinU; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPMAXUB: op = MOp::MaxU; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPMAXUW: op = MOp::MaxU; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPMAXUD: op = MOp::MaxU; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPMINSB: op = MOp::MinS; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPMINSD: op = MOp::MinS; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPMAXSB: op = MOp::MaxS; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPMAXSD: op = MOp::MaxS; esz = 4; break;
+            case ZYDIS_MNEMONIC_VPAVGB: op = MOp::Avg; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPAVGW: op = MOp::Avg; esz = 2; break;
+            case ZYDIS_MNEMONIC_VPSADBW: op = MOp::Sad; esz = 1; break;
+            case ZYDIS_MNEMONIC_VPMADDWD: op = MOp::Madd; esz = 2; break;
+            default: have = false; break;
+        }
+        if (!have) return Flow::Fail;
+        uint8_t a[32];
+        uint8_t b[32];
+        if (!loadV(1, a)) return Flow::Fail;
+        if (!loadV(2, b)) return Flow::Fail;
+        const bool y = isYmm(0);
+        const int total = y ? 32 : 16;
+        uint8_t out[32];
+        memcpy(out, a, 32);
+        if (op == MOp::Sad) {
+            const int groups = total / 16;  // 1 for 128, 2 for 256
+            for (int g = 0; g < groups; ++g) {
+                uint16_t sum = 0;
+                for (int j = 0; j < 8; ++j) {
+                    const int d = static_cast<int>(a[g * 16 + j]) - static_cast<int>(b[g * 16 + j]);
+                    sum += static_cast<uint16_t>(d < 0 ? -d : d);
+                }
+                memset(out + g * 16, 0, 8);
+                memcpy(out + g * 16 + 8, &sum, 8);
+            }
+        } else if (op == MOp::Madd) {
+            const int groups = total / 4;  // 4 for 128, 8 for 256
+            for (int g = 0; g < groups; ++g) {
+                int16_t a0 = 0;
+                int16_t a1 = 0;
+                int16_t b0 = 0;
+                int16_t b1 = 0;
+                memcpy(&a0, a + g * 4, 2);
+                memcpy(&a1, a + g * 4 + 2, 2);
+                memcpy(&b0, b + g * 4, 2);
+                memcpy(&b1, b + g * 4 + 2, 2);
+                const int32_t r = static_cast<int32_t>(a0) * b0 + static_cast<int32_t>(a1) * b1;
+                memcpy(out + g * 4, &r, 4);
+            }
+        } else {
+            const int lanes = total / esz;
+            for (int j = 0; j < lanes; ++j) {
+                const int off = j * esz;
+                if (esz == 1) {
+                    const uint8_t av = a[off];
+                    const uint8_t bv = b[off];
+                    if (op == MOp::Avg) out[off] = static_cast<uint8_t>((av + bv + 1) >> 1);
+                    else if (op == MOp::MinU) out[off] = av < bv ? av : bv;
+                    else if (op == MOp::MaxU) out[off] = av > bv ? av : bv;
+                    else if (op == MOp::MinS) { const int8_t x = static_cast<int8_t>(av); const int8_t z = static_cast<int8_t>(bv); out[off] = static_cast<uint8_t>(x < z ? x : z); }
+                    else { const int8_t x = static_cast<int8_t>(av); const int8_t z = static_cast<int8_t>(bv); out[off] = static_cast<uint8_t>(x > z ? x : z); }
+                } else if (esz == 2) {
+                    uint16_t av = 0;
+                    uint16_t bv = 0;
+                    memcpy(&av, a + off, 2);
+                    memcpy(&bv, b + off, 2);
+                    uint16_t r = 0;
+                    if (op == MOp::Avg) r = static_cast<uint16_t>(((uint32_t)av + bv + 1) >> 1);
+                    else if (op == MOp::MinU) r = av < bv ? av : bv;
+                    else if (op == MOp::MaxU) r = av > bv ? av : bv;
+                    else if (op == MOp::MinS) { const int16_t x = static_cast<int16_t>(av); const int16_t z = static_cast<int16_t>(bv); r = static_cast<uint16_t>(x < z ? x : z); }
+                    else { const int16_t x = static_cast<int16_t>(av); const int16_t z = static_cast<int16_t>(bv); r = static_cast<uint16_t>(x > z ? x : z); }
+                    memcpy(out + off, &r, 2);
+                } else {
+                    uint32_t av = 0;
+                    uint32_t bv = 0;
+                    memcpy(&av, a + off, 4);
+                    memcpy(&bv, b + off, 4);
+                    uint32_t r = 0;
+                    if (op == MOp::MinU) r = av < bv ? av : bv;
+                    else if (op == MOp::MaxU) r = av > bv ? av : bv;
+                    else if (op == MOp::MinS) { const int32_t x = static_cast<int32_t>(av); const int32_t z = static_cast<int32_t>(bv); r = static_cast<uint32_t>(x < z ? x : z); }
+                    else { const int32_t x = static_cast<int32_t>(av); const int32_t z = static_cast<int32_t>(bv); r = static_cast<uint32_t>(x > z ? x : z); }
+                    memcpy(out + off, &r, 4);
                 }
             }
         }
