@@ -38,6 +38,7 @@ extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
 uint64_t rottr_dxgi_factory_vtable();
 uint64_t rottr_dxgi_create_factory(uint64_t out);
 uint64_t rottr_d3d11_create_device(uint64_t out);
+uint64_t rottr_d3d11_create_device_and_swap_chain();
 
 namespace {
 
@@ -228,14 +229,13 @@ void ensureVtables() {
 extern "C" uint64_t host_D3D11CreateDevice(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t ppDevice) {
-    ensureVtables();
     return rottr_d3d11_create_device(ppDevice);
 }
 extern "C" uint64_t host_D3D11CreateDeviceAndSwapChain(uint64_t, uint64_t,
                                                       uint64_t, uint64_t,
                                                       uint64_t, uint64_t,
                                                       uint64_t, uint64_t) {
-    return host_D3D11CreateDevice(0, 0, 0, 0, 0, 0, 0, 0);
+    return rottr_d3d11_create_device_and_swap_chain();
 }
 extern "C" uint64_t host_D3DCompile(uint64_t src, uint64_t srcSize,
                                     uint64_t, uint64_t, uint64_t, uint64_t,

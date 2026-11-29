@@ -24,5 +24,6 @@ uint64_t rottr_d3d11_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
 // Creates a guest device (and its immediate context) object. Returns S_OK and
 // writes the guest device pointer to \p out.
 uint64_t rottr_d3d11_create_device(uint64_t out);
+uint64_t rottr_d3d11_create_device_and_swap_chain();
 
 }  // namespace rottr
