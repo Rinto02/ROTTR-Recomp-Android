@@ -559,7 +559,7 @@ int main() {
     rottr_guest_release_region(memory, loaderRegion, 0);
     rottr_guest_release_region(memory, pebRegion, 0);
 
-    std::printf("OK (modules=%zu base_refs=%d dep_refs=%d)\\n",
+    std::printf("OK (modules=%zu base_refs=%d dep_refs=%d)\n",
                 registry.moduleCount(), registry.refCount("base.dll"),
                 registry.refCount("dep.dll"));
     rottr_guest_release(memory);
