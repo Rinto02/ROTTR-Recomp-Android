@@ -190,10 +190,17 @@ Goal: save/restore the 512-byte legacy area with FCW/FSW/abridged FTW/FOP/FIP/FD
 Files: runtime/include/rottr/guest.h (rottr_cpu x87 state), runtime/src/guest.c (rottr_cpu_reset), runtime/src/x64_exec.cpp (Executor::execX87).
 Done when: FXSAVE/FXRSTOR round-trip x87 stack, tags, pointers, MXCSR, and all XMM registers using the 64-bit architectural layout.
 
-### B6.3.2 SoftFloat extF80 transcendental/remainder operations — TODO
-Goal: replace double/libm conversions in F2XM1/FYL2X/FPTAN/FPATAN/FXTRACT/FPREM/FPREM1/FSCALE with extF80-preserving implementations and correct x87 status updates.
+### B6.3.2 SoftFloat extF80 transcendental/remainder operations — PARTIAL (micro-steps below)
+
+### B6.3.2.1 FPREM/FPREM1/FSCALE/FXTRACT in extF80 — TODO
+Goal: replace double conversions in FPREM, FPREM1, FSCALE, and FXTRACT with extF80 operations/bit decomposition and update C0-C3/TOP correctly.
 Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
-Done when: these operations retain extF80 precision and update C0-C3/TOP/status as specified without host-double intermediate results.
+Done when: remainder/scaling/extract retain extF80 precision, implement partial-remainder C2 behavior, and do not use host double.
+
+### B6.3.2.2 F2XM1/FYL2X/FPTAN/FPATAN in extF80 — TODO
+Goal: replace std::exp2/log2/tan/atan2 and double intermediates with extF80-preserving algorithms and correct x87 status updates.
+Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
+Done when: all four operations retain extF80 precision and update C0-C3/TOP/status without host-double intermediate results.
 
 ### B7.1 YMM state + VEX operand wrapper — DONE-CODE
 Goal: 256-bit YMM state in rottr_cpu; VEX prefix decode (2/3 byte) producing a VEX operand wrapper.
