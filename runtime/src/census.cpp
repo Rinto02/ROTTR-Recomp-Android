@@ -273,7 +273,12 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd", "ucomisd",
         "cvtsi2ss", "cvtsi2sd", "cvtss2si", "cvttss2si", "cvtsd2si", "cvttsd2si",
         "cvtps2dq", "cvttps2dq", "cvtdq2ps", "cvtss2sd", "cvtsd2ss",
-        "cvtpd2ps", "cvtps2pd", "cvtdq2pd", "cvtpd2dq"
+        "cvtpd2ps", "cvtps2pd", "cvtdq2pd", "cvtpd2dq",
+        "shufps", "shufpd", "pshufd", "pshufhw", "pshuflw",
+        "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
+        "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd",
+        "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+        "packsswb", "packssdw", "packuswb"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();

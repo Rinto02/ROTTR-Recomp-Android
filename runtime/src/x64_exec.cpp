@@ -3208,6 +3208,146 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B4.4 shuffles, unpacks, packs (SHUFPS/SHUFPD/PSHUFD/PSHUFHW/PSHUFLW/
+    // UNPCKLPS/UNPCKHPS/UNPCKLPD/UNPCKHPD/PUNPCKLBW/PUNPCKHBW/PUNPCKLWD/
+    // PUNPCKHWD/PUNPCKLDQ/PUNPCKHDQ/PUNPCKLQDQ/PUNPCKHQDQ/PACKSSWB/PACKSSDW/
+    // PACKUSWB).
+    {
+        auto shufKind = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_SHUFPS: return 0;
+                case ZYDIS_MNEMONIC_SHUFPD: return 1;
+                case ZYDIS_MNEMONIC_PSHUFD: return 2;
+                case ZYDIS_MNEMONIC_PSHUFHW: return 3;
+                case ZYDIS_MNEMONIC_PSHUFLW: return 4;
+                case ZYDIS_MNEMONIC_UNPCKLPS: return 5;
+                case ZYDIS_MNEMONIC_UNPCKHPS: return 6;
+                case ZYDIS_MNEMONIC_UNPCKLPD: return 7;
+                case ZYDIS_MNEMONIC_UNPCKHPD: return 8;
+                case ZYDIS_MNEMONIC_PUNPCKLBW: return 9;
+                case ZYDIS_MNEMONIC_PUNPCKHBW: return 10;
+                case ZYDIS_MNEMONIC_PUNPCKLWD: return 11;
+                case ZYDIS_MNEMONIC_PUNPCKHWD: return 12;
+                case ZYDIS_MNEMONIC_PUNPCKLDQ: return 13;
+                case ZYDIS_MNEMONIC_PUNPCKHDQ: return 14;
+                case ZYDIS_MNEMONIC_PUNPCKLQDQ: return 15;
+                case ZYDIS_MNEMONIC_PUNPCKHQDQ: return 16;
+                case ZYDIS_MNEMONIC_PACKSSWB: return 17;
+                case ZYDIS_MNEMONIC_PACKSSDW: return 18;
+                case ZYDIS_MNEMONIC_PACKUSWB: return 19;
+                default: return -1;
+            }
+        };
+        const int k = shufKind(m);
+        if (k >= 0) {
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            uint8_t out[16];
+            memset(out, 0, 16);
+            if (k <= 4) {
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm;
+                if (k == 0 || k == 1) {  // SHUFPS/SHUFPD
+                    const int e = (k == 0) ? 4 : 2;
+                    for (int j = 0; j < e; ++j) {
+                        const uint64_t f = (imm >> (2 * j)) & 3u;
+                        const uint8_t* base = (j < e / 2) ? dst : srcb;
+                        memcpy(out + j * 4, base + f * 4, 4);
+                    }
+                } else if (k == 2) {  // PSHUFD
+                    for (int j = 0; j < 4; ++j) {
+                        const uint64_t f = (imm >> (2 * j)) & 3u;
+                        memcpy(out + j * 4, srcb + f * 4, 4);
+                    }
+                } else if (k == 3) {  // PSHUFHW
+                    for (int j = 0; j < 4; ++j) {
+                        const uint64_t f = (imm >> (2 * j)) & 3u;
+                        memcpy(out + (j + 4) * 2, srcb + (f + 4) * 2, 2);
+                    }
+                    memcpy(out, dst, 8);
+                } else {  // PSHUFLW
+                    for (int j = 0; j < 4; ++j) {
+                        const uint64_t f = (imm >> (2 * j)) & 3u;
+                        memcpy(out + j * 2, srcb + f * 2, 2);
+                    }
+                    memcpy(out + 8, dst + 8, 8);
+                }
+            } else if (k >= 5 && k <= 8) {  // UNPCKLPS/HPS/LPD/HPD
+                uint8_t* lo = (k == 5 || k == 7) ? dst : (dst + 8);
+                uint8_t* sl = (k == 5 || k == 7) ? srcb : (srcb + 8);
+                if (k <= 6) {
+                    for (int j = 0; j < 2; ++j) {
+                        memcpy(out + j * 8, lo + j * 4, 4);
+                        memcpy(out + j * 8 + 4, sl + j * 4, 4);
+                    }
+                } else {
+                    for (int j = 0; j < 2; ++j) {
+                        memcpy(out + j * 8, lo + j * 8, 8);
+                        memcpy(out + j * 8 + 8, sl + j * 8, 8);
+                    }
+                }
+            } else if (k >= 9 && k <= 16) {  // PUNPCKL/H* and PUNPCKL/HQDQ
+                uint8_t* lo = (k % 2 == 1) ? dst : (dst + 8);
+                uint8_t* sl = (k % 2 == 1) ? srcb : (srcb + 8);
+                int esz;
+                int e;
+                switch (k) {
+                    case 9: case 10: esz = 1; e = 8; break;
+                    case 11: case 12: esz = 2; e = 4; break;
+                    case 13: case 14: esz = 4; e = 2; break;
+                    default: esz = 8; e = 1; break;
+                }
+                for (int j = 0; j < e; ++j) {
+                    memcpy(out + j * 2 * esz, lo + j * esz, esz);
+                    memcpy(out + j * 2 * esz + esz, sl + j * esz, esz);
+                }
+            } else {  // PACKSSWB/PACKSSDW/PACKUSWB
+                const int esz = (k == 18) ? 2 : 1;
+                const int n = 16 / esz;
+                for (int j = 0; j < n; ++j) {
+                    const uint8_t* sp = (j < n / 2) ? dst : srcb;
+                    const int off = (j < n / 2) ? j * esz : (j - n / 2) * esz;
+                    if (esz == 1) {
+                        int v = static_cast<int8_t>(sp[off]);
+                        if (k == 19) {
+                            if (v < 0) v = 0;
+                            if (v > 255) v = 255;
+                            out[j] = static_cast<uint8_t>(v);
+                        } else {
+                            if (v < -128) v = -128;
+                            if (v > 127) v = 127;
+                            out[j] = static_cast<uint8_t>(static_cast<int8_t>(v));
+                        }
+                    } else {
+                        int v = 0;
+                        memcpy(&v, sp + off, 2);
+                        v = static_cast<int16_t>(v);
+                        if (v < -32768) v = -32768;
+                        if (v > 32767) v = 32767;
+                        memcpy(out + j * 2, &v, 2);
+                    }
+                }
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
