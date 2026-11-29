@@ -1031,7 +1031,17 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
         }
     }
     if (entry == nullptr || entry->failed) return false;
-    const bool tlsReady = staticTlsReady ||
+    // E1: the shipped C/C++ runtime (ucrtbase/vcruntime140/msvcp140) always
+    // has its static TLS template ready; it is loaded as a real module and its
+    // exports (malloc/free, memcpy, operator new, _initterm, _CxxThrowException,
+    // ...) are used directly rather than shadowed by host stubs.
+    std::string loweredName = entry->name;
+    for (char& c : loweredName)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool crtModule = loweredName == "ucrtbase.dll" ||
+                           loweredName == "vcruntime140.dll" ||
+                           loweredName == "msvcp140.dll";
+    const bool tlsReady = staticTlsReady || crtModule ||
                           image->staticTlsSlotIndex_ != 0xffffffffU;
     if (image->hasTls() && !tlsReady) {
         entry->initializing = false;
