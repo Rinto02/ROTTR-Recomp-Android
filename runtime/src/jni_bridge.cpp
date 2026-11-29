@@ -29,6 +29,7 @@
 #include "rottr/census.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_decode.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/vulkan_renderer.h"
 #include "rottr/saf_fs.h"
@@ -549,7 +550,8 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
     }
     rottr::resetX64ExecutionStop();
     try {
-        rottr::setX64HeartbeatCallback([modules = state->modules.get(), metrics](
+        rottr::setX64HeartbeatCallback([modules = state->modules.get(),
+                                        memory = state->memory.get(), metrics](
                                            const rottr_cpu& cpu,
                                            uint64_t instructionsExecuted) {
         const auto now = std::chrono::steady_clock::now();
@@ -572,11 +574,13 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
                 break;
             }
         }
+        const size_t committedBytes = rottr_guest_committed_bytes(memory);
         LOGI("Guest heartbeat: instructions=%llu ips=%llu RIP=%s!0x%llx "
-             "live_guest_threads=1",
+             "live_guest_threads=1 committed_guest_bytes=%zu",
              static_cast<unsigned long long>(instructionsExecuted),
              static_cast<unsigned long long>(instructionsPerSecond),
-             module.c_str(), static_cast<unsigned long long>(rva));
+             module.c_str(), static_cast<unsigned long long>(rva),
+             committedBytes);
         });
     } catch (const std::bad_alloc&) {
         error = "Could not allocate guest heartbeat callback state.";
@@ -1090,6 +1094,15 @@ Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint cou
     LOGI("Boot stages completed: %d", count);
     g_stagesDone = count;
     if (g_renderer != nullptr) g_renderer->setStagesDone(count);
+}
+
+// I2: onTrimMemory releases caches (not game state). The per-thread decode
+// cache is dropped; the translated code cache is retained because releasing it
+// mid-execution would crash the running guest.
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level) {
+    rottr::x64ThreadDecodeCache().releaseMemory();
+    LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);
 }
 
 }  // extern "C"

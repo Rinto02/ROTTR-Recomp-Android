@@ -70,6 +70,11 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeStopGameExecution();
     }
 
+    /** Releases caches (not game state) in response to Android onTrimMemory. */
+    public static void trimMemory(int level) {
+        if (sNativeAvailable) nativeTrimMemory(level);
+    }
+
     private static native String nativeLoadGameImage(
             int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
     private static native String nativeAnalyzeGameFiles(ContentResolver resolver,
@@ -80,4 +85,5 @@ public final class NativeBridge {
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();
     private static native void nativeSetStagesDone(int count);
+    private static native void nativeTrimMemory(int level);
 }

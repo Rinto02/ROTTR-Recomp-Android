@@ -1,6 +1,7 @@
 package com.rottr.recomp;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
@@ -179,6 +180,7 @@ public class MainActivity extends Activity {
         NativeBridge.setStagesDone(1);
         setContentView(boot);
         boot.addLine("CPU execution backend status:\n" + NativeBridge.x64RuntimeStatus());
+        logMemoryStatus("boot");
         boot.addLine("Loading ROTTR.exe and available DLLs, then starting unbounded "
                 + "x86-64 guest execution...");
         loadGameImage(boot, gameFolder);
@@ -271,6 +273,7 @@ public class MainActivity extends Activity {
             LogUtils.i(TAG, "All-files access not granted; using app-private diagnostics storage");
         }
         if (launcher != null) launcher.refreshStatus();
+        logMemoryStatus("onResume");
     }
 
     private void showRootStoragePrompt() {
@@ -302,6 +305,31 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() { LogUtils.i(TAG, "onPause"); super.onPause(); }
     @Override protected void onStop() { LogUtils.i(TAG, "onStop"); super.onStop(); }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        try {
+            NativeBridge.trimMemory(level);
+        } catch (Throwable error) {
+            LogUtils.exception("native trim memory", error);
+        }
+        logMemoryStatus("onTrimMemory level=" + level);
+    }
+
+    /** Logs available system memory alongside the native committed-guest heartbeat. */
+    private void logMemoryStatus(String context) {
+        try {
+            ActivityManager manager = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (manager == null) return;
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            LogUtils.i(TAG, "Memory " + context + ": availMem="
+                    + info.availMem + " lowMemory=" + info.lowMemory
+                    + " totalMem=" + info.totalMem);
+        } catch (Throwable error) {
+            LogUtils.exception("log memory status", error);
+        }
+    }
 
     private void acquireWakeLock() {
         try {

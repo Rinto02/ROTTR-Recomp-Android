@@ -599,6 +599,17 @@ size_t rottr_guest_size(const rottr_guest_mem *mem)
     return mem == NULL ? 0 : mem->size;
 }
 
+size_t rottr_guest_committed_bytes(const rottr_guest_mem *mem)
+{
+    if (mem == NULL || mem->state == NULL) return 0;
+    size_t committed = 0;
+    for (size_t i = 0; i < mem->page_count; ++i) {
+        if (mem->state[i] == ROTTR_REGION_COMMITTED)
+            committed += ROTTR_GUEST_PAGE_SIZE;
+    }
+    return committed;
+}
+
 int rottr_guest_read(rottr_guest_mem *mem, uintptr_t addr, void *dst,
                      size_t size)
 {

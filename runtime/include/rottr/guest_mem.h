@@ -194,6 +194,9 @@ rottr_guest_mem *rottr_guest_reserve_sparse(size_t size);
 /* Size in bytes of a guest reservation. */
 size_t rottr_guest_size(const rottr_guest_mem *mem);
 
+/* Total committed bytes across all pages of the reservation (I2 heartbeat). */
+size_t rottr_guest_committed_bytes(const rottr_guest_mem *mem);
+
 #ifdef __cplusplus
 }
 #endif
