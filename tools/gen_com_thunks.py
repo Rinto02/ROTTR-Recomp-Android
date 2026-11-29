@@ -5,7 +5,8 @@
 # `typedef struct <Name>Vtbl { ... } <Name>Vtbl;` and emits:
 #   * a metadata table: interface, method name, slot index, argument kinds
 #     (value / float / in-pointer / out-pointer / string / interface-in/out /
-#     array+count), and
+#     array+count), Win64 register-argument count, and stack argument kinds
+#     with callee-entry offsets ([rsp+0x28] onward), and
 #   * one C++ thunk per method, `com_thunk_<iface>_<method>(thisPtr, r1..r8)`,
 #     that forwards the raw Win64 argument words to the host
 #     `rottr_com_dispatch(ifaceId, slot, thisPtr, r1..r8)`.
@@ -35,6 +36,11 @@ K_STRING = 4
 K_IFACE_IN = 5
 K_IFACE_OUT = 6
 K_ARRAY = 7
+
+MAX_ARG_COUNT = 16
+WIN64_REGISTER_ARG_COUNT = 4
+WIN64_FIRST_STACK_ARG_OFFSET = 0x28
+WIN64_STACK_ARG_SIZE = 8
 
 DEFAULT_HEADERS = [
     "d3d11.h", "d3d11_1.h", "d3d11_2.h", "d3d11_3.h", "d3d11_4.h",
@@ -80,10 +86,15 @@ def classify(param):
     # String pointer types.
     if any(t in p for t in ("LPCSTR", "LPCWSTR", "LPSTR", "LPWSTR", "char *", "char*", "WCHAR *", "WCHAR*")):
         return K_STRING
-    # Interface pointer out: <Iface> **  or void **
+    # Interface pointer out: <Iface> ** or void **.
     if "**" in p:
         return K_IFACE_OUT
-    # Generic out pointer (non-const single pointer to a struct).
+    # COM interface pointers are input objects unless passed by double pointer.
+    if "*" in p and re.search(
+            r"\b(?:IUnknown|IClassFactory|IStream|ID3D\w*|IDXGI\w*)\s*\*",
+            p):
+        return K_IFACE_IN
+    # Generic pointer arguments.
     if "*" in p:
         if is_const:
             # const T* -> in-pointer (REFIID/REFGUID arrive as pointers too).
@@ -167,8 +178,12 @@ def write_header(out_dir, methods):
         "  const char* iface;",
         "  const char* name;",
         "  uint32_t slot;",
-        "  uint8_t argCount;",
-        "  uint8_t argKinds[16];",
+        "  uint8_t argCount;          // total arguments, including This",
+        "  uint8_t registerArgCount;  // first four Win64 argument registers",
+        "  uint8_t stackArgCount;",
+        "  uint8_t argKinds[16];       // all arguments, including stack arguments",
+        "  uint16_t stackArgOffsets[12]; // offsets from callee-entry RSP",
+        "  uint8_t stackArgKinds[12];",
         "};",
         "",
         "extern const ComMethodMeta kComMethodTable[];",
@@ -213,11 +228,23 @@ def write_source(out_dir, methods):
         "const ComMethodMeta kComMethodTable[] = {",
     ]
     for iface, name, slot, kinds in methods:
-        count = min(len(kinds), 16)
-        padded = list(kinds[:16]) + [K_VALUE] * (16 - count)
+        count = min(len(kinds), MAX_ARG_COUNT)
+        padded = list(kinds[:MAX_ARG_COUNT]) + [K_VALUE] * (MAX_ARG_COUNT - count)
+        register_count = min(count, WIN64_REGISTER_ARG_COUNT)
+        stack_count = max(0, count - WIN64_REGISTER_ARG_COUNT)
+        stack_kinds = list(kinds[WIN64_REGISTER_ARG_COUNT:WIN64_REGISTER_ARG_COUNT + 12])
+        stack_kinds += [K_VALUE] * (12 - len(stack_kinds))
+        stack_offsets = [
+            WIN64_FIRST_STACK_ARG_OFFSET + i * WIN64_STACK_ARG_SIZE
+            for i in range(stack_count)
+        ]
+        stack_offsets += [0] * (12 - len(stack_offsets))
         arr = ", ".join(str(k) for k in padded)
-        lines.append('  {"%s", "%s", %d, %d, {%s}},' % (
-            iface, name, slot, count, arr))
+        stack_kind_arr = ", ".join(str(k) for k in stack_kinds)
+        stack_offset_arr = ", ".join("0x%02X" % offset for offset in stack_offsets)
+        lines.append('  {"%s", "%s", %d, %d, %d, %d, {%s}, {%s}, {%s}},' % (
+            iface, name, slot, count, register_count, stack_count,
+            arr, stack_offset_arr, stack_kind_arr))
     lines.append("};")
     lines.append("")
     lines.append("const size_t kComMethodCount = %d;" % len(methods))
