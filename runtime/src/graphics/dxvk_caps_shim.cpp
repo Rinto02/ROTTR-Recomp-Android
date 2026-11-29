@@ -26,3 +26,5 @@ void dxvk_caps_shim_apply(DxvkCaps& caps) {
   if (!caps.textureCompressionBC)
     ROTTR_DXVK_LOG("fallback: textureCompressionBC unsupported -> runtime/src/graphics/bc_decode.cpp compute decode");
 }
+
+}  // namespace rottr
