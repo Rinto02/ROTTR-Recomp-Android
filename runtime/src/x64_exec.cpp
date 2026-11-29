@@ -8,6 +8,7 @@
 
 #include <softfloat.h>
 
+#include <array>
 #include <atomic>
 #include <cfenv>
 #include <chrono>
@@ -185,6 +186,107 @@ float halfToFloat(uint16_t value) {
     return result;
 }
 
+
+uint8_t aesGfMultiply(uint8_t a, uint8_t b) {
+    uint8_t result = 0;
+    for (unsigned bit = 0; bit < 8; ++bit) {
+        if ((b & 1U) != 0) result ^= a;
+        const bool high = (a & 0x80U) != 0;
+        a = static_cast<uint8_t>(a << 1U);
+        if (high) a ^= 0x1bU;
+        b = static_cast<uint8_t>(b >> 1U);
+    }
+    return result;
+}
+uint8_t aesGfPower(uint8_t value, unsigned exponent) {
+    uint8_t result = 1;
+    while (exponent != 0) {
+        if ((exponent & 1U) != 0) result = aesGfMultiply(result, value);
+        value = aesGfMultiply(value, value);
+        exponent >>= 1U;
+    }
+    return result;
+}
+uint8_t aesRotateByte(uint8_t value, unsigned amount) {
+    return static_cast<uint8_t>((value << amount) | (value >> (8U - amount)));
+}
+uint8_t aesSubByte(uint8_t value) {
+    const uint8_t inverse = value == 0 ? 0 : aesGfPower(value, 254);
+    return static_cast<uint8_t>(inverse ^ aesRotateByte(inverse, 1) ^
+                                aesRotateByte(inverse, 2) ^
+                                aesRotateByte(inverse, 3) ^
+                                aesRotateByte(inverse, 4) ^ 0x63U);
+}
+uint8_t aesInverseSubByte(uint8_t value) {
+    static const std::array<uint8_t, 256> inverse = [] {
+        std::array<uint8_t, 256> table{};
+        for (unsigned i = 0; i < 256; ++i)
+            table[aesSubByte(static_cast<uint8_t>(i))] = static_cast<uint8_t>(i);
+        return table;
+    }();
+    return inverse[value];
+}
+void aesAddRoundKey(uint8_t state[16], const uint8_t key[16]) {
+    for (unsigned i = 0; i < 16; ++i) state[i] ^= key[i];
+}
+void aesSubBytes(uint8_t state[16], bool inverse) {
+    for (unsigned i = 0; i < 16; ++i)
+        state[i] = inverse ? aesInverseSubByte(state[i]) : aesSubByte(state[i]);
+}
+void aesShiftRows(uint8_t state[16], bool inverse) {
+    uint8_t shifted[16];
+    for (unsigned column = 0; column < 4; ++column) {
+        for (unsigned row = 0; row < 4; ++row) {
+            const unsigned sourceColumn = inverse
+                ? (column + 4U - row) & 3U
+                : (column + row) & 3U;
+            shifted[column * 4U + row] = state[sourceColumn * 4U + row];
+        }
+    }
+    std::memcpy(state, shifted, sizeof(shifted));
+}
+void aesMixColumns(uint8_t state[16], bool inverse) {
+    for (unsigned column = 0; column < 4; ++column) {
+        uint8_t* p = state + column * 4U;
+        const uint8_t a = p[0], b = p[1], c = p[2], d = p[3];
+        if (!inverse) {
+            p[0] = static_cast<uint8_t>(aesGfMultiply(a, 2) ^ aesGfMultiply(b, 3) ^ c ^ d);
+            p[1] = static_cast<uint8_t>(a ^ aesGfMultiply(b, 2) ^ aesGfMultiply(c, 3) ^ d);
+            p[2] = static_cast<uint8_t>(a ^ b ^ aesGfMultiply(c, 2) ^ aesGfMultiply(d, 3));
+            p[3] = static_cast<uint8_t>(aesGfMultiply(a, 3) ^ b ^ c ^ aesGfMultiply(d, 2));
+        } else {
+            p[0] = static_cast<uint8_t>(aesGfMultiply(a, 14) ^ aesGfMultiply(b, 11) ^ aesGfMultiply(c, 13) ^ aesGfMultiply(d, 9));
+            p[1] = static_cast<uint8_t>(aesGfMultiply(a, 9) ^ aesGfMultiply(b, 14) ^ aesGfMultiply(c, 11) ^ aesGfMultiply(d, 13));
+            p[2] = static_cast<uint8_t>(aesGfMultiply(a, 13) ^ aesGfMultiply(b, 9) ^ aesGfMultiply(c, 14) ^ aesGfMultiply(d, 11));
+            p[3] = static_cast<uint8_t>(aesGfMultiply(a, 11) ^ aesGfMultiply(b, 13) ^ aesGfMultiply(c, 9) ^ aesGfMultiply(d, 14));
+        }
+    }
+}
+void aesEncryptRound(uint8_t state[16], const uint8_t key[16], bool last) {
+    aesSubBytes(state, false);
+    aesShiftRows(state, false);
+    if (!last) aesMixColumns(state, false);
+    aesAddRoundKey(state, key);
+}
+void aesDecryptRound(uint8_t state[16], const uint8_t key[16], bool last) {
+    aesShiftRows(state, true);
+    aesSubBytes(state, true);
+    if (!last) aesMixColumns(state, true);
+    aesAddRoundKey(state, key);
+}
+void aesKeygenAssist(uint8_t output[16], const uint8_t input[16], uint8_t rcon) {
+    for (unsigned word = 0; word < 2; ++word) {
+        uint8_t substituted[4];
+        const unsigned source = word == 0 ? 4U : 12U;
+        for (unsigned i = 0; i < 4; ++i)
+            substituted[i] = aesSubByte(input[source + i]);
+        std::memcpy(output + word * 8U, substituted, sizeof(substituted));
+        output[word * 8U + 4U] = static_cast<uint8_t>(substituted[1] ^ rcon);
+        output[word * 8U + 5U] = substituted[2];
+        output[word * 8U + 6U] = substituted[3];
+        output[word * 8U + 7U] = substituted[0];
+    }
+}
 uint64_t applyOp(AtomicOp op, uint64_t a, uint64_t b) {
     switch (op) {
         case AtomicOp::Add: return a + b;
@@ -3895,6 +3997,29 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         if (loc.kind == Loc::Kind::Mem) {
             if (!writeMem(loc.addr, &cpu_.mxcsr, 4)) { memFault(loc.addr); return Flow::Fail; }
         } else return unsupported(), Flow::Fail;
+        return Flow::Next;
+    }
+
+
+    // B7.5.1 AES-NI instructions operate on one 128-bit XMM state.
+    if (m == ZYDIS_MNEMONIC_AESENC || m == ZYDIS_MNEMONIC_AESENCLAST ||
+        m == ZYDIS_MNEMONIC_AESDEC || m == ZYDIS_MNEMONIC_AESDECLAST ||
+        m == ZYDIS_MNEMONIC_AESIMC || m == ZYDIS_MNEMONIC_AESKEYGENASSIST) {
+        if (!loadXmm(1, b)) return Flow::Fail;
+        if (m == ZYDIS_MNEMONIC_AESKEYGENASSIST) {
+            if (ops[2].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) return Flow::Fail;
+            aesKeygenAssist(a, b, static_cast<uint8_t>(ops[2].imm.value.u));
+        } else if (m == ZYDIS_MNEMONIC_AESIMC) {
+            std::memcpy(a, b, sizeof(a));
+            aesMixColumns(a, true);
+        } else {
+            if (!loadXmm(0, a)) return Flow::Fail;
+            if (m == ZYDIS_MNEMONIC_AESENC || m == ZYDIS_MNEMONIC_AESENCLAST)
+                aesEncryptRound(a, b, m == ZYDIS_MNEMONIC_AESENCLAST);
+            else
+                aesDecryptRound(a, b, m == ZYDIS_MNEMONIC_AESDECLAST);
+        }
+        if (!storeXmm(0, a)) return Flow::Fail;
         return Flow::Next;
     }
 

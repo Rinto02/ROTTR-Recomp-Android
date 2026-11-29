@@ -348,6 +348,12 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
     };
     if (extension == "F16C")
         return supportedF16c.find(mnemonic) != supportedF16c.end();
+    static const std::unordered_set<std::string> supportedAes = {
+        "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc",
+        "aeskeygenassist"
+    };
+    if (extension == "AES")
+        return supportedAes.find(mnemonic) != supportedAes.end();
     if (extension == "SSE" || extension == "SSE2" ||
         extension == "SSE3" || extension == "SSSE3" ||
         extension == "SSE4" || extension == "SSE4A")
