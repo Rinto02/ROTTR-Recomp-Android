@@ -286,11 +286,15 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad",
         "pslldq", "psrldq", "pmaddwd", "psadbw", "pmovmskb", "movmskps", "movmskpd",
         "movlps", "movhps", "movlhps", "movhlps", "movntps", "movntpd", "movntdq",
-        "maskmovdqu"
+        "maskmovdqu",
+        "haddps", "haddpd", "hsubps", "hsubpd", "addsubps", "addsubpd", "movddup",
+        "pshufb", "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "phsubsw",
+        "psignb", "psignw", "psignd", "palignr"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();
-    if (extension == "SSE" || extension == "SSE2")
+    if (extension == "SSE" || extension == "SSE2" ||
+        extension == "SSE3" || extension == "SSSE3")
         return supportedSse.find(mnemonic) != supportedSse.end();
     return false;
 }

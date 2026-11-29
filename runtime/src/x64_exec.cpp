@@ -3738,6 +3738,221 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
     }
 
+    // B5.1 SSE3 + SSSE3 (HADDPS/HADDPD/HSUBPS/HSUBPD/ADDSUBPS/ADDSUBPD/MOVDDUP/
+    // PSHUFB/PHADDW/PHADDD/PHSUBW/PHSUBD/PMADDUBSW/PHSUBSW/PSIGNB/PSIGNW/PSIGND/
+    // PALIGNR).
+    {
+        auto b51 = [](ZydisMnemonic mm) -> int {
+            switch (mm) {
+                case ZYDIS_MNEMONIC_HADDPS: return 0;
+                case ZYDIS_MNEMONIC_HADDPD: return 1;
+                case ZYDIS_MNEMONIC_HSUBPS: return 2;
+                case ZYDIS_MNEMONIC_HSUBPD: return 3;
+                case ZYDIS_MNEMONIC_ADDSUBPS: return 4;
+                case ZYDIS_MNEMONIC_ADDSUBPD: return 5;
+                case ZYDIS_MNEMONIC_MOVDDUP: return 6;
+                case ZYDIS_MNEMONIC_PSHUFB: return 7;
+                case ZYDIS_MNEMONIC_PHADDW: return 8;
+                case ZYDIS_MNEMONIC_PHADDD: return 9;
+                case ZYDIS_MNEMONIC_PHSUBW: return 10;
+                case ZYDIS_MNEMONIC_PHSUBD: return 11;
+                case ZYDIS_MNEMONIC_PMADDUBSW: return 12;
+                case ZYDIS_MNEMONIC_PHSUBSW: return 13;
+                case ZYDIS_MNEMONIC_PSIGNB: return 14;
+                case ZYDIS_MNEMONIC_PSIGNW: return 15;
+                case ZYDIS_MNEMONIC_PSIGND: return 16;
+                case ZYDIS_MNEMONIC_PALIGNR: return 17;
+                default: return -1;
+            }
+        };
+        const int k = b51(m);
+        if (k >= 0) {
+            uint8_t dst[16];
+            if (!loadXmm(0, dst)) return Flow::Fail;
+            uint8_t srcb[16];
+            memset(srcb, 0, 16);
+            const int si = xmmIdx(1);
+            if (si >= 0) {
+                if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else {
+                Loc loc;
+                if (!locate(ops[1], loc)) return Flow::Fail;
+                if (loc.kind == Loc::Kind::Mem) {
+                    if (!readMem(loc.addr, srcb, 16)) { memFault(loc.addr); return Flow::Fail; }
+                } else {
+                    return Flow::Fail;
+                }
+            }
+            uint8_t out[16];
+            memcpy(out, dst, 16);
+            if (k <= 5) {  // horizontal add/sub
+                const bool pd = (k == 1 || k == 3 || k == 5);
+                const bool sub = (k == 2 || k == 3);
+                const bool addsub = (k == 4 || k == 5);
+                if (pd) {
+                    double a0, a1, b0, b1;
+                    memcpy(&a0, dst, 8);
+                    memcpy(&a1, dst + 8, 8);
+                    memcpy(&b0, srcb, 8);
+                    memcpy(&b1, srcb + 8, 8);
+                    double r0, r1;
+                    if (addsub) {
+                        r0 = a0 - a1;
+                        r1 = b0 + b1;
+                    } else {
+                        r0 = sub ? (a0 - a1) : (a0 + a1);
+                        r1 = sub ? (b0 - b1) : (b0 + b1);
+                    }
+                    memcpy(out, &r0, 8);
+                    memcpy(out + 8, &r1, 8);
+                } else {
+                    float a[4];
+                    float b[4];
+                    memcpy(a, dst, 16);
+                    memcpy(b, srcb, 16);
+                    float r[4];
+                    if (addsub) {
+                        r[0] = a[0] - a[1];
+                        r[1] = a[2] + a[3];
+                        r[2] = b[0] - b[1];
+                        r[3] = b[2] + b[3];
+                    } else {
+                        r[0] = sub ? (a[0] - a[1]) : (a[0] + a[1]);
+                        r[1] = sub ? (a[2] - a[3]) : (a[2] + a[3]);
+                        r[2] = sub ? (b[0] - b[1]) : (b[0] + b[1]);
+                        r[3] = sub ? (b[2] - b[3]) : (b[2] + b[3]);
+                    }
+                    memcpy(out, r, 16);
+                }
+            } else if (k == 6) {  // MOVDDUP
+                memcpy(out + 8, srcb, 8);
+            } else if (k == 7) {  // PSHUFB
+                for (int j = 0; j < 16; ++j) {
+                    out[j] = (srcb[j] & 0x80u) ? 0 : dst[srcb[j] & 0x0Fu];
+                }
+            } else if (k == 8 || k == 9) {  // PHADDW/PHADDD
+                if (k == 8) {
+                    for (int j = 0; j < 8; ++j) {
+                        const uint8_t* p = (j < 4) ? dst : srcb;
+                        int16_t v0 = 0;
+                        int16_t v1 = 0;
+                        memcpy(&v0, p + (j % 4) * 4, 2);
+                        memcpy(&v1, p + (j % 4) * 4 + 2, 2);
+                        const int16_t r = static_cast<int16_t>(v0 + v1);
+                        memcpy(out + j * 2, &r, 2);
+                    }
+                } else {
+                    for (int j = 0; j < 4; ++j) {
+                        const uint8_t* p = (j < 2) ? dst : srcb;
+                        const int idx = j % 2;
+                        int32_t v0 = 0;
+                        int32_t v1 = 0;
+                        memcpy(&v0, p + idx * 8, 4);
+                        memcpy(&v1, p + idx * 8 + 4, 4);
+                        const int32_t r = v0 + v1;
+                        memcpy(out + j * 4, &r, 4);
+                    }
+                }
+            } else if (k == 10 || k == 11) {  // PHSUBW/PHSUBD
+                if (k == 10) {
+                    for (int j = 0; j < 8; ++j) {
+                        const uint8_t* p = (j < 4) ? dst : srcb;
+                        const int idx = (j % 4) * 4;
+                        int16_t v0 = 0;
+                        int16_t v1 = 0;
+                        memcpy(&v0, p + idx, 2);
+                        memcpy(&v1, p + idx + 2, 2);
+                        const int16_t r = static_cast<int16_t>(v0 - v1);
+                        memcpy(out + j * 2, &r, 2);
+                    }
+                } else {
+                    for (int j = 0; j < 4; ++j) {
+                        const uint8_t* p = (j < 2) ? dst : srcb;
+                        const int idx = (j % 2) * 8;
+                        int32_t v0 = 0;
+                        int32_t v1 = 0;
+                        memcpy(&v0, p + idx, 4);
+                        memcpy(&v1, p + idx + 4, 4);
+                        const int32_t r = v0 - v1;
+                        memcpy(out + j * 4, &r, 4);
+                    }
+                }
+            } else if (k == 12) {  // PMADDUBSW
+                for (int j = 0; j < 8; ++j) {
+                    const uint8_t ua0 = dst[j * 2];
+                    const uint8_t ua1 = dst[j * 2 + 1];
+                    const int8_t sb0 = static_cast<int8_t>(srcb[j * 2]);
+                    const int8_t sb1 = static_cast<int8_t>(srcb[j * 2 + 1]);
+                    int r = static_cast<int>(ua0) * sb0 + static_cast<int>(ua1) * sb1;
+                    if (r > 32767) r = 32767;
+                    if (r < -32768) r = -32768;
+                    const int16_t rr = static_cast<int16_t>(r);
+                    memcpy(out + j * 2, &rr, 2);
+                }
+            } else if (k == 13) {  // PHSUBSW
+                for (int j = 0; j < 8; ++j) {
+                    const uint8_t* p = (j < 4) ? dst : srcb;
+                    const int idx = (j % 4) * 4;
+                    int16_t v0 = 0;
+                    int16_t v1 = 0;
+                    memcpy(&v0, p + idx, 2);
+                    memcpy(&v1, p + idx + 2, 2);
+                    int r = static_cast<int>(v0) - static_cast<int>(v1);
+                    if (r > 32767) r = 32767;
+                    if (r < -32768) r = -32768;
+                    const int16_t rr = static_cast<int16_t>(r);
+                    memcpy(out + j * 2, &rr, 2);
+                }
+            } else if (k >= 14 && k <= 16) {  // PSIGNB/W/D
+                const int esz = 1 << (k - 14);
+                const int lanes = 16 / esz;
+                for (int j = 0; j < lanes; ++j) {
+                    const int off = j * esz;
+                    int sign = 0;
+                    if (esz == 1) {
+                        sign = static_cast<int8_t>(srcb[off]) < 0 ? -1
+                              : (static_cast<int8_t>(srcb[off]) > 0 ? 1 : 0);
+                    } else if (esz == 2) {
+                        int16_t v = 0;
+                        memcpy(&v, srcb + off, 2);
+                        sign = v < 0 ? -1 : (v > 0 ? 1 : 0);
+                    } else {
+                        int32_t v = 0;
+                        memcpy(&v, srcb + off, 4);
+                        sign = v < 0 ? -1 : (v > 0 ? 1 : 0);
+                    }
+                    if (esz == 1) {
+                        out[off] = static_cast<uint8_t>(sign * static_cast<int8_t>(dst[off]));
+                    } else if (esz == 2) {
+                        int16_t v = 0;
+                        memcpy(&v, dst + off, 2);
+                        v = static_cast<int16_t>(sign * v);
+                        memcpy(out + off, &v, 2);
+                    } else {
+                        int32_t v = 0;
+                        memcpy(&v, dst + off, 4);
+                        v = sign * v;
+                        memcpy(out + off, &v, 4);
+                    }
+                }
+            } else if (k == 17) {  // PALIGNR
+                Loc ploc;
+                if (!locate(ops[2], ploc)) return Flow::Fail;
+                const uint64_t imm = ploc.imm & 0xFFu;
+                uint8_t tmp[32];
+                memcpy(tmp, dst, 16);
+                memcpy(tmp + 16, srcb, 16);
+                if (imm >= 32) {
+                    memset(out, 0, 16);
+                } else {
+                    memmove(out, tmp + imm, 16);
+                }
+            }
+            if (!storeXmm(0, out)) return Flow::Fail;
+            return Flow::Next;
+        }
+    }
+
     // For anything else SSE, return unsupported
     return unsupported(), Flow::Fail;
 }
