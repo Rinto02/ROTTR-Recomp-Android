@@ -47,6 +47,13 @@ uint64_t rottr_dxgi_create_factory(uint64_t out);
 uint64_t rottr_d3d11_create_device(uint64_t out);
 uint64_t rottr_d3d11_create_device_and_swap_chain();
 
+// Forward declarations for Android host module registration functions
+// defined in other rottr_runtime translation units.
+void registerXInputHostModule();
+void registerXAudioHostModule();
+void registerWASAPIHostModules();
+void registerDirectSoundHostModule();
+
 namespace {
 
 constexpr uint32_t kS_OK = 0;
@@ -430,6 +437,17 @@ void registerD3dHostModules() {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(d3dcompiler));
     }
+}
+
+// Android entry point: explicitly register all host modules that live in
+// rottr_runtime. Called from win32_host.cpp instead of weak symbol
+// references, which may not be resolved from a static library archive.
+void registerAndroidHostModules() {
+    registerD3dHostModules();
+    registerXInputHostModule();
+    registerXAudioHostModule();
+    registerWASAPIHostModules();
+    registerDirectSoundHostModule();
 }
 
 }  // namespace rottr

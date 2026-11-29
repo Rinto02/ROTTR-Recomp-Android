@@ -3153,14 +3153,12 @@ void registerWindowHostModule();
 void registerComHostModule();
 void registerNetHostModule();
 void registerSystemHostModule();
-// Provided by the Android-only graphics library (rottr_runtime). Weak so the
-// core (non-Android) build links without it.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((weak)) void registerD3dHostModules();
-__attribute__((weak)) void registerXInputHostModule();
-__attribute__((weak)) void registerXAudioHostModule();
-__attribute__((weak)) void registerWASAPIHostModules();
-__attribute__((weak)) void registerDirectSoundHostModule();
+// On Android, the D3D/XInput/XAudio/WASAPI/DirectSound host modules live in
+// rottr_runtime (a static library). A weak reference alone may not pull them
+// out of the archive, so call one explicit Android registration function
+// instead of relying on weak symbol resolution.
+#if defined(__ANDROID__)
+extern void registerAndroidHostModules();
 #endif
 void registerHostModules() {
     HostModule k32;
@@ -3299,12 +3297,8 @@ void registerHostModules() {
     registerUserHostModules();
     registerExtraHostModules();
     registerLocaleHostModule();
-#if defined(__GNUC__) || defined(__clang__)
-    if (registerD3dHostModules != nullptr) registerD3dHostModules();
-    if (registerXInputHostModule != nullptr) registerXInputHostModule();
-    if (registerXAudioHostModule != nullptr) registerXAudioHostModule();
-    if (registerWASAPIHostModules != nullptr) registerWASAPIHostModules();
-    if (registerDirectSoundHostModule != nullptr) registerDirectSoundHostModule();
+#if defined(__ANDROID__)
+    registerAndroidHostModules();
 #endif
     registerComHostModule();
     registerNetHostModule();
