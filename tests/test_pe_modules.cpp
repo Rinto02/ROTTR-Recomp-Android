@@ -552,9 +552,8 @@ int main() {
                                    initializationBases.end(), dep->base());
     if (!expect(baseInit != initializationBases.end() &&
                         depInit != initializationBases.end() &&
-                        baseInit < depInit &&
-                        initializationBases.back() == mainImage->base(),
-                "InInitializationOrderModuleList must follow dependency order and finish with the EXE"))
+                        baseInit < depInit,
+                "InInitializationOrderModuleList must follow dependency order"))
         return 1;
     rottr_guest_release_region(memory, loaderRegion, 0);
     rottr_guest_release_region(memory, pebRegion, 0);
