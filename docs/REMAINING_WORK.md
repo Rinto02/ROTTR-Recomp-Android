@@ -197,10 +197,15 @@ Goal: replace double conversions in FPREM, FPREM1, FSCALE, and FXTRACT with extF
 Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
 Done when: remainder/scaling/extract retain extF80 precision, implement partial-remainder C2 behavior, and do not use host double.
 
-### B6.3.2.2 F2XM1/FYL2X/FPTAN/FPATAN in extF80 — TODO
-Goal: replace std::exp2/log2/tan/atan2 and double intermediates with extF80-preserving algorithms and correct x87 status updates.
-Files: runtime/src/x64_exec.cpp (Executor::execX87), runtime/src/guest.c.
-Done when: all four operations retain extF80 precision and update C0-C3/TOP/status without host-double intermediate results.
+### B6.3.2.2 F2XM1/FYL2X in extF80 — TODO
+Goal: replace std::exp2/log2 and double intermediates with extF80-preserving series algorithms and correct x87 stack/status updates.
+Files: runtime/src/x64_exec.cpp (Executor::execX87).
+Done when: F2XM1 and FYL2X retain extF80 precision, write the architecturally correct stack registers, and use no host-double intermediate results.
+
+### B6.3.2.3 FPTAN/FPATAN in extF80 — TODO
+Goal: replace std::tan/atan2 and double intermediates with extF80 range reduction/series algorithms and correct x87 stack/status updates.
+Files: runtime/src/x64_exec.cpp (Executor::execX87).
+Done when: FPTAN and FPATAN retain extF80 precision, write/push/pop the architecturally correct stack registers, and use no host-double intermediate results.
 
 ### B7.1 YMM state + VEX operand wrapper — DONE-CODE
 Goal: 256-bit YMM state in rottr_cpu; VEX prefix decode (2/3 byte) producing a VEX operand wrapper.
