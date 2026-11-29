@@ -67,8 +67,8 @@ file(READ "${WSI_PLATFORM_H}" PLATFORM_H)
 string(FIND "${PLATFORM_H}" "extern WsiBootstrap AndroidWSI;" PLATFORM_H_MARK)
 if(PLATFORM_H_MARK EQUAL -1)
   string(REPLACE
-    "#if defined(DXVK_WSI_GLFW)\n  extern WsiBootstrap GlfwWSI;\n#endif\n\n  void init();"
-    "#if defined(DXVK_WSI_GLFW)\n  extern WsiBootstrap GlfwWSI;\n#endif\n#if defined(DXVK_WSI_ANDROID)\n  extern WsiBootstrap AndroidWSI;\n#endif\n\n  void init();"
+    "#if defined(DXVK_WSI_WAYLAND)\n  extern WsiBootstrap WaylandWSI;\n#endif\n\n  void init();"
+    "#if defined(DXVK_WSI_WAYLAND)\n  extern WsiBootstrap WaylandWSI;\n#endif\n#if defined(DXVK_WSI_ANDROID)\n  extern WsiBootstrap AndroidWSI;\n#endif\n\n  void init();"
     PLATFORM_H "${PLATFORM_H}")
   string(FIND "${PLATFORM_H}" "extern WsiBootstrap AndroidWSI;" PLATFORM_H_MARK)
   if(PLATFORM_H_MARK EQUAL -1)
@@ -82,8 +82,8 @@ file(READ "${WSI_PLATFORM_CPP}" PLATFORM_CPP)
 string(FIND "${PLATFORM_CPP}" "&AndroidWSI" PLATFORM_CPP_MARK)
 if(PLATFORM_CPP_MARK EQUAL -1)
   string(REPLACE
-    "#if defined(DXVK_WSI_GLFW)\n    &GlfwWSI,\n#endif\n  };"
-    "#if defined(DXVK_WSI_GLFW)\n    &GlfwWSI,\n#endif\n#if defined(DXVK_WSI_ANDROID)\n    &AndroidWSI,\n#endif\n  };"
+    "#if defined(DXVK_WSI_WAYLAND)\n    &WaylandWSI,\n#endif\n  };"
+    "#if defined(DXVK_WSI_WAYLAND)\n    &WaylandWSI,\n#endif\n#if defined(DXVK_WSI_ANDROID)\n    &AndroidWSI,\n#endif\n  };"
     PLATFORM_CPP "${PLATFORM_CPP}")
   string(FIND "${PLATFORM_CPP}" "&AndroidWSI" PLATFORM_CPP_MARK)
   if(PLATFORM_CPP_MARK EQUAL -1)
