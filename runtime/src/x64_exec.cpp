@@ -2532,6 +2532,15 @@ Executor::Flow Executor::execX87() {
             case ZYDIS_MNEMONIC_FDIV: case ZYDIS_MNEMONIC_FDIVP:
             case ZYDIS_MNEMONIC_FCHS: case ZYDIS_MNEMONIC_FABS:
             case ZYDIS_MNEMONIC_FSQRT: case ZYDIS_MNEMONIC_FXCH:
+            case ZYDIS_MNEMONIC_FUCOMP: case ZYDIS_MNEMONIC_FUCOMPP:
+            case ZYDIS_MNEMONIC_FCOMI: case ZYDIS_MNEMONIC_FUCOMI:
+            case ZYDIS_MNEMONIC_FNSTCW: case ZYDIS_MNEMONIC_FNSTSW:
+            case ZYDIS_MNEMONIC_FLDCW: case ZYDIS_MNEMONIC_FWAIT:
+            case ZYDIS_MNEMONIC_FXSAVE: case ZYDIS_MNEMONIC_FXRSTOR:
+            case ZYDIS_MNEMONIC_F2XM1: case ZYDIS_MNEMONIC_FYL2X:
+            case ZYDIS_MNEMONIC_FPTAN: case ZYDIS_MNEMONIC_FPATAN:
+            case ZYDIS_MNEMONIC_FXTRACT: case ZYDIS_MNEMONIC_FPREM:
+            case ZYDIS_MNEMONIC_FPREM1: case ZYDIS_MNEMONIC_FSCALE:
                 return true;
             default:
                 return false;
@@ -2664,6 +2673,139 @@ Executor::Flow Executor::execX87() {
             return Flow::Next;
         }
     }
+    // B6.3 compares (FUCOMP/FUCOMPP/FCOMI/FUCOMI).
+    if (m == ZYDIS_MNEMONIC_FUCOMP || m == ZYDIS_MNEMONIC_FUCOMPP ||
+        m == ZYDIS_MNEMONIC_FCOMI || m == ZYDIS_MNEMONIC_FUCOMI) {
+        extFloat80_t a;
+        extFloat80_t b;
+        loadExt(stIdx(0), a);
+        if (m == ZYDIS_MNEMONIC_FCOMI || m == ZYDIS_MNEMONIC_FUCOMI) {
+            const unsigned i = static_cast<unsigned>(ops[0].reg.value - ZYDIS_REGISTER_ST0);
+            loadExt(stIdx(i), b);
+        } else {
+            const unsigned i = (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER)
+                                   ? static_cast<unsigned>(ops[0].reg.value - ZYDIS_REGISTER_ST0)
+                                   : 0u;
+            loadExt(stIdx(i ? i : 1), b);
+        }
+        const bool unordered = ((a.signExp & 0x7FFFu) == 0x7FFFu && a.significand != 0) ||
+                               ((b.signExp & 0x7FFFu) == 0x7FFFu && b.significand != 0);
+        // Condition codes C0..C3 in FSW bits 8..11.
+        uint16_t cc = 0;
+        if (unordered) {
+            cc = (1u << 8) | (1u << 9) | (1u << 10);
+        } else {
+            const double da = extF80_to_f64(a);
+            const double db = extF80_to_f64(b);
+            if (da > db) cc = 0;
+            else if (da < db) cc = (1u << 8);
+            else cc = (1u << 11);
+        }
+        cpu_.fsw = static_cast<uint16_t>((cpu_.fsw & ~0x0F00u) | cc);
+        if (m == ZYDIS_MNEMONIC_FUCOMPP) { pop(); pop(); }
+        else if (m == ZYDIS_MNEMONIC_FUCOMP) { pop(); }
+        return Flow::Next;
+    }
+    // B6.3 environment (FNSTCW/FNSTSW/FLDCW/FWAIT).
+    if (m == ZYDIS_MNEMONIC_FNSTCW || m == ZYDIS_MNEMONIC_FNSTSW) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        const uint16_t v = (m == ZYDIS_MNEMONIC_FNSTCW) ? cpu_.fcw : cpu_.fsw;
+        if (!store(l, v)) return Flow::Fail;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_FLDCW) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        uint64_t v = 0;
+        if (!load(l, v)) return Flow::Fail;
+        cpu_.fcw = static_cast<uint16_t>(v & 0xFFFFu);
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_FWAIT) {
+        return Flow::Next;
+    }
+    // B6.3 FXSAVE/FXRSTOR (x87 state at 0..31, ST at 32..111).
+    if (m == ZYDIS_MNEMONIC_FXSAVE || m == ZYDIS_MNEMONIC_FXRSTOR) {
+        Loc l;
+        if (!locate(ops[0], l)) return Flow::Fail;
+        if (l.kind != Loc::Kind::Mem) return Flow::Fail;
+        uint8_t buf[512];
+        if (m == ZYDIS_MNEMONIC_FXSAVE) {
+            memset(buf, 0, sizeof buf);
+            memcpy(buf, &cpu_.fcw, 2);
+            memcpy(buf + 2, &cpu_.fsw, 2);
+            memcpy(buf + 4, &cpu_.ftw, 2);
+            memcpy(buf + 8, &cpu_.mxcsr, 4);
+            for (int i = 0; i < 8; ++i) memcpy(buf + 32 + i * 16, cpu_.st[i], 10);
+            if (!writeMem(l.addr, buf, sizeof buf)) { memFault(l.addr); return Flow::Fail; }
+        } else {
+            if (!readMem(l.addr, buf, sizeof buf)) { memFault(l.addr); return Flow::Fail; }
+            memcpy(&cpu_.fcw, buf, 2);
+            memcpy(&cpu_.fsw, buf + 2, 2);
+            memcpy(&cpu_.ftw, buf + 4, 2);
+            memcpy(&cpu_.mxcsr, buf + 8, 4);
+            for (int i = 0; i < 8; ++i) memcpy(cpu_.st[i], buf + 32 + i * 16, 10);
+        }
+        return Flow::Next;
+    }
+    // B6.3 transcendentals via host libm on the double value.
+    if (m == ZYDIS_MNEMONIC_F2XM1 || m == ZYDIS_MNEMONIC_FYL2X ||
+        m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN ||
+        m == ZYDIS_MNEMONIC_FXTRACT || m == ZYDIS_MNEMONIC_FPREM ||
+        m == ZYDIS_MNEMONIC_FPREM1 || m == ZYDIS_MNEMONIC_FSCALE) {
+        extFloat80_t a;
+        loadExt(stIdx(0), a);
+        const double da = extF80_to_f64(a);
+        double r = da;
+        bool pushOne = false;
+        bool popAfter = false;
+        switch (m) {
+            case ZYDIS_MNEMONIC_F2XM1: r = std::exp2(da) - 1.0; break;
+            case ZYDIS_MNEMONIC_FYL2X: {
+                extFloat80_t b;
+                loadExt(stIdx(1), b);
+                r = extF80_to_f64(b) * std::log2(da);
+                popAfter = true;
+                break;
+            }
+            case ZYDIS_MNEMONIC_FPTAN: r = std::tan(da); pushOne = true; break;
+            case ZYDIS_MNEMONIC_FPATAN: {
+                extFloat80_t b;
+                loadExt(stIdx(1), b);
+                r = std::atan2(extF80_to_f64(b), da);
+                popAfter = true;
+                break;
+            }
+            case ZYDIS_MNEMONIC_FXTRACT: {
+                const double ip = std::trunc(std::log2(std::fabs(da)));
+                storeExt(stIdx(0), f64_to_extF80(ip));
+                push(f64_to_extF80(da - ip));
+                return Flow::Next;
+            }
+            case ZYDIS_MNEMONIC_FPREM:
+            case ZYDIS_MNEMONIC_FPREM1: {
+                extFloat80_t b;
+                loadExt(stIdx(1), b);
+                const double db = extF80_to_f64(b);
+                const double q = (m == ZYDIS_MNEMONIC_FPREM) ? std::trunc(da / db)
+                                                             : std::nearbyint(da / db);
+                r = da - q * db;
+                break;
+            }
+            default: {  // FSCALE
+                extFloat80_t b;
+                loadExt(stIdx(1), b);
+                r = da * std::exp2(std::trunc(extF80_to_f64(b)));
+                break;
+            }
+        }
+        storeExt(stIdx(0), f64_to_extF80(r));
+        if (pushOne) push(f64_to_extF80(1.0));
+        if (popAfter) pop();
+        return Flow::Next;
+    }
+
     return Flow::Fail;
 }
 

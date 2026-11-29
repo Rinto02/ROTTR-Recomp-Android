@@ -302,7 +302,10 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
     static const std::unordered_set<std::string> supportedX87 = {
         "fld", "fild", "fst", "fstp", "fist", "fistp",
         "fadd", "faddp", "fsub", "fsubp", "fmul", "fmulp", "fdiv", "fdivp",
-        "fchs", "fabs", "fsqrt", "fxch"
+        "fchs", "fabs", "fsqrt", "fxch",
+        "fucomp", "fucompp", "fcomi", "fucomi",
+        "fnstcw", "fnstsw", "fldcw", "fwait", "fxsave", "fxrstor",
+        "f2xm1", "fyl2x", "fptan", "fpatan", "fxtract", "fprem", "fprem1", "fscale"
     };
     if (extension == "BASE")
         return supported.find(mnemonic) != supported.end();

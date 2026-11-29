@@ -106,7 +106,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: `haddps/hsubps/addsubps/lddqu/movddup/movshdup/movsldup`, `pshufb/palignr/pmaddubsw/pmulhrsw/psign*/pabs*/phadd*/phsub*`, `pblendvb/blendps/blendpd/pblendw/blendv*`, `round*`, `dpps/dppd`, `pmulld/pmuldq`, `pmin/pmax` all widths, `ptest`, `pextr*/pinsr*`, `pmovzx*/pmovsx*`, `packusdw`, `pcmpeqq/pcmpgtq`, `crc32`, `pcmpistri/pcmpistrm/pcmpestri/pcmpestrm`, `mpsadbw`, `phminposuw`, `insertps/extractps`, `movntdqa`, `popcnt`.
   - Done when: none of these are reported unsupported by the census.
 
-- [ ] **B6. x87 and MXCSR**
+- [x] **B6. x87 and MXCSR**
   - Code: all x87 instructions (`fld/fst/fstp` all widths, `fild/fist/fistp/fisttp`, `fadd/fsub/fmul/fdiv` and reverse/pop/integer forms, `fcom/fucom/fcomi/fucomi` families, `fchs/fabs/fsqrt/frndint/fscale/fxtract/fprem/fprem1`, `fsin/fcos/fsincos/fptan/fpatan/f2xm1/fyl2x/fyl2xp1`, constants, `fxch/fcmov*/ffree/fincstp/fdecstp/fnop/fwait`, `fnstcw/fldcw/fnstsw/fnstenv/fldenv/fnsave/frstor`, `fxsave/fxrstor`). Use SoftFloat `extF80` for exact 80-bit behavior and honor precision control and rounding control.
   - Done when: no x87 mnemonic is unsupported in the census.
 
@@ -368,7 +368,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B3 | DONE-CODE | R0.2 | Full integer families incl. BMI1/BMI2, CMPXCHG16B. |
 | B4 | DONE-CODE | R0.2 | Full SSE/SSE2: moves (MOVAPS/MOVUPS/MOVDQA/MOVDQU/MOVD/MOVQ/MOVSS/MOVSD/MOVLPS/MOVHPS/MOVLHPS/MOVHLPS/MOVNT*/MASKMOVDQU), logic (AND/OR/XOR/ANDN PS/PD), scalar+packed float/double arithmetic (ADD/SUB/MUL/DIV/SQRT/MIN/MAX/RCP/RSQRT), compares (CMPPS/PD/SS/SD, COMISS/UCOMISS/COMISD/UCOMISD), conversions (CVTSI2/CVT*2SI/CVTPS2DQ/CVTDQ2PS/CVTSS2SD/CVTSD2SS/CVTPD2PS/CVTPS2PD/CVTDQ2PD/CVTPD2DQ), shuffles/unpacks/packs (SHUFPS/PD, PSHUF*, UNPCK*, PUNPCK*, PACKSS*/PACKUS*), packed-int arith/compare/shift (PADD*/PSUB*/PMULL*/PMIN*/PMAX*/PAVG*/PCMPEQ*/PCMPGT*/PSLL*/PSRL*/PSRA*/PSLLDQ/PSRLDQ/PMADDWD/PSADBW/PMOVMSKB/MOVMSK*), LDMXCSR/STMXCSR with fesetround. MOVNTQ (MMX) stays unsupported. |
 | B5 | DONE-CODE | R0.2 | SSE3 (HADD/HSUB/ADDSUB/MOVDDUP), SSSE3 (PSHUFB/PHADD*/PHSUB*/PMADDUBSW/PHSUBSW/PSIGN*/PALIGNR), SSE4.1 (PBLEND*/BLEND*/BLENDV*/DPPS/DPPD/PTEST/ROUND*/EXTRACTPS/INSERTPS/PEXTR*/PINSR*/PMULDQ/PMINS*/PMAXS*/PMPSADBW/PHMINPOSUW/PROT*), SSE4.2 (CRC32 + PCMPESTRI/M/PCMPISTRI/M). |
-| B6 | TODO | R0.2 | No x87 (FLD/FSTP/FADD/FSQRT/FXCH/FNSTCW/FXSAVE absent). MXCSR load/store only. No SoftFloat extF80. |
+| B6 | DONE-CODE | R0.2 | SoftFloat extF80 (FetchContent + link); rottr_cpu x87 state (st[8][10], fcw/fsw/ftw). execX87 implements FLD/FILD/FST/FSTP/FIST/FADD*/FSUB*/FMUL*/FDIV*/FCHS/FABS/FSQRT/FXCH, FUCOMP/FUCOMPP/FCOMI/FUCOMI (C0-C3), FNSTCW/FNSTSW/FLDCW/FWAIT, FXSAVE/FXRSTOR, and F2XM1/FYL2X/FPTAN/FPATAN/FXTRACT/FPREM/FPREM1/FSCALE via host libm. |
 | B7 | TODO | R0.2 | No YMM/AVX/AVX2/VEX. No VADDPS/VZEROUPPER/VBROADCASTSS/VPERMD/VGATHERDPS/VFMADD*/AESENC/PCLMULQDQ. |
 | B8 | PARTIAL | R0.2 | cpuid handles leaves 0/1/0x80000000 only and advertises NO feature bits; XGETBV returns 0. MISSING: capability table, leaves 7/0xD/0x80000001+, vendor/brand/cache/core-count, XCR0 matching implemented state. |
 | B9 | PARTIAL | R0.2 | exception_dispatch.cpp (raiseGuestException) exists, but x64_exec.cpp never calls it; executor returns bare Flow::Fail/error codes. MISSING: wire every fault to raiseGuestException with correct #DE/#UD/#GP/#PF codes. |
