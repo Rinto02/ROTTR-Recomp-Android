@@ -397,9 +397,9 @@ uint64_t rottr_dxgi_create_factory(uint64_t out) {
 
 }  // namespace rottr
 
-// Weak hooks the renderer overrides. Default: present is a no-op success and no
-// Vulkan swap-chain is attached yet.
+// The project-owned DXGI fallback has no Vulkan swap-chain implementation.
+// Never report a successful Present when no renderer is attached.
 extern "C" __attribute__((weak)) uint64_t
 rottr_dxgi_present(uint64_t, uint32_t, uint32_t) {
-    return 0;  // S_OK
+    return 0x80004001u;  // E_NOTIMPL
 }
