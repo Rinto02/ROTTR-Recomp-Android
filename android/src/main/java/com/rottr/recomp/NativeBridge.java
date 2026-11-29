@@ -80,9 +80,10 @@ public final class NativeBridge {
 
     /** Loads the selected executable/dependencies and starts the guest execution thread. */
     public static String loadGameImage(int fd, ContentResolver resolver, Uri gameFolder,
-                                       String reportDirectory) {
+                                       String reportDirectory, String commandLineArguments) {
         return sNativeAvailable
-                ? nativeLoadGameImage(fd, resolver, gameFolder, reportDirectory)
+                ? nativeLoadGameImage(fd, resolver, gameFolder, reportDirectory,
+                        commandLineArguments)
                 : "0\nNative library unavailable\n";
     }
 
@@ -107,7 +108,8 @@ public final class NativeBridge {
     }
 
     private static native String nativeLoadGameImage(
-            int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory);
+            int fd, ContentResolver resolver, Uri gameFolder, String reportDirectory,
+            String commandLineArguments);
     private static native String nativeAnalyzeGameFiles(ContentResolver resolver,
                                                         String[] files);
     private static native void nativeReleaseGameImage();

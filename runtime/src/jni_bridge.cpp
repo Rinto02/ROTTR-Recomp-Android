@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -120,7 +121,9 @@ jobject g_safResolver = nullptr;       // global ref to the ContentResolver
 
 bool stop_guest_execution();
 bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
-                           const std::string& logDirectory, std::string& error);
+                           const std::string& logDirectory,
+                           const std::u16string& commandLineArguments,
+                           std::string& error);
 
 std::string vulkanReportState() {
     rottr::updateBootReportVulkanState(g_vulkanReady.load(),

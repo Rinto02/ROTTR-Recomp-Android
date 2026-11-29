@@ -40,6 +40,7 @@ void applyDefaults() {
     g_values["graphics.shadows"] = "1";
     g_values["graphics.ssao"] = "1";
     g_values["control.bindings"] = "default";
+    g_values["launch.command_line"] = "";
 }
 
 std::string serialize() {

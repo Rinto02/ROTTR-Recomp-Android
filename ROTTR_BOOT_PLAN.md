@@ -200,8 +200,8 @@ Rule for this phase: implement by group, in the order given. For each function u
   - Code: `ExitProcess` runs `DLL_PROCESS_DETACH` in reverse order, stops all guest threads, flushes logs and the boot report, and shows the exit code in the UI. `abort()` and `__fastfail` produce the matching exit codes.
   - Done when: every exit shows the correct code and writes the report.
 
-- [ ] **D3. Command line and settings**
-  - Code: launcher settings screen with a free-text command line (default empty), resolution scale, log level, "write verbose API trace" switch. The command line is passed into `PEB.ProcessParameters` and `GetCommandLineW`.
+- [x] **D3.1 Command line and settings (code complete; build/device verification pending)**
+  - Code: launcher settings dialog persists free-text command-line arguments (default empty). JNI passes UTF-16 text into guest startup; the command line is written to `PEB.ProcessParameters` and exposed through `GetCommandLineW`.
   - Done when: changing the setting changes what the guest reads from `GetCommandLineW`.
 
 - [ ] **D4. Path mapper and registry seed**

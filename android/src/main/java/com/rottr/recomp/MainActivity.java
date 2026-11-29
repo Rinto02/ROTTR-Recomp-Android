@@ -12,7 +12,9 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.text.InputType;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -214,7 +216,9 @@ public class MainActivity extends Activity {
                                     "diagnostics directory is unavailable");
                         String result = NativeBridge.loadGameImage(
                                 file.getFd(), getContentResolver(), folder,
-                                reportDirectory.getAbsolutePath());
+                                reportDirectory.getAbsolutePath(),
+                                getSharedPreferences(PREFS, MODE_PRIVATE)
+                                        .getString("command_line", ""));
                         loaded = result.startsWith("1\n");
                         report = result.substring(result.indexOf('\n') + 1);
                         LogUtils.i(TAG, "Native guest image load finished; mapped="
@@ -243,9 +247,25 @@ public class MainActivity extends Activity {
     }
 
     private void showAppSettings() {
+        EditText commandLine = new EditText(this);
+        commandLine.setSingleLine(true);
+        commandLine.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        commandLine.setHint("Arguments passed to ROTTR.exe");
+        commandLine.setText(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString("command_line", ""));
         new AlertDialog.Builder(this).setTitle("ROTTR launcher")
-                .setMessage("Graphics options are saved on this device; the native renderer does not use them yet.\n\n" + logStatus())
-                .setPositiveButton("OK", null)
+                .setMessage("Command-line arguments (leave empty for the default).\n\n"
+                        + logStatus())
+                .setView(commandLine)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString("command_line",
+                                    commandLine.getText().toString().trim())
+                            .apply();
+                    Toast.makeText(this, "Command line saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
                 .setNeutralButton("Log access", (dialog, which) -> openLogAccessSettings())
                 .show();
     }
