@@ -61,6 +61,14 @@ void guestThreadSafepoint();
 bool stopTheWorld(uint64_t timeoutMs);
 // Releases all parked guest threads.
 void startTheWorld();
+
+// K3.4: per-thread suspend/resume. token is the host thread id (pthread_t
+// cast to uint64_t). A suspended thread parks at its next safe point and
+// stays parked until resumed. suspend returns false when the thread is
+// registered but does not reach a safe point before the timeout.
+bool suspendGuestThread(uint64_t token, uint64_t timeoutMs);
+// Returns false when the token names no registered or already-resumed thread.
+bool resumeGuestThread(uint64_t token);
 bool hasX64InstructionInterpreter();
 
 // A CPU interpreter alone is not a complete Windows x86-64 execution runtime.

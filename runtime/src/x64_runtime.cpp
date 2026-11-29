@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <pthread.h>
 #include <unordered_set>
 #include <utility>
 
@@ -20,6 +21,8 @@ X64HeartbeatCallback g_heartbeatCallback;
 // ---- K3.3: safe points and stop-the-world ----
 struct SafepointThread {
     std::atomic<bool> parked{false};
+    std::atomic<bool> suspended{false};
+    uint64_t token = 0;  // host thread id (pthread_t)
 };
 std::mutex g_safepointMutex;
 std::condition_variable g_safepointCv;
@@ -27,6 +30,9 @@ std::unordered_set<SafepointThread*> g_safepointThreads;
 bool g_stopTheWorld = false;
 std::atomic<bool> g_stopTheWorldRequested{false};
 thread_local SafepointThread* g_thisSafepoint = nullptr;
+uint64_t currentThreadToken() {
+    return static_cast<uint64_t>(pthread_self());
+}
 
 }  // namespace
 
@@ -34,6 +40,7 @@ void registerGuestThreadSafepoint() {
     if (g_thisSafepoint != nullptr) return;
     static thread_local SafepointThread self;
     g_thisSafepoint = &self;
+    self.token = currentThreadToken();
     std::lock_guard<std::mutex> lock(g_safepointMutex);
     g_safepointThreads.insert(&self);
 }
@@ -49,14 +56,19 @@ void unregisterGuestThreadSafepoint() {
 }
 
 void guestThreadSafepoint() {
-    if (!g_stopTheWorldRequested.load(std::memory_order_acquire)) return;
+    if (!g_stopTheWorldRequested.load(std::memory_order_acquire) &&
+        (g_thisSafepoint == nullptr || !g_thisSafepoint->suspended.load()))
+        return;
     if (g_thisSafepoint == nullptr) registerGuestThreadSafepoint();
     SafepointThread* self = g_thisSafepoint;
     std::unique_lock<std::mutex> lock(g_safepointMutex);
-    if (!g_stopTheWorld) return;
+    const bool mustPark = g_stopTheWorld || self->suspended.load();
+    if (!mustPark) return;
     self->parked.store(true);
     g_safepointCv.notify_all();
-    g_safepointCv.wait(lock, [] { return !g_stopTheWorld; });
+    g_safepointCv.wait(lock, [] {
+        return !g_stopTheWorld && !g_thisSafepoint->suspended.load();
+    });
     self->parked.store(false);
 }
 
@@ -90,6 +102,50 @@ void startTheWorld() {
         g_stopTheWorldRequested.store(false, std::memory_order_release);
     }
     g_safepointCv.notify_all();
+}
+
+namespace {
+SafepointThread* findSafepointByToken(uint64_t token) {
+    for (SafepointThread* thread : g_safepointThreads) {
+        if (thread->token == token) return thread;
+    }
+    return nullptr;
+}
+}  // namespace
+
+bool suspendGuestThread(uint64_t token, uint64_t timeoutMs) {
+    std::unique_lock<std::mutex> lock(g_safepointMutex);
+    SafepointThread* target = findSafepointByToken(token);
+    if (target == nullptr) {
+        // Not registered: the thread is not executing guest code, so there is
+        // no guest context to park. Treat that as already suspended instead of
+        // pretending a park happened.
+        return true;
+    }
+    target->suspended.store(true);
+    const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(timeoutMs == 0 ? 5000 : timeoutMs);
+    const auto parkedOrGone = [&] {
+        return target->parked.load() ||
+               g_safepointThreads.count(target) == 0;
+    };
+    if (!g_safepointCv.wait_until(lock, deadline, parkedOrGone)) {
+        target->suspended.store(false);
+        g_safepointCv.notify_all();
+        return false;
+    }
+    return true;
+}
+
+bool resumeGuestThread(uint64_t token) {
+    {
+        std::lock_guard<std::mutex> lock(g_safepointMutex);
+        SafepointThread* target = findSafepointByToken(token);
+        if (target == nullptr) return false;
+        target->suspended.store(false);
+    }
+    g_safepointCv.notify_all();
+    return true;
 }
 
 void setX64HeartbeatCallback(X64HeartbeatCallback callback) {

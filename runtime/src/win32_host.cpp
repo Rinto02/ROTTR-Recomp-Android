@@ -4149,6 +4149,12 @@ void registerHostModules() {
         {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
         {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
         {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
+        {"FlsAlloc", reinterpret_cast<uint64_t>(&host_FlsAlloc)},
+        {"FlsFree", reinterpret_cast<uint64_t>(&host_FlsFree)},
+        {"FlsGetValue", reinterpret_cast<uint64_t>(&host_FlsGetValue)},
+        {"FlsSetValue", reinterpret_cast<uint64_t>(&host_FlsSetValue)},
+        {"SuspendThread", reinterpret_cast<uint64_t>(&host_SuspendThread)},
+        {"ResumeThread", reinterpret_cast<uint64_t>(&host_ResumeThread)},
         {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
         {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
         {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},
@@ -5124,31 +5130,68 @@ extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+// ---- K3.4: fiber-local storage ----
+// A fixed slot table with per-thread values. FlsAlloc hands out a unique
+// index; values live in thread-local vectors so each guest thread sees its
+// own data. FlsFree releases the slot for reuse.
+namespace {
+constexpr uint64_t kFlsMaxSlots = 128;
+std::atomic<uint64_t> g_flsNextSlot{16};  // 0..15 reserved like Windows
+std::mutex g_flsSlotMutex;
+std::set<uint64_t> g_flsFreeSlots;
+thread_local std::vector<uint64_t> g_flsValues(kFlsMaxSlots, 0);
+thread_local std::vector<char> g_flsValid(kFlsMaxSlots, 0);
+}  // namespace
 extern "C" uint64_t host_FlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    uint64_t slot = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_flsSlotMutex);
+        if (!g_flsFreeSlots.empty()) {
+            slot = *g_flsFreeSlots.begin();
+            g_flsFreeSlots.erase(g_flsFreeSlots.begin());
+        } else {
+            slot = g_flsNextSlot.fetch_add(1);
+        }
+    }
+    if (slot >= kFlsMaxSlots) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_ENOUGH_MEMORY
+        return 0xFFFFFFFFULL;  // FLS_OUT_OF_INDEXES
+    }
+    if (slot < g_flsValues.size()) g_flsValid[slot] = 0;
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return slot;
 }
 extern "C" uint64_t host_FlsFree(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)flsIndex;
-
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (flsIndex < g_flsValues.size()) g_flsValid[flsIndex] = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_flsSlotMutex);
+        g_flsFreeSlots.insert(flsIndex);
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
 extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)flsIndex;
-
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
 }
 extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
-    (void)flsIndex;
-    (void)value;
-
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -5441,14 +5484,46 @@ extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uin
     return static_cast<uint64_t>(pthread_self());
 }
 
-extern "C" uint64_t host_SuspendThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Simplified: return success
+extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    // K3.4: park the target thread at its next guest safe point.
+    pthread_t thread;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        auto it = g_threads.find(handle);
+        if (it == g_threads.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+            return static_cast<uint64_t>(-1);
+        }
+        thread = it->second;
+    }
+    if (!suspendGuestThread(static_cast<uint64_t>(thread), 5000)) {
+        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);  // ERROR_TIMEOUT
+        return static_cast<uint64_t>(-1);
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
+    return 1;  // previous suspend count
 }
 
-extern "C" uint64_t host_ResumeThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Simplified: return success
+extern "C" uint64_t host_ResumeThread(uint64_t handle, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    // K3.4: release a thread parked by SuspendThread.
+    pthread_t thread;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        auto it = g_threads.find(handle);
+        if (it == g_threads.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+            return static_cast<uint64_t>(-1);
+        }
+        thread = it->second;
+    }
+    if (!resumeGuestThread(static_cast<uint64_t>(thread))) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
