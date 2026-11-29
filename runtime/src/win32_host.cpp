@@ -201,6 +201,7 @@ struct HandleEntry {
     std::string path;         // file path for handles backed by a file
     uint64_t iocp = 0;        // K3.2: associated I/O completion port
     uint64_t completionKey = 0;  // K3.2: IOCP completion key
+    bool seekable = true;     // false for pipes: never fseeko them
 };
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
@@ -1751,8 +1752,9 @@ extern "C" uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
         finish(static_cast<uint64_t>(got), 0);
         return 1;
     }
-    if (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
-        fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0) {
+    if (e.seekable &&
+        (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+         fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         finish(0, 87);
         return 0;
@@ -1980,8 +1982,9 @@ extern "C" uint64_t host_WriteFile(uint64_t handle, uint64_t buffer,
         if (isOverlapped)
             publishOverlappedCompletion(overlapped, bytes, status, port, key);
     };
-    if (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
-        fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0) {
+    if (e.seekable &&
+        (ioOffset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+         fseeko(e.file, static_cast<off_t>(ioOffset), SEEK_SET) != 0)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         finish(0, 87);
         return 0;
@@ -2662,11 +2665,57 @@ extern "C" uint64_t host_GetTempPathW(uint64_t nBufferLength,
 extern "C" uint64_t host_CreatePipe(uint64_t hReadPipe, uint64_t hWritePipe,
                                     uint64_t sa, uint64_t nSize,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
-    // K3.1: anonymous pipes are not connected to any reader/writer yet; fail
-    // explicitly instead of handing out handles that do nothing.
-    (void)hReadPipe; (void)hWritePipe; (void)sa; (void)nSize;
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
-    return 0;
+    // K3.1: anonymous pipe over pipe(2). Both ends are real FILE* handles in
+    // the shared handle table, marked non-seekable so Read/Write skip fseeko.
+    (void)sa;
+    (void)nSize;
+    uint8_t* readOut = nullptr;
+    uint8_t* writeOut = nullptr;
+    if (hReadPipe == 0 || hWritePipe == 0 ||
+        !callbackMemoryRange(hReadPipe, sizeof(uint64_t), true, readOut) ||
+        !callbackMemoryRange(hWritePipe, sizeof(uint64_t), true, writeOut)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    int fds[2] = {-1, -1};
+    if (pipe(fds) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    FILE* readEnd = fdopen(fds[0], "rb");
+    FILE* writeEnd = fdopen(fds[1], "wb");
+    if (readEnd == nullptr || writeEnd == nullptr) {
+        if (readEnd != nullptr) std::fclose(readEnd);
+        else close(fds[0]);
+        if (writeEnd != nullptr) std::fclose(writeEnd);
+        else close(fds[1]);
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_ENOUGH_MEMORY
+        return 0;
+    }
+    uint64_t readHandle = 0;
+    uint64_t writeHandle = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        readHandle = g_nextHandle += 4;
+        HandleEntry readEntry{};
+        readEntry.type = 1;
+        readEntry.readable = true;
+        readEntry.writable = false;
+        readEntry.file = readEnd;
+        readEntry.seekable = false;
+        g_handles.emplace(readHandle, std::move(readEntry));
+        writeHandle = g_nextHandle += 4;
+        HandleEntry writeEntry{};
+        writeEntry.type = 1;
+        writeEntry.readable = false;
+        writeEntry.writable = true;
+        writeEntry.file = writeEnd;
+        writeEntry.seekable = false;
+        g_handles.emplace(writeHandle, std::move(writeEntry));
+    }
+    std::memcpy(readOut, &readHandle, sizeof(readHandle));
+    std::memcpy(writeOut, &writeHandle, sizeof(writeHandle));
+    return 1;
 }
 // ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
 static uint64_t createFileMapping(uint64_t file, uint64_t protect,
