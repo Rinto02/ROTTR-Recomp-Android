@@ -2721,6 +2721,180 @@ extern "C" uint64_t host_CreatePipe(uint64_t hReadPipe, uint64_t hWritePipe,
     std::memcpy(writeOut, &writeHandle, sizeof(writeHandle));
     return 1;
 }
+// ---- K3.1: console and remaining path APIs ----
+// Standard handles are the fixed pseudo-handles Windows uses; console writes
+// go to logcat/stderr, console reads fail because no interactive console
+// exists on Android.
+extern "C" uint64_t host_GetStdHandle(uint64_t which, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    switch (static_cast<int32_t>(static_cast<uint64_t>(which))) {
+        case -10: return 0xFFFFFFF6ULL;  // STD_INPUT_HANDLE
+        case -11: return 0xFFFFFFF5ULL;  // STD_OUTPUT_HANDLE
+        case -12: return 0xFFFFFFF4ULL;  // STD_ERROR_HANDLE
+        default:
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+    }
+}
+extern "C" uint64_t host_SetStdHandle(uint64_t which, uint64_t handle,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    if (which > 0xfffffffffffffffaULL) return 1;  // cosmetic: accepts the value
+    (void)handle;
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_WriteConsoleA(uint64_t handle, uint64_t buffer,
+                                       uint64_t charsToWrite, uint64_t charsPtr,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    if (handle != 0xFFFFFFF5ULL && handle != 0xFFFFFFF4ULL) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* source = nullptr;
+    if (charsToWrite != 0 &&
+        !callbackMemoryRange(buffer, static_cast<size_t>(charsToWrite), false,
+                             source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (charsToWrite != 0 && source != nullptr) {
+        std::fwrite(source, 1, static_cast<size_t>(charsToWrite), stderr);
+        std::fflush(stderr);
+    }
+    if (charsPtr != 0) {
+        uint8_t* out = nullptr;
+        if (callbackMemoryRange(charsPtr, sizeof(uint32_t), true, out)) {
+            const uint32_t count = static_cast<uint32_t>(charsToWrite);
+            std::memcpy(out, &count, sizeof(count));
+        }
+    }
+    return 1;
+}
+extern "C" uint64_t host_WriteConsoleW(uint64_t handle, uint64_t buffer,
+                                       uint64_t charsToWrite, uint64_t charsPtr,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    if (handle != 0xFFFFFFF5ULL && handle != 0xFFFFFFF4ULL) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* source = nullptr;
+    if (charsToWrite != 0 &&
+        !callbackMemoryRange(buffer,
+                             static_cast<size_t>(charsToWrite) * 2, false,
+                             source)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    // Narrow UTF-16 to UTF-8 for the log (BMP only; surrogate pairs pass
+    // through as '?') so the guest sees a real byte count written.
+    std::string narrow;
+    narrow.reserve(static_cast<size_t>(charsToWrite));
+    const uint16_t* units = reinterpret_cast<const uint16_t*>(source);
+    for (uint64_t i = 0; i < charsToWrite; ++i) {
+        const uint16_t unit = units[i];
+        if (unit < 0x80) {
+            narrow.push_back(static_cast<char>(unit));
+        } else if (unit < 0x800) {
+            narrow.push_back(static_cast<char>(0xC0 | (unit >> 6)));
+            narrow.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+        } else if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < charsToWrite &&
+                   units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF) {
+            const uint32_t point = 0x10000u +
+                    ((static_cast<uint32_t>(unit) - 0xD800u) << 10) +
+                    (static_cast<uint32_t>(units[i + 1]) - 0xDC00u);
+            ++i;
+            narrow.push_back(static_cast<char>(0xF0 | (point >> 18)));
+            narrow.push_back(static_cast<char>(0x80 | ((point >> 12) & 0x3F)));
+            narrow.push_back(static_cast<char>(0x80 | ((point >> 6) & 0x3F)));
+            narrow.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+        } else {
+            narrow.push_back(static_cast<char>(0xE0 | (unit >> 12)));
+            narrow.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3F)));
+            narrow.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+        }
+    }
+    if (!narrow.empty()) {
+        std::fwrite(narrow.data(), 1, narrow.size(), stderr);
+        std::fflush(stderr);
+    }
+    if (charsPtr != 0) {
+        uint8_t* out = nullptr;
+        if (callbackMemoryRange(charsPtr, sizeof(uint32_t), true, out)) {
+            const uint32_t count = static_cast<uint32_t>(charsToWrite);
+            std::memcpy(out, &count, sizeof(count));
+        }
+    }
+    return 1;
+}
+extern "C" uint64_t host_ReadConsoleA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    // No interactive console on Android; fail instead of returning empty data.
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
+}
+extern "C" uint64_t host_ReadConsoleW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_SetFileAttributesW(uint64_t pathPtr,
+                                            uint64_t attributes,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return 0;
+    // Only the read-only flag maps to a host permission bit.
+    const bool readOnly = (attributes & 0x1U) != 0;
+    if (chmod(path.c_str(), readOnly ? 0444 : 0664) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_GetTempFileNameA(uint64_t dirPtr, uint64_t prefixPtr,
+                                          uint64_t unique, uint64_t outPath,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    const char* dir = reinterpret_cast<const char*>(dirPtr);
+    const char* prefix = reinterpret_cast<const char*>(prefixPtr);
+    if (dir == nullptr || prefix == nullptr || outPath == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    char name[260];
+    std::snprintf(name, sizeof(name), "%s/%s%04x.tmp", dir, prefix,
+                  static_cast<unsigned>(unique & 0xffffU));
+    uint8_t* out = nullptr;
+    if (!callbackMemoryRange(outPath, sizeof(name), true, out)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memset(out, 0, sizeof(name));
+    std::memcpy(out, name, std::strlen(name));
+    // The documented contract is that the file exists after the call.
+    std::FILE* created = std::fopen(name, "ab");
+    if (created == nullptr) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::fclose(created);
+    return 1;
+}
+extern "C" uint64_t host_GetTempFileNameW(uint64_t dirPtr, uint64_t prefixPtr,
+                                          uint64_t unique, uint64_t outPath,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    std::string dir;
+    std::string prefix;
+    if (!copyWidePath(dirPtr, dir) || !copyWidePath(prefixPtr, prefix)) return 0;
+    return host_GetTempFileNameA(reinterpret_cast<uint64_t>(dir.c_str()),
+                                 reinterpret_cast<uint64_t>(prefix.c_str()),
+                                 unique, outPath, 0, 0, 0, 0);
+}
 // ---- Memory-mapped files (CreateFileMappingA / MapViewOfFile) ----
 static uint64_t createFileMapping(uint64_t file, uint64_t protect,
                                   uint64_t maxHigh, uint64_t maxLow,
@@ -3914,6 +4088,15 @@ void registerHostModules() {
         {"GetTempPathA", reinterpret_cast<uint64_t>(&host_GetTempPathA)},
         {"GetTempPathW", reinterpret_cast<uint64_t>(&host_GetTempPathW)},
         {"CreatePipe", reinterpret_cast<uint64_t>(&host_CreatePipe)},
+        {"GetStdHandle", reinterpret_cast<uint64_t>(&host_GetStdHandle)},
+        {"SetStdHandle", reinterpret_cast<uint64_t>(&host_SetStdHandle)},
+        {"WriteConsoleA", reinterpret_cast<uint64_t>(&host_WriteConsoleA)},
+        {"WriteConsoleW", reinterpret_cast<uint64_t>(&host_WriteConsoleW)},
+        {"ReadConsoleA", reinterpret_cast<uint64_t>(&host_ReadConsoleA)},
+        {"ReadConsoleW", reinterpret_cast<uint64_t>(&host_ReadConsoleW)},
+        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
+        {"GetTempFileNameA", reinterpret_cast<uint64_t>(&host_GetTempFileNameA)},
+        {"GetTempFileNameW", reinterpret_cast<uint64_t>(&host_GetTempFileNameW)},
         {"CreateIoCompletionPort", reinterpret_cast<uint64_t>(&host_CreateIoCompletionPort)},
         {"GetQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_GetQueuedCompletionStatus)},
         {"PostQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_PostQueuedCompletionStatus)},
