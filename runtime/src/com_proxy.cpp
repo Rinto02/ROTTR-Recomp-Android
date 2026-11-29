@@ -4,7 +4,6 @@
 
 #include "com_thunks_gen.h"
 
-#include "rottr/d3d11_dispatch.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
@@ -224,10 +223,8 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r13, uint64_t r14, uint64_t r15,
                             uint64_t xmm0, uint64_t xmm1, uint64_t xmm2,
                             uint64_t xmm3) {
-    // F7: device/context interfaces are handled by the D3D11 dispatch.
-    if (rottr_d3d11_is_iface(ifaceId))
-        return rottr_d3d11_dispatch(ifaceId, slot, thisPtr,
-                                    r1, r2, r3, r4, r5, r6, r7, r8);
+    // Every generated interface, including D3D11 device/context, uses the
+    // same metadata-driven Win64 -> AAPCS64 forwarding path to its real host vtable.
     com_proxy_init();
     uint32_t methodIndex = 0xffffffffu;
     {
