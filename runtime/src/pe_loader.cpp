@@ -719,6 +719,196 @@ std::string PeModuleRegistry::moduleName(const PeImage* image) const {
     return {};
 }
 
+std::vector<PeImage*> PeModuleRegistry::loadedModules() const {
+    std::vector<PeImage*> result;
+    result.reserve(modules_.size());
+    PeImage* main = mainModule();
+    if (main != nullptr) result.push_back(main);
+    for (const Module& module : modules_) {
+        PeImage* image = module.image.get();
+        if (image == nullptr || !image->loaded() || image == main) continue;
+        result.push_back(image);
+    }
+    return result;
+}
+
+size_t PeModuleRegistry::pebLoaderDataSize() const {
+    constexpr size_t kEntriesOffset = 0x60U;
+    constexpr size_t kEntrySize = 0x80U;
+    constexpr size_t kAlignment = 8U;
+    const std::vector<PeImage*> images = loadedModules();
+    if (images.empty() ||
+        images.size() > (std::numeric_limits<size_t>::max() -
+                         kEntriesOffset) / kEntrySize)
+        return 0;
+    size_t size = kEntriesOffset + images.size() * kEntrySize;
+    for (const PeImage* image : images) {
+        const std::string name = moduleName(image);
+        if (name.empty() || name.size() > 32766U ||
+            size > std::numeric_limits<size_t>::max() - (kAlignment - 1U))
+            return 0;
+        size = (size + kAlignment - 1U) & ~(kAlignment - 1U);
+        const size_t nameBytes = (name.size() + 1U) * sizeof(uint16_t);
+        if (nameBytes > std::numeric_limits<size_t>::max() - size)
+            return 0;
+        size += nameBytes;
+    }
+    return size;
+}
+
+bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
+                                                uint64_t storageAddress,
+                                                size_t storageSize) const {
+    constexpr uint64_t kPebLdrOffset = 0x18U;
+    constexpr size_t kLdrHeaderSize = 0x58U;
+    constexpr size_t kEntriesOffset = 0x60U;
+    constexpr size_t kEntrySize = 0x80U;
+    constexpr size_t kListHeadOffsets[] = {0x10U, 0x20U, 0x30U};
+    constexpr size_t kEntryLinkOffsets[] = {0x00U, 0x10U, 0x20U};
+    struct ListEntry {
+        uint64_t flink;
+        uint64_t blink;
+    };
+    struct UnicodeString {
+        uint16_t length;
+        uint16_t maximumLength;
+        uint32_t padding;
+        uint64_t buffer;
+    };
+    static_assert(sizeof(ListEntry) == 16U, "x64 LIST_ENTRY layout");
+    static_assert(sizeof(UnicodeString) == 16U, "x64 UNICODE_STRING layout");
+
+    const size_t requiredSize = pebLoaderDataSize();
+    const std::vector<PeImage*> images = loadedModules();
+    if (requiredSize == 0 || storageSize < requiredSize ||
+        storageAddress > UINT64_MAX - requiredSize ||
+        pebAddress > UINT64_MAX - kPebLdrOffset || memory_ == nullptr)
+        return false;
+
+    std::vector<uint8_t> block;
+    std::vector<size_t> entryOffsets;
+    std::vector<size_t> nameOffsets;
+    std::vector<size_t> nameSizes;
+    try {
+        block.assign(requiredSize, 0);
+        entryOffsets.reserve(images.size());
+        nameOffsets.reserve(images.size());
+        nameSizes.reserve(images.size());
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+
+    const uint32_t headerLength = static_cast<uint32_t>(kLdrHeaderSize);
+    const uint8_t initialized = 1U;
+    std::memcpy(block.data(), &headerLength, sizeof(headerLength));
+    std::memcpy(block.data() + 4U, &initialized, sizeof(initialized));
+
+    size_t nextEntry = kEntriesOffset;
+    for (const PeImage* image : images) {
+        const std::string name = moduleName(image);
+        const size_t nameBytes = (name.size() + 1U) * sizeof(uint16_t);
+        nextEntry = (nextEntry + 7U) & ~size_t{7U};
+        const size_t entryOffset = nextEntry;
+        nextEntry += kEntrySize;
+        nextEntry = (nextEntry + 7U) & ~size_t{7U};
+        const size_t nameOffset = nextEntry;
+        nextEntry += nameBytes;
+        entryOffsets.push_back(entryOffset);
+        nameOffsets.push_back(nameOffset);
+        nameSizes.push_back(nameBytes);
+
+        const uint64_t imageBase = image->base();
+        const uint64_t entryPoint = image->entryPoint();
+        const uint32_t imageSize = image->imageSize();
+        const uint32_t flags = image->isDll() ? 0x00000004U : 0U;
+        const uint16_t loadCount = 1U;
+        const UnicodeString moduleNameString{
+                static_cast<uint16_t>(name.size() * sizeof(uint16_t)),
+                static_cast<uint16_t>((name.size() + 1U) * sizeof(uint16_t)),
+                0U, storageAddress + nameOffset};
+        std::memcpy(block.data() + entryOffset + 0x30U,
+                    &imageBase, sizeof(imageBase));
+        std::memcpy(block.data() + entryOffset + 0x38U,
+                    &entryPoint, sizeof(entryPoint));
+        std::memcpy(block.data() + entryOffset + 0x40U,
+                    &imageSize, sizeof(imageSize));
+        std::memcpy(block.data() + entryOffset + 0x48U,
+                    &moduleNameString, sizeof(moduleNameString));
+        std::memcpy(block.data() + entryOffset + 0x58U,
+                    &moduleNameString, sizeof(moduleNameString));
+        std::memcpy(block.data() + entryOffset + 0x68U,
+                    &flags, sizeof(flags));
+        std::memcpy(block.data() + entryOffset + 0x6CU,
+                    &loadCount, sizeof(loadCount));
+        for (size_t character = 0; character < name.size(); ++character) {
+            const uint16_t codeUnit =
+                    static_cast<uint8_t>(name[character]);
+            std::memcpy(block.data() + nameOffset +
+                                character * sizeof(codeUnit),
+                        &codeUnit, sizeof(codeUnit));
+        }
+    }
+
+    const auto entryAddress = [&](const PeImage* image) -> uint64_t {
+        for (size_t index = 0; index < images.size(); ++index) {
+            if (images[index] == image)
+                return storageAddress + entryOffsets[index];
+        }
+        return 0;
+    };
+    const auto writeList = [&](const std::vector<PeImage*>& order,
+                               size_t headOffset, size_t linkOffset) {
+        const uint64_t headAddress = storageAddress + headOffset;
+        ListEntry head{headAddress, headAddress};
+        if (!order.empty()) {
+            head.flink = entryAddress(order.front()) + linkOffset;
+            head.blink = entryAddress(order.back()) + linkOffset;
+        }
+        std::memcpy(block.data() + headOffset, &head, sizeof(head));
+        for (size_t index = 0; index < order.size(); ++index) {
+            const uint64_t nodeAddress =
+                    entryAddress(order[index]) + linkOffset;
+            const uint64_t next = index + 1U < order.size()
+                    ? entryAddress(order[index + 1U]) + linkOffset
+                    : headAddress;
+            const uint64_t previous = index != 0
+                    ? entryAddress(order[index - 1U]) + linkOffset
+                    : headAddress;
+            const ListEntry links{next, previous};
+            const size_t entryIndex = static_cast<size_t>(
+                    std::find(images.begin(), images.end(), order[index]) -
+                    images.begin());
+            std::memcpy(block.data() + entryOffsets[entryIndex] + linkOffset,
+                        &links, sizeof(links));
+            (void)nodeAddress;
+        }
+    };
+
+    std::vector<PeImage*> memoryOrder = images;
+    std::sort(memoryOrder.begin(), memoryOrder.end(),
+              [](const PeImage* left, const PeImage* right) {
+                  return left->base() < right->base();
+              });
+    std::vector<PeImage*> initialization = initializationOrder();
+    initialization.erase(
+            std::remove_if(initialization.begin(), initialization.end(),
+                           [](const PeImage* image) {
+                               return image == nullptr || !image->isDll();
+                           }),
+            initialization.end());
+
+    writeList(images, kListHeadOffsets[0], kEntryLinkOffsets[0]);
+    writeList(memoryOrder, kListHeadOffsets[1], kEntryLinkOffsets[1]);
+    writeList(initialization, kListHeadOffsets[2], kEntryLinkOffsets[2]);
+
+    if (rottr_guest_write(memory_, static_cast<uintptr_t>(storageAddress),
+                          block.data(), block.size()) != 0)
+        return false;
+    return rottr_guest_write(
+                   memory_, static_cast<uintptr_t>(pebAddress + kPebLdrOffset),
+                   &storageAddress, sizeof(storageAddress)) == 0;
+}
+
 bool PeModuleRegistry::resolveModuleExport(uint64_t base,
                                           const std::string& name,
                                           uint16_t ordinal, bool byOrdinal,
