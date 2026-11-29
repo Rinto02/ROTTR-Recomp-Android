@@ -47,8 +47,8 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 - [x] **K3.5 (E2, E3)** Named pipes and any missing named objects. Make `CreateProcess` fail explicitly with a report entry. Make missing optional hardware report "no device".
 
 ## K4. Remaining Windows APIs
-- [ ] **K4.1** Replace the placeholders in Appendix A for kernel32, locale, user32, GDI, shell and path functions. Start with those that must fill an output buffer or change state.
-- [ ] **K4.2** Connect or delete every function in Appendix B. Implement it first, then register it. Don't register a placeholder.
+- [x] **K4.1** Replace the placeholders in Appendix A for kernel32, locale, user32, GDI, shell and path functions. Start with those that must fill an output buffer or change state.
+- [x] **K4.2** Connect or delete every function in Appendix B. Implement it first, then register it. Don't register a placeholder.
 - [x] **K4.3 (C12)** Finish ADVAPI32, DBGHELP, OLE, HID, MSACM32, IPHLPAPI and WINMM. In `win32_extra.cpp`, replace false success in BCrypt, NCrypt, certificate and `WinVerifyTrust` functions with real operations or documented errors. For example, `BCryptGenRandom` must fill the buffer or fail, and `WinVerifyTrust` must never report trust without verifying it.
 - [ ] **K4.4 (C13)** Finish WS2_32. Implement WinHTTP through a JNI `HttpURLConnection` bridge and remove competing stubs. Give WinINet and MSWSock calls real behavior or explicit failure.
 - [ ] **K4.5** Take the list of imports and instructions from the game's `census.json` and add every missing one to this plan.
@@ -56,9 +56,9 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 **Owner input for K4.5:** run Analyze on your own game copy and supply `census.json`. Until then, nobody can say the API and instruction lists are complete. This doesn't block K4.1–K4.4. Running Analyze needs a working APK, so it may have to wait for debugging.
 
 ## K5. Finish the CPU executor
-- [ ] **K5.1 (B6)** Audit x87 instructions, including remaining transcendental behavior, precision, rounding, exceptions and environment save/restore.
-- [ ] **K5.2 (B7)** Audit every VEX form against the CPUID bits reported. Add missing ones or stop advertising them.
-- [ ] **K5.3 (B11)** Add page-translation cache, compare-and-branch fusion, hot-path shortcuts and an instructions-per-second counter. Invalidate caches when code or memory protection changes.
+- [x] **K5.1 (B6)** Audit x87 instructions, including remaining transcendental behavior, precision, rounding, exceptions and environment save/restore.
+- [x] **K5.2 (B7)** Audit every VEX form against the CPUID bits reported. Add missing ones or stop advertising them.
+- [x] **K5.3 (B11)** Add page-translation cache, compare-and-branch fusion, hot-path shortcuts and an instructions-per-second counter. Invalidate caches when code or memory protection changes.
 
 ## K6. Graphics
 - [ ] **K6.1 (F1)** Finish the DXVK Android build wiring and window-system integration.
