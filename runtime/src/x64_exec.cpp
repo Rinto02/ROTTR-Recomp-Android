@@ -1,6 +1,7 @@
 #include "rottr/x64_exec.h"
 
 #include "rottr/x64_runtime.h"
+#include "rottr/exception_dispatch.h"
 #include "rottr/x64_capabilities.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/boot_report.h"
@@ -410,6 +411,12 @@ private:
 
     // ---- failure bookkeeping ----
     bool memFault(uint64_t address) {
+        const uint64_t accessType = lastMemoryAccessWrite_ ? 1U : 0U;
+        if (raiseGuestException(cpu_, mem_, 0xC0000005U, 0, start_,
+                               accessType, address)) {
+            exceptionHandled_ = true;
+            return false;
+        }
         stop_ = X64StopReason::InvalidMemory;
         faultAddress_ = address;
         return false;
@@ -433,7 +440,7 @@ private:
         const size_t remaining = mem_.size - static_cast<size_t>(offset);
         return remaining < kX64MaxInstructionBytes ? remaining : kX64MaxInstructionBytes;
     }
-    bool readMem(uint64_t addr, void* out, size_t len) const;
+    bool readMem(uint64_t addr, void* out, size_t len);
     bool writeMem(uint64_t addr, const void* in, size_t len);
     bool atomicRmw(uint64_t addr, size_t size, AtomicOp op, uint64_t value, uint64_t& old);
     bool atomicCmpxchg(uint64_t addr, size_t size, uint64_t expected, uint64_t desired,
@@ -522,6 +529,8 @@ private:
     uint64_t next_ = 0;
     X64StopReason stop_ = X64StopReason::InvalidMemory;
     uint64_t faultAddress_ = 0;
+    bool lastMemoryAccessWrite_ = false;
+    bool exceptionHandled_ = false;
 
     LazyKind lazyKind_ = LazyKind::None;
     size_t lazySize_ = 8;
@@ -536,7 +545,8 @@ private:
 // Guest memory
 // ---------------------------------------------------------------------------
 
-bool Executor::readMem(uint64_t addr, void* out, size_t len) const {
+bool Executor::readMem(uint64_t addr, void* out, size_t len) {
+    lastMemoryAccessWrite_ = false;
     if (len == 0 || !inRange(addr, len)) return false;
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
@@ -569,6 +579,7 @@ bool Executor::readMem(uint64_t addr, void* out, size_t len) const {
 }
 
 bool Executor::writeMem(uint64_t addr, const void* in, size_t len) {
+    lastMemoryAccessWrite_ = true;
     if (!mem_.writable || len == 0 || !inRange(addr, len)) return false;
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
@@ -606,6 +617,7 @@ bool Executor::writeMem(uint64_t addr, const void* in, size_t len) {
 
 bool Executor::atomicRmw(uint64_t addr, size_t size, AtomicOp op, uint64_t value,
                          uint64_t& old) {
+    lastMemoryAccessWrite_ = true;
     if (!(size == 1 || size == 2 || size == 4 || size == 8)) return unsupported();
     if (!mem_.writable || !inRange(addr, size)) return memFault(addr);
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
@@ -2601,9 +2613,17 @@ X64RunResult Executor::run(uint64_t budget) {
         X64DecodeStatus status = X64DecodeStatus::FetchFault;
         if (mem_.executable) status = cache.decode(mem_, start_, decoded);
         if (status == X64DecodeStatus::FetchFault) {
-            // The fault address is the first byte that could not be fetched.
+            // Execute access violation: ExceptionAddress is RIP and the
+            // second parameter is the first byte that could not be fetched.
+            const uint64_t faultAddress = start_ + readableBytesAt(start_);
+            if (raiseGuestException(cpu_, mem_, 0xC0000005U, 0, start_,
+                                    8U, faultAddress)) {
+                ++executed;
+                updateBootReportInstructionCount(executed);
+                continue;
+            }
             result.reason = X64StopReason::InvalidMemory;
-            result.faultAddress = start_ + readableBytesAt(start_);
+            result.faultAddress = faultAddress;
             break;
         }
         if (status == X64DecodeStatus::Invalid) {
@@ -2623,9 +2643,17 @@ X64RunResult Executor::run(uint64_t budget) {
         next_ = start_ + cur_.info.length;
         stop_ = X64StopReason::InvalidMemory;
         faultAddress_ = start_;
+        lastMemoryAccessWrite_ = false;
+        exceptionHandled_ = false;
 
         const Flow flow = execute();
         if (flow == Flow::Fail) {
+            if (exceptionHandled_) {
+                exceptionHandled_ = false;
+                ++executed;
+                updateBootReportInstructionCount(executed);
+                continue;
+            }
             result.reason = stop_;
             result.faultAddress = faultAddress_;
             if (stop_ == X64StopReason::UnsupportedInstruction) {
