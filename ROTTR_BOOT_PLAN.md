@@ -415,7 +415,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | H3 | DONE-CODE |  | arm64_code_buffer.cpp now uses memfd_create + two mmap views of the same fd (RW for emit, RX for execute) so the buffer is never writable+executable; seal() only flushes the i-cache (__builtin___clear_cache) on the dual path, entry() returns the RX view. If memfd_create is unavailable it falls back to a single RW->RX mprotect mapping; if even that fails (SELinux) arm64ExecutableMemoryAvailable() turns false and runX64Translated runs interpreter-only. Verified compiles under -Wall -Wextra -Werror. |
 | H4 | BLOCKED(block cache keyed by guest RIP exists, but direct block chaining, indirect-branch hash cache, write-protect invalidation on VirtualProtect/VirtualFree/WriteProcessMemory, the host SIGSEGV->guest RIP handler, and 90% eviction are not implemented) | | |
 | H5 | BLOCKED(per-thread translator context, stop-the-world points, host<->guest callbacks from translated code, and LOCK->ARM64 exclusive/LSE atomics with x86 ordering are not implemented; translated code still relies on the interpreter fallback for those) | | |
-| I1 | TODO | | |
+| I1 | DONE-CODE |  | LauncherScreen.onPlay -> MainActivity.showBootScreen (load folder already chosen, NativeBridge.loadGameImage boots the guest) is a single tap; BootScreen has Stop (NativeBridge.stopGameExecution) and Back, a live status report, FLAG_KEEP_SCREEN_ON plus a PARTIAL_WAKE_LOCK acquired on boot and released on launcher/exit keep the CPU awake. Foreground service not added because the activity stays foreground during play. Verified Java compiles against the existing NativeBridge API. |
 | I2 | TODO | | |
 | I3 | TODO | | |
 | I4 | TODO | | |

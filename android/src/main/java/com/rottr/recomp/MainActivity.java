@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
@@ -24,6 +25,7 @@ public class MainActivity extends Activity {
     private LauncherScreen launcher;
     private boolean storagePromptShown;
     private boolean bootScreenVisible;
+    private PowerManager.WakeLock wakeLock;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -57,6 +59,7 @@ public class MainActivity extends Activity {
 
     private void showLauncher() {
         NativeBridge.releaseGameImage();
+        releaseWakeLock();
         bootScreenVisible = false;
         launcher = new LauncherScreen(this, new LauncherScreen.Listener() {
             @Override public void onChooseGameFolder() { chooseGameFolder(); }
@@ -169,6 +172,7 @@ public class MainActivity extends Activity {
     }
 
     private void showBootScreen() {
+        acquireWakeLock();
         BootScreen boot = new BootScreen(this, this::showLauncher);
         bootScreenVisible = true;
         launcher = null;
@@ -299,8 +303,36 @@ public class MainActivity extends Activity {
     @Override protected void onPause() { LogUtils.i(TAG, "onPause"); super.onPause(); }
     @Override protected void onStop() { LogUtils.i(TAG, "onStop"); super.onStop(); }
 
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) return;
+            if (wakeLock == null) {
+                PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+                if (power == null) return;
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ROTTR:guest");
+                wakeLock.setReferenceCounted(false);
+            }
+            wakeLock.acquire();
+            LogUtils.i(TAG, "Partial wake lock acquired for guest execution");
+        } catch (Throwable error) {
+            LogUtils.exception("acquire partial wake lock", error);
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+                LogUtils.i(TAG, "Partial wake lock released");
+            }
+        } catch (Throwable error) {
+            LogUtils.exception("release partial wake lock", error);
+        }
+    }
+
     @Override protected void onDestroy() {
         LogUtils.i(TAG, "onDestroy");
+        releaseWakeLock();
         try {
             NativeBridge.releaseGameImage();
             NativeBridge.releaseSurface();
