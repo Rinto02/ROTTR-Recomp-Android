@@ -486,9 +486,9 @@ Files: runtime/src/jni_bridge.cpp.
 Done when: the EXE entry runs and return routes to ExitProcess.
 
 ### D2.1 ExitProcess shutdown
-Goal: ExitProcess runs DLL_PROCESS_DETACH, stops guest threads, writes the report, surfaces exit code.
-Files: runtime/src/win32_host.cpp, runtime/src/jni_bridge.cpp.
-Done when: ExitProcess performs the full shutdown.
+Goal: ExitProcess stops guest execution, runs initialized DLL TLS/DllMain detach callbacks in reverse order, stops and joins every guest thread, and finalizes the report with the exit code.
+Files: runtime/src/win32_host.cpp, runtime/src/jni_bridge.cpp, runtime/src/pe_loader.cpp, runtime/src/x64_runtime.cpp.
+Done when: all guest threads are stopped and joined and the final report contains the exit code.
 
 ### D3.1 command line
 Goal: command-line text + PEB.ProcessParameters + GetCommandLineW; settings can change it.
