@@ -13,6 +13,7 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/win32_host.h"
+#include "rottr/com_proxy.h"
 
 #include "graphics/d3d11_device.h"
 
@@ -32,6 +33,12 @@ namespace rottr {
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+
+#if defined(ROTTR_HAVE_DXVK)
+extern "C" int32_t CreateDXGIFactory(const void*, void**);
+extern "C" int32_t CreateDXGIFactory1(const void*, void**);
+extern "C" int32_t CreateDXGIFactory2(uint32_t, const void*, void**);
+#endif
 
 // F6: DXGI object model (factory/adapter/output/swap-chain) lives in
 // dxgi_behavior.cpp; the factory vtable and creation are delegated to it.
@@ -223,6 +230,64 @@ void ensureVtables() {
     g_factoryVtable = rottr_dxgi_factory_vtable();
 }
 
+uint64_t createDxgiFactory(uint32_t kind, uint64_t flags,
+                           uint64_t iidAddress, uint64_t outAddress) {
+    const uint64_t nullFactory = 0;
+    if (iidAddress == 0 || outAddress == 0) return 0x80070057u;
+    if (!gWrite(outAddress, &nullFactory, sizeof(nullFactory)))
+        return 0x80004005u;
+
+#if !defined(ROTTR_HAVE_COM_GEN)
+    return 0x80004001u;  // E_NOTIMPL
+#elif !defined(ROTTR_HAVE_DXVK)
+    return 0x80004005u;  // E_FAIL
+#else
+    const uint32_t ifaceId = com_proxy_iface_id_from_iid(iidAddress);
+    if (ifaceId == 0xffffffffu) return 0x80004002u;  // E_NOINTERFACE;
+
+    ensureVtables();
+    void* hostFactory = nullptr;
+    int32_t hr = 0;
+    if (kind == 0)
+        hr = CreateDXGIFactory(reinterpret_cast<const void*>(iidAddress),
+                               &hostFactory);
+    else if (kind == 1)
+        hr = CreateDXGIFactory1(reinterpret_cast<const void*>(iidAddress),
+                                &hostFactory);
+    else
+        hr = CreateDXGIFactory2(static_cast<uint32_t>(flags),
+                                reinterpret_cast<const void*>(iidAddress),
+                                &hostFactory);
+    if (hr < 0) {
+        if (hostFactory != nullptr) {
+            void** vtable = *reinterpret_cast<void***>(hostFactory);
+            if (vtable != nullptr && vtable[2] != nullptr) {
+                using ReleaseProc = uint32_t (*)(void*);
+                reinterpret_cast<ReleaseProc>(vtable[2])(hostFactory);
+            }
+        }
+        return static_cast<uint32_t>(hr);
+    }
+    if (hostFactory == nullptr) return 0x80004002u;  // E_NOINTERFACE
+
+    const uint64_t guestFactory = com_proxy_create(hostFactory, ifaceId);
+    if (guestFactory == 0) {
+        void** vtable = *reinterpret_cast<void***>(hostFactory);
+        if (vtable != nullptr && vtable[2] != nullptr) {
+            using ReleaseProc = uint32_t (*)(void*);
+            reinterpret_cast<ReleaseProc>(vtable[2])(hostFactory);
+        }
+        return 0x80004005u;  // E_FAIL
+    }
+    if (!gWrite(outAddress, &guestFactory, sizeof(guestFactory))) {
+        rottr_com_dispatch(ifaceId, 2, guestFactory, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        gWrite(outAddress, &nullFactory, sizeof(nullFactory));
+        return 0x80004005u;  // E_FAIL
+    }
+    return static_cast<uint32_t>(hr);
+#endif
+}
+
 }  // namespace
 
 // ===================== D3D11 =====================
@@ -296,23 +361,21 @@ extern "C" uint64_t host_D3DDisassemble(uint64_t, uint64_t, uint64_t, uint64_t,
 }
 
 // ===================== DXGI =====================
-extern "C" uint64_t host_CreateDXGIFactory(uint64_t, uint64_t out, uint64_t,
+extern "C" uint64_t host_CreateDXGIFactory(uint64_t riid, uint64_t out,
                                            uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t) {
-    ensureVtables();
-    return rottr_dxgi_create_factory(out);
+                                           uint64_t, uint64_t, uint64_t) {
+    return createDxgiFactory(0, 0, riid, out);
 }
-extern "C" uint64_t host_CreateDXGIFactory1(uint64_t, uint64_t out, uint64_t,
+extern "C" uint64_t host_CreateDXGIFactory1(uint64_t riid, uint64_t out,
                                             uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t) {
-    return host_CreateDXGIFactory(0, out, 0, 0, 0, 0, 0, 0);
+                                            uint64_t, uint64_t, uint64_t) {
+    return createDxgiFactory(1, 0, riid, out);
 }
-extern "C" uint64_t host_CreateDXGIFactory2(uint64_t, uint64_t out, uint64_t,
-                                            uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t) {
-    return host_CreateDXGIFactory(0, out, 0, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_CreateDXGIFactory2(uint64_t flags, uint64_t riid,
+                                            uint64_t out, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    return createDxgiFactory(2, flags, riid, out);
 }
-
 void registerD3dHostModules() {
     HostModule d3d;
     d3d.name = "d3d11.dll";

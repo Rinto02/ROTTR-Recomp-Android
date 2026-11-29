@@ -213,6 +213,10 @@ void* com_proxy_host_object(uint64_t guestProxy) {
                                      : reinterpret_cast<void*>(it->second);
 }
 
+uint32_t com_proxy_iface_id_from_iid(uint64_t iidAddress) {
+    return ifaceIdForIid(iidAddress);
+}
+
 uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r1, uint64_t r2, uint64_t r3, uint64_t r4,
                             uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8,

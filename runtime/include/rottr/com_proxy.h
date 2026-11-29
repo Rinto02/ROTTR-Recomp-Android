@@ -25,6 +25,9 @@ uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId);
 // Returns the host object behind a guest proxy, or nullptr.
 void* com_proxy_host_object(uint64_t guestProxy);
 
+// Resolves a guest GUID pointer to a generated interface id, or 0xffffffff.
+uint32_t com_proxy_iface_id_from_iid(uint64_t iidAddress);
+
 // Strong dispatch (overrides the weak stub in com_dispatch_stub.cpp). Defined
 // only when the generated tables are compiled in (ROTTR_HAVE_COM_GEN).
 uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
