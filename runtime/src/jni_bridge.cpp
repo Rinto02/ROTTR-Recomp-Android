@@ -34,6 +34,7 @@
 #include "rottr/saf_fs.h"
 #include "rottr/win32_host.h"
 #include "rottr/settings.h"
+#include "graphics/graphics_types.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -358,6 +359,15 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
     // D1: load persisted settings (window/audio/graphics/quality/controls).
     rottr::settings_load("settings.ini");
+    // D3: apply graphics options (resolution, quality, frame cap, VSync).
+    {
+        const std::string quality = rottr::settings_get("graphics.quality", "high");
+        const int fps = std::atoi(rottr::settings_get("graphics.fps", "60").c_str());
+        const int vsync = std::atoi(rottr::settings_get("graphics.vsync", "1").c_str());
+        graphics_set_target_fps(static_cast<uint32_t>(fps > 0 ? fps : 60));
+        graphics_set_frame_pacing(vsync != 0);
+        reportData.detail = "graphics quality=" + quality;
+    }
 
     const uintptr_t guestBase =
             reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));
@@ -490,6 +500,16 @@ bool stop_guest_execution() {
     rottr::setX64HeartbeatCallback({});
     // D1: persist settings on shutdown (no-op when storage is unavailable).
     rottr::settings_save();
+    // D3: benchmark report (actual adapter, resolution and frame time).
+    {
+        int adapterId = 0;
+        char adapterName[128] = {0};
+        graphics_get_adapter_info(adapterId, adapterName, sizeof(adapterName));
+        double fps = 0.0, avgMs = 0.0, minMs = 0.0, maxMs = 0.0;
+        graphics_get_perf_stats(&fps, &avgMs, &minMs, &maxMs);
+        LOGI("ROTTR benchmark: adapter=%s id=%d fps=%.1f avg=%.2fms min=%.2fms max=%.2fms",
+             adapterName, adapterId, fps, avgMs, minMs, maxMs);
+    }
     return true;
 }
 
