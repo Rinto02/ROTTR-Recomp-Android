@@ -1,4 +1,5 @@
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_bridge.h"
 #include "rottr/arm64_translator_runtime.h"
 #include "rottr/x64_exec.h"
 
@@ -34,7 +35,7 @@ bool x64ExecutionStopRequested() {
 }
 
 bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted) {
-    if (x64ExecutionStopRequested()) return true;
+    if (x64ExecutionStopRequested() || isExitRequested()) return true;
 
     static thread_local uint64_t lastCheckedInstruction = 0;
     static thread_local auto lastHeartbeat = std::chrono::steady_clock::now();
