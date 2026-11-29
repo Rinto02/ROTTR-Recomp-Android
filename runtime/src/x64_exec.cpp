@@ -4503,8 +4503,12 @@ Executor::Flow Executor::execX87() {
         if (unordered) {
             cc = (1u << 8) | (1u << 9) | (1u << 10);
         } else {
-            const double da = extF80_to_f64(a);
-            const double db = extF80_to_f64(b);
+            const float64_t daBits = extF80_to_f64(a);
+            const float64_t dbBits = extF80_to_f64(b);
+            double da = 0.0;
+            double db = 0.0;
+            std::memcpy(&da, &daBits.v, sizeof(da));
+            std::memcpy(&db, &dbBits.v, sizeof(db));
             if (da > db) cc = 0;
             else if (da < db) cc = (1u << 8);
             else cc = (1u << 11);
