@@ -162,6 +162,35 @@ long saf_pread(int fd, void* buffer, size_t count, uint64_t offset) {
     return static_cast<long>(got);
 }
 
+std::function<int(const std::string&)> g_writer;
+void saf_set_writer(std::function<int(const std::string& path)> writer) {
+    std::lock_guard<std::mutex> lock(g_safMutex);
+    g_writer = std::move(writer);
+}
+
+bool saf_write_file(const std::string& path, const void* data, size_t size) {
+    std::function<int(const std::string&)> writer;
+    {
+        std::lock_guard<std::mutex> lock(g_safMutex);
+        writer = g_writer;
+    }
+    if (!writer || data == nullptr || size == 0) return false;
+    const int fd = writer(path);
+    if (fd < 0) return false;
+    const uint8_t* bytes = static_cast<const uint8_t*>(data);
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t wrote = ::write(fd, bytes + done, size - done);
+        if (wrote <= 0) {
+            ::close(fd);
+            return false;
+        }
+        done += static_cast<size_t>(wrote);
+    }
+    ::close(fd);
+    return true;
+}
+
 std::vector<std::string> saf_listdir(const std::string& dir) {
     std::vector<std::string> names;
     std::lock_guard<std::mutex> lock(g_safMutex);
@@ -185,6 +214,7 @@ void saf_shutdown() {
     saf_index_reset();
     std::lock_guard<std::mutex> lock(g_safMutex);
     g_opener = nullptr;
+    g_writer = nullptr;
 }
 
 } // namespace rottr

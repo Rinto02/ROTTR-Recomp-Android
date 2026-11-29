@@ -33,6 +33,7 @@
 #include "rottr/vulkan_renderer.h"
 #include "rottr/saf_fs.h"
 #include "rottr/win32_host.h"
+#include "rottr/settings.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -355,6 +356,8 @@ std::string attempt_guest_startup(GuestImageState& state,
     // C7: publish the process PEB/main TEB so threads created later inherit the
     // same process environment block and static TLS template.
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
+    // D1: load persisted settings (window/audio/graphics/quality/controls).
+    rottr::settings_load("settings.ini");
 
     const uintptr_t guestBase =
             reinterpret_cast<uintptr_t>(rottr_guest_base(state.memory.get()));
@@ -485,6 +488,8 @@ bool stop_guest_execution() {
     }
     g_guestExecutionStarted = false;
     rottr::setX64HeartbeatCallback({});
+    // D1: persist settings on shutdown (no-op when storage is unavailable).
+    rottr::settings_save();
     return true;
 }
 

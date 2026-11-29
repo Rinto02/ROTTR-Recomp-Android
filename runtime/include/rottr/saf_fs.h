@@ -23,6 +23,12 @@ void saf_index_add(const std::string& relativePath, const std::string& uri,
 void saf_set_opener(std::function<int(const std::string& uri)> opener);
 bool saf_available();
 
+// C-D1: optional writer used to persist settings/save files. The writer opens
+// (or creates) the document for `path` writable and returns an fd, or -1. When
+// no writer is set (storage denied) writes are skipped and defaults are used.
+void saf_set_writer(std::function<int(const std::string& path)> writer);
+bool saf_write_file(const std::string& path, const void* data, size_t size);
+
 std::string saf_normalize_path(const std::string& path);
 
 // Virtual game-root prefix (completed in step D4). Paths below this Windows
