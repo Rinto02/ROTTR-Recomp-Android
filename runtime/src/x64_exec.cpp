@@ -422,7 +422,7 @@ private:
         return false;
     }
     bool unsupported() {
-        if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0)) {
+        if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0, 0)) {
             exceptionHandled_ = true;
             return false;
         }
@@ -1565,72 +1565,138 @@ Executor::Flow Executor::execDiv(bool signedDiv) {
     uint64_t rm = 0;
     if (!load(rmLoc, rm)) return Flow::Fail;
     const size_t size = rmLoc.size;
-    const uint64_t mask = maskFor(size);
-    rm &= mask;
-    if (rm == 0) {
-        stop_ = X64StopReason::InvalidCpuState;
-        faultAddress_ = start_;
-        return Flow::Fail;
-    }
-    if (size == 1) {
-        const uint64_t dividend = cpu_.gpr[0] & 0xffffULL;
-        if (signedDiv) {
-            int16_t q = static_cast<int16_t>(dividend) / static_cast<int8_t>(rm);
-            uint8_t r = static_cast<int16_t>(dividend) % static_cast<int8_t>(rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (static_cast<uint8_t>(r) << 8) | static_cast<uint8_t>(q);
-        } else {
-            uint8_t q = static_cast<uint8_t>(dividend / rm);
-            uint8_t r = static_cast<uint8_t>(dividend % rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (r << 8) | q;
-        }
-        return Flow::Next;
-    }
-    if (size == 2) {
-        const uint64_t dividend = ((cpu_.gpr[2] & 0xffffULL) << 16) | (cpu_.gpr[0] & 0xffffULL);
-        if (signedDiv) {
-            int32_t q = static_cast<int32_t>(dividend) / static_cast<int16_t>(rm);
-            uint16_t r = static_cast<int32_t>(dividend) % static_cast<int16_t>(rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | (q & 0xffffULL);
-            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | (r & 0xffffULL);
-        } else {
-            uint16_t q = static_cast<uint16_t>(dividend / rm);
-            uint16_t r = static_cast<uint16_t>(dividend % rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffULL) | q;
-            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffULL) | r;
-        }
-        return Flow::Next;
-    }
-    if (size == 4) {
-        const uint64_t dividend = ((cpu_.gpr[2] & 0xffffffffULL) << 32) | (cpu_.gpr[0] & 0xffffffffULL);
-        if (signedDiv) {
-            int64_t q = static_cast<int64_t>(dividend) / static_cast<int32_t>(rm);
-            uint32_t r = static_cast<int64_t>(dividend) % static_cast<int32_t>(rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffffffULL) | (static_cast<uint64_t>(q) & 0xffffffffULL);
-            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffffffULL) | (r & 0xffffffffULL);
-        } else {
-            uint32_t q = static_cast<uint32_t>(dividend / rm);
-            uint32_t r = static_cast<uint32_t>(dividend % rm);
-            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xffffffffULL) | q;
-            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xffffffffULL) | r;
-        }
-        return Flow::Next;
-    }
-    // size 8
-    unsigned __int128 dividend = ((unsigned __int128)(cpu_.gpr[2]) << 64) | (cpu_.gpr[0]);
-    if (signedDiv) {
-        __int128 q = (__int128)dividend / (__int128)signExtend(rm, 8);
-        uint64_t r = (__int128)dividend % (__int128)signExtend(rm, 8);
-        cpu_.gpr[0] = static_cast<uint64_t>(q);
-        cpu_.gpr[2] = r;
-    } else {
-        uint64_t q = static_cast<uint64_t>(dividend / rm);
-        uint64_t r = static_cast<uint64_t>(dividend % rm);
-        cpu_.gpr[0] = q;
-        cpu_.gpr[2] = r;
-    }
-    return Flow::Next;
-}
+    rm &= maskFor(size);
 
+    const auto divideFault = [&](uint32_t code) {
+        if (raiseGuestException(cpu_, mem_, code, 0, start_, 0, 0, 0)) {
+            exceptionHandled_ = true;
+        } else {
+            stop_ = X64StopReason::InvalidCpuState;
+            faultAddress_ = start_;
+        }
+        return Flow::Fail;
+    };
+    if (rm == 0) return divideFault(0xC0000094U);  // STATUS_INTEGER_DIVIDE_BY_ZERO
+
+    if (size == 1) {
+        const uint16_t dividendBits = static_cast<uint16_t>(cpu_.gpr[0]);
+        if (signedDiv) {
+            int16_t dividend = 0;
+            int8_t divisor = 0;
+            const uint8_t divisorBits = static_cast<uint8_t>(rm);
+            std::memcpy(&dividend, &dividendBits, sizeof(dividend));
+            std::memcpy(&divisor, &divisorBits, sizeof(divisor));
+            const int32_t quotient = static_cast<int32_t>(dividend) / divisor;
+            const int32_t remainder = static_cast<int32_t>(dividend) % divisor;
+            if (quotient < -128 || quotient > 127)
+                return divideFault(0xC0000095U);  // STATUS_INTEGER_OVERFLOW
+            const uint16_t result =
+                (static_cast<uint16_t>(static_cast<uint8_t>(remainder)) << 8U) |
+                static_cast<uint8_t>(quotient);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xFFFFULL) | result;
+        } else {
+            const uint32_t quotient = dividendBits / static_cast<uint8_t>(rm);
+            const uint32_t remainder = dividendBits % static_cast<uint8_t>(rm);
+            if (quotient > 0xFFU) return divideFault(0xC0000095U);
+            const uint16_t result = static_cast<uint16_t>(
+                (remainder << 8U) | quotient);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xFFFFULL) | result;
+        }
+        return Flow::Next;
+    }
+
+    if (size == 2) {
+        const uint32_t dividendBits =
+            (static_cast<uint32_t>(cpu_.gpr[2] & 0xFFFFU) << 16U) |
+            static_cast<uint32_t>(cpu_.gpr[0] & 0xFFFFU);
+        if (signedDiv) {
+            int32_t dividend = 0;
+            int16_t divisor = 0;
+            const uint16_t divisorBits = static_cast<uint16_t>(rm);
+            std::memcpy(&dividend, &dividendBits, sizeof(dividend));
+            std::memcpy(&divisor, &divisorBits, sizeof(divisor));
+            const int64_t quotient = static_cast<int64_t>(dividend) / divisor;
+            const int64_t remainder = static_cast<int64_t>(dividend) % divisor;
+            if (quotient < -32768 || quotient > 32767)
+                return divideFault(0xC0000095U);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xFFFFULL) |
+                          static_cast<uint16_t>(quotient);
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xFFFFULL) |
+                          static_cast<uint16_t>(remainder);
+        } else {
+            const uint64_t quotient = dividendBits / static_cast<uint16_t>(rm);
+            const uint64_t remainder = dividendBits % static_cast<uint16_t>(rm);
+            if (quotient > 0xFFFFU) return divideFault(0xC0000095U);
+            cpu_.gpr[0] = (cpu_.gpr[0] & ~0xFFFFULL) |
+                          static_cast<uint16_t>(quotient);
+            cpu_.gpr[2] = (cpu_.gpr[2] & ~0xFFFFULL) |
+                          static_cast<uint16_t>(remainder);
+        }
+        return Flow::Next;
+    }
+
+    if (size == 4) {
+        const uint64_t dividendBits =
+            ((cpu_.gpr[2] & 0xFFFFFFFFULL) << 32U) |
+            (cpu_.gpr[0] & 0xFFFFFFFFULL);
+        if (signedDiv) {
+            int64_t dividend = 0;
+            int32_t divisor = 0;
+            const uint32_t divisorBits = static_cast<uint32_t>(rm);
+            std::memcpy(&dividend, &dividendBits, sizeof(dividend));
+            std::memcpy(&divisor, &divisorBits, sizeof(divisor));
+            const __int128 quotient = static_cast<__int128>(dividend) / divisor;
+            const __int128 remainder = static_cast<__int128>(dividend) % divisor;
+            if (quotient < -2147483648LL || quotient > 2147483647LL)
+                return divideFault(0xC0000095U);
+            cpu_.gpr[0] = static_cast<uint32_t>(quotient);
+            cpu_.gpr[2] = static_cast<uint32_t>(remainder);
+        } else {
+            const unsigned __int128 quotient =
+                static_cast<unsigned __int128>(dividendBits) /
+                static_cast<uint32_t>(rm);
+            const uint32_t remainder = static_cast<uint32_t>(
+                dividendBits % static_cast<uint32_t>(rm));
+            if (quotient > 0xFFFFFFFFULL) return divideFault(0xC0000095U);
+            cpu_.gpr[0] = static_cast<uint32_t>(quotient);
+            cpu_.gpr[2] = remainder;
+        }
+        return Flow::Next;
+    }
+
+    if (size == 8) {
+        const unsigned __int128 dividendBits =
+            (static_cast<unsigned __int128>(cpu_.gpr[2]) << 64U) | cpu_.gpr[0];
+        if (signedDiv) {
+            __int128 dividend = 0;
+            int64_t divisor = 0;
+            const uint64_t divisorBits = rm;
+            std::memcpy(&dividend, &dividendBits, sizeof(dividend));
+            std::memcpy(&divisor, &divisorBits, sizeof(divisor));
+            const __int128 minDividend = -((static_cast<__int128>(1) << 126U) * 2);
+            if (dividend == minDividend && divisor == -1)
+                return divideFault(0xC0000095U);
+            const __int128 quotient = dividend / divisor;
+            const __int128 remainder = dividend % divisor;
+            const __int128 minQuotient = -(static_cast<__int128>(1) << 63U);
+            const __int128 maxQuotient = (static_cast<__int128>(1) << 63U) - 1;
+            if (quotient < minQuotient || quotient > maxQuotient)
+                return divideFault(0xC0000095U);
+            cpu_.gpr[0] = static_cast<uint64_t>(quotient);
+            cpu_.gpr[2] = static_cast<uint64_t>(remainder);
+        } else {
+            const unsigned __int128 quotient = dividendBits / rm;
+            const uint64_t remainder = static_cast<uint64_t>(dividendBits % rm);
+            if (quotient > 0xFFFFFFFFFFFFFFFFULL)
+                return divideFault(0xC0000095U);
+            cpu_.gpr[0] = static_cast<uint64_t>(quotient);
+            cpu_.gpr[2] = remainder;
+        }
+        return Flow::Next;
+    }
+
+    return unsupported(), Flow::Fail;
+}
 Executor::Flow Executor::execCbw() {
     const ZydisMnemonic m = cur_.info.mnemonic;
     if (m == ZYDIS_MNEMONIC_CBW) {
@@ -2634,7 +2700,7 @@ X64RunResult Executor::run(uint64_t budget) {
             const size_t length = readableBytesAt(start_);
             if (length != 0)
                 std::memcpy(raw, mem_.data + static_cast<size_t>(start_ - mem_.base), length);
-            if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0)) {
+            if (raiseGuestException(cpu_, mem_, 0xC000001DU, 0, start_, 0, 0, 0)) {
                 ++executed;
                 updateBootReportInstructionCount(executed);
                 continue;

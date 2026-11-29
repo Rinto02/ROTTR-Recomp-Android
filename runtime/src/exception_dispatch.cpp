@@ -194,7 +194,7 @@ void raiseFailFast(rottr_cpu& cpu, uint64_t code) {
 bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
                          uint64_t code, uint64_t flags,
                          uint64_t exceptionAddress, uint64_t info0,
-                         uint64_t info1) {
+                         uint64_t info1, uint32_t parameterCount) {
     const uint64_t rsp = cpu.gpr[4];
     const uint64_t scratch = (rsp - (kRecordSize + kContextSize + 0x10)) &
                              ~0xfULL;
@@ -205,7 +205,7 @@ bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
     uint32_t code32 = static_cast<uint32_t>(code);
     uint32_t flags32 = static_cast<uint32_t>(flags);
     uint64_t nested = 0;
-    uint32_t numberParameters = 2;
+    uint32_t numberParameters = parameterCount > 15U ? 15U : parameterCount;
     uint32_t unusedAlignment = 0;
     guestWrite(recordAddress + kRecordCode, &code32, sizeof(code32));
     guestWrite(recordAddress + kRecordFlags, &flags32, sizeof(flags32));
