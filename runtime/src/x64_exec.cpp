@@ -9,7 +9,9 @@
 #include "rottr/win32_host.h"
 #include "rottr/x64_decode.h"
 
+extern "C" {
 #include <softfloat.h>
+}
 
 #include <array>
 #include <atomic>

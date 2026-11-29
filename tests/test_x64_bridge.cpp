@@ -8,7 +8,7 @@
 #include <array>
 #include <vector>
 
-extern "C" uint64_t host_com_arg_probe(
+uint64_t host_com_arg_probe(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t,
@@ -25,13 +25,13 @@ bool expect(bool condition, const char* message) {
 }  // namespace
 
 // A simple host function: returns arg1 + arg2.
-extern "C" uint64_t host_add(uint64_t a, uint64_t b, uint64_t, uint64_t,
+uint64_t host_add(uint64_t a, uint64_t b, uint64_t, uint64_t,
                              uint64_t, uint64_t, uint64_t, uint64_t) {
     return a + b;
 }
 
 // A host function that reads a stack argument (5th arg).
-extern "C" uint64_t host_stack_arg(uint64_t, uint64_t, uint64_t, uint64_t,
+uint64_t host_stack_arg(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t a5, uint64_t, uint64_t,
                                    uint64_t) {
     return a5;
@@ -44,7 +44,7 @@ uint64_t g_nestedCallbackHandle = 0;
 bool g_nestedCallbackSucceeded = false;
 }  // namespace
 
-extern "C" uint64_t host_invoke_nested_callback(
+uint64_t host_invoke_nested_callback(
         uint64_t a1, uint64_t a2, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
     uint64_t result = 0;

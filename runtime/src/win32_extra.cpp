@@ -22,28 +22,9 @@ uint64_t fail(uint32_t code) {
 }  // namespace
 
 // ---- combase ----
-extern "C" uint64_t host_CoInitialize(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;  // S_OK
-}
-extern "C" uint64_t host_CoInitializeEx(uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_CoUninitialize(uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_CoTaskMemAlloc(uint64_t size, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t) {
-    return reinterpret_cast<uint64_t>(std::malloc(static_cast<size_t>(size)));
-}
-extern "C" uint64_t host_CoTaskMemFree(uint64_t ptr, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    std::free(reinterpret_cast<void*>(ptr));
-    return 0;
-}
+// CoInitializeEx/CoUninitialize/CoTaskMemAlloc/CoTaskMemFree live in
+// win32_com.cpp (single definition). CoInitialize is registered there too,
+// so nothing is defined here for these.
 extern "C" uint64_t host_CLSIDFromString(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
     return fail(87);
@@ -263,10 +244,6 @@ extern "C" uint64_t host_D3DPERF_SetOptions(uint64_t, uint64_t, uint64_t, uint64
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     return 0;
 }
-extern "C" uint64_t host_D3D12CreateDevice(uint64_t, uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t, uint64_t) {
-    return fail(0x887a0001);  // DXGI_ERROR_NOT_FOUND
-}
 extern "C" uint64_t host_D3D12SerializeRootSignature(uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t) {
@@ -368,10 +345,6 @@ extern "C" uint64_t host_PlaySoundW(uint64_t, uint64_t, uint64_t, uint64_t, uint
                                     uint64_t, uint64_t, uint64_t) {
     return 1;
 }
-extern "C" uint64_t host_waveOutOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
 
 // ---- imm32 ----
 extern "C" uint64_t host_ImmGetContext(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -471,11 +444,6 @@ void registerExtraHostModules() {
     HostModule combase;
     combase.name = "combase.dll";
     combase.exportsByName = {
-        {"CoInitialize", reinterpret_cast<uint64_t>(&host_CoInitialize)},
-        {"CoInitializeEx", reinterpret_cast<uint64_t>(&host_CoInitializeEx)},
-        {"CoUninitialize", reinterpret_cast<uint64_t>(&host_CoUninitialize)},
-        {"CoTaskMemAlloc", reinterpret_cast<uint64_t>(&host_CoTaskMemAlloc)},
-        {"CoTaskMemFree", reinterpret_cast<uint64_t>(&host_CoTaskMemFree)},
         {"CLSIDFromString", reinterpret_cast<uint64_t>(&host_CLSIDFromString)},
         {"StringFromCLSID", reinterpret_cast<uint64_t>(&host_StringFromCLSID)},
     };
@@ -574,7 +542,6 @@ void registerExtraHostModules() {
     HostModule d3d12;
     d3d12.name = "d3d12.dll";
     d3d12.exportsByName = {
-        {"D3D12CreateDevice", reinterpret_cast<uint64_t>(&host_D3D12CreateDevice)},
         {"D3D12SerializeRootSignature", reinterpret_cast<uint64_t>(&host_D3D12SerializeRootSignature)},
     };
     HostModule x3daudio;
@@ -636,7 +603,6 @@ void registerExtraHostModules() {
         {"timeBeginPeriod", reinterpret_cast<uint64_t>(&host_timeBeginPeriod)},
         {"timeEndPeriod", reinterpret_cast<uint64_t>(&host_timeEndPeriod)},
         {"PlaySoundW", reinterpret_cast<uint64_t>(&host_PlaySoundW)},
-        {"waveOutOpen", reinterpret_cast<uint64_t>(&host_waveOutOpen)},
     };
     HostModule imm32;
     imm32.name = "imm32.dll";

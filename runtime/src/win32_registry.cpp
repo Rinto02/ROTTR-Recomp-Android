@@ -199,6 +199,8 @@ std::string generateMachineGuid() {
     return guid;
 }
 
+void createKeyAndParents(const std::string& path);
+
 void seedStringValue(const std::string& path, const char* name,
                      const std::string& value) {
     createKeyAndParents(path);

@@ -4401,15 +4401,6 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t featureFlag,
-                                                     uint64_t, uint64_t, uint64_t,
-                                                     uint64_t, uint64_t,
-                                                     uint64_t, uint64_t) {
-    (void)featureFlag;
-
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
-}
 extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t,
