@@ -32,6 +32,13 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         LogUtils.init(this);
         LogUtils.i(TAG, "onCreate entered; native library loaded=" + NativeBridge.isNativeAvailable());
+        if (NativeBridge.isNativeAvailable()) {
+            java.io.File dxvkCache = new java.io.File(getFilesDir(), "dxvk-shader-cache");
+            if (dxvkCache.isDirectory() || dxvkCache.mkdirs())
+                NativeBridge.setDxvkShaderCachePath(dxvkCache.getAbsolutePath());
+            else
+                LogUtils.w(TAG, "Could not create DXVK shader cache directory: " + dxvkCache);
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_folder", null);
