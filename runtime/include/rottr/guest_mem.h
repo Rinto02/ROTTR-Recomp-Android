@@ -151,6 +151,18 @@ int rottr_VirtualQuery(const void *addr, rottr_mem_region_info *buffer,
 uint32_t rottr_GetLastError(void);
 void rottr_SetLastError(uint32_t error);
 
+/* ---- F4: host window table for mapped GPU memory ---- */
+
+/* Maps a host pointer (DXVK-mapped buffer/texture memory) into a reserved
+ * guest address range (0x7000_0000_0000 and up) so guest code can read/write
+ * it through normal guest memory accesses. On success stores the guest address
+ * in *outGuest and returns 0; returns -1 if the table is full or the range is
+ * exhausted. */
+int rottr_register_host_window(void *host, size_t size, void **outGuest);
+
+/* Removes a previously registered host window. */
+void rottr_unregister_host_window(void *guest);
+
 /* ---- C3: write watch, guard pages and large reservations ---- */
 
 /* Record [addr, addr+size) as written for GetWriteWatch accounting. Returns

@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -28,6 +29,114 @@ struct rottr_guest_mem {
 /* Address of the most recently consumed guard page. The guest exception
  * dispatcher reads this to build EXCEPTION_RECORD.ExceptionInformation[1]. */
 static uintptr_t g_lastGuardAddress;
+
+/* ---- F4: host window table ----
+ * DXVK maps buffer/texture staging memory on the host. Those host pointers are
+ * exposed to the guest through a reserved, page-aligned address range so guest
+ * loads/stores translate straight to the host mapping. The table is a small
+ * fixed array guarded by a spinlock (the guest may call from several threads).
+ */
+#define ROTTR_MAX_WINDOWS 256
+#define ROTTR_WINDOW_BASE 0x700000000000ULL
+#define ROTTR_WINDOW_LIMIT 0x7000000000000000ULL
+
+struct host_window {
+    uintptr_t guest;
+    void *host;
+    size_t size;
+    int used;
+};
+
+static struct host_window g_windows[ROTTR_MAX_WINDOWS];
+static atomic_flag g_window_lock = ATOMIC_FLAG_INIT;
+static uintptr_t g_window_next = ROTTR_WINDOW_BASE;
+
+static void window_lock(void)
+{
+    while (atomic_flag_test_and_set_explicit(&g_window_lock,
+                                             memory_order_acquire)) {
+    }
+}
+
+static void window_unlock(void)
+{
+    atomic_flag_clear_explicit(&g_window_lock, memory_order_release);
+}
+
+/* Returns 1 and fills *result when [addr, addr+size) lies inside a registered
+ * host window, 0 otherwise. */
+static int window_translate(uintptr_t addr, size_t size, rottr_mem_result *result)
+{
+    int i;
+    int handled = 0;
+    window_lock();
+    for (i = 0; i < ROTTR_MAX_WINDOWS; i++) {
+        struct host_window *w = &g_windows[i];
+        if (!w->used) {
+            continue;
+        }
+        if (addr >= w->guest && size <= w->size - (addr - w->guest)) {
+            result->host = (void *)((char *)w->host + (addr - w->guest));
+            result->ok = 1;
+            handled = 1;
+            break;
+        }
+    }
+    window_unlock();
+    return handled;
+}
+
+int rottr_register_host_window(void *host, size_t size, void **outGuest)
+{
+    uintptr_t addr;
+    size_t span;
+    int i;
+
+    if (host == NULL || size == 0) {
+        return -1;
+    }
+    span = (size + ROTTR_GUEST_PAGE_SIZE - 1) & ~(size_t)(ROTTR_GUEST_PAGE_SIZE - 1);
+
+    window_lock();
+    if (g_window_next + span > ROTTR_WINDOW_LIMIT) {
+        window_unlock();
+        return -1;
+    }
+    for (i = 0; i < ROTTR_MAX_WINDOWS; i++) {
+        if (!g_windows[i].used) {
+            break;
+        }
+    }
+    if (i == ROTTR_MAX_WINDOWS) {
+        window_unlock();
+        return -1;
+    }
+    addr = g_window_next;
+    g_window_next += span;
+    g_windows[i].used = 1;
+    g_windows[i].guest = addr;
+    g_windows[i].host = host;
+    g_windows[i].size = size;
+    window_unlock();
+
+    if (outGuest != NULL) {
+        *outGuest = (void *)addr;
+    }
+    return 0;
+}
+
+void rottr_unregister_host_window(void *guest)
+{
+    int i;
+    window_lock();
+    for (i = 0; i < ROTTR_MAX_WINDOWS; i++) {
+        if (g_windows[i].used && g_windows[i].guest == (uintptr_t)guest) {
+            g_windows[i].used = 0;
+            break;
+        }
+    }
+    window_unlock();
+}
 
 static size_t host_page_size(void)
 {
@@ -370,6 +479,10 @@ int rottr_guest_check(rottr_guest_mem *mem, uintptr_t addr, size_t size,
 {
     size_t first, last, i;
 
+    /* F4: host-mapped GPU memory resolves through the window table first. */
+    if (window_translate(addr, size, result)) {
+        return 1;
+    }
     if (check_range(mem, addr, size, &first, &last) != 0) {
         return 0;
     }
