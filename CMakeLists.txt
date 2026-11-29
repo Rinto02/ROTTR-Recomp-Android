@@ -31,7 +31,13 @@ foreach(_com_header d3d11.h dxgi.h)
     endif()
 endforeach()
 if(NOT COM_HAS_HEADERS)
-    message(WARNING "NO HEADERS: COM thunks disabled")
+    if(ANDROID)
+        message(FATAL_ERROR "mingw-w64 D3D11/DXGI headers are missing from bin_input/; "
+                "the Android graphics build requires them for COM thunk generation. "
+                "Owner input for K1.6: place the headers in bin_input/.")
+    else()
+        message(WARNING "NO HEADERS: COM thunks disabled")
+    endif()
 elseif(NOT PYTHON3_EXECUTABLE)
     message(WARNING "Python3 not found: COM thunks disabled")
 else()
@@ -68,7 +74,7 @@ FetchContent_MakeAvailable(zydis)
 FetchContent_Declare(
     softfloat
     GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
-    GIT_TAG master
+    GIT_TAG v3e
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(softfloat)
