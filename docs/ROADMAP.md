@@ -27,7 +27,7 @@ This file is the project status source of truth. Status describes code present i
 | Windows API / NT layer | Host export modules and tested API subsets | Partial; not game compatible |
 | Guest DLL loading | `PeModuleRegistry` dependency resolution, exports, forwarders and initialization ordering | Partial; `LoadLibraryA`/`GetProcAddress` resolve registered host modules only; dynamic guest DLL loading and game DLL coverage remain incomplete |
 | DXGI/Vulkan formats | Mapping and size helpers | Partial subset implemented |
-| D3D11 device/context | Resource/context abstractions and tests | Partial; DXVK Native selected but not integrated (ADR 0003) |
+| D3D11 device/context | DXVK Native v3.2 pin, D3D11/DXGI creation entry points, generated COM proxies and Android WSI source | Partial integration; Android build, guest Present and actual game draw stream remain unverified |
 | Vulkan resource backend | Buffers, images, uploads, copies, layout tracking | Partial primitives |
 | DXBC | Container/token parser and optional compiler adapter | Parser present; ARM64 compiler not provisioned |
 | Vulkan shader/pipeline/draw primitives | Backend functions exist | Implemented as primitives; not game integrated |
