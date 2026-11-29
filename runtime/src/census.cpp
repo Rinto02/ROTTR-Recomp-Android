@@ -329,6 +329,7 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         "vpsravw", "vpsravd", "vpermd", "vpermps", "vperm2i128",
         "vbroadcastss", "vbroadcastsd", "vbroadcasti128",
         "vmaskmovps", "vmaskmovpd",
+        "vgatherdps", "vgatherqps", "vgatherdpd", "vgatherqpd",
         "vpminsb", "vpminsd", "vpmaxsb", "vpmaxsd",
         "vpminub", "vpminuw", "vpminud", "vpmaxub", "vpmaxuw", "vpmaxud",
         "vpavgb", "vpavgw", "vpsadbw", "vpmaddwd",

@@ -3772,10 +3772,106 @@ Executor::Flow Executor::execVex() {
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
-        // VGATHERDPS/QPS/DPD/QPD: gather is implemented in B7.3c below.
+        // VGATHERDPS/QPS/DPD/QPD: VSIB gather with signed vector indices.
         if (m == ZYDIS_MNEMONIC_VGATHERDPS || m == ZYDIS_MNEMONIC_VGATHERQPS ||
-            m == ZYDIS_MNEMONIC_VGATHERDPD || m == ZYDIS_MNEMONIC_VGATHERQPD)
-            return Flow::Fail;
+            m == ZYDIS_MNEMONIC_VGATHERDPD || m == ZYDIS_MNEMONIC_VGATHERQPD) {
+            if (ops[0].type != ZYDIS_OPERAND_TYPE_REGISTER ||
+                ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY ||
+                ops[2].type != ZYDIS_OPERAND_TYPE_REGISTER)
+                return Flow::Fail;
+            const int destinationRegister = regIdx(0);
+            const int maskRegister = regIdx(2);
+            const ZydisRegister indexRegister = ops[1].mem.index;
+            int indexRegisterIndex = -1;
+            bool indexIsYmm = false;
+            if (indexRegister >= ZYDIS_REGISTER_XMM0 &&
+                indexRegister <= ZYDIS_REGISTER_XMM15) {
+                indexRegisterIndex = static_cast<int>(indexRegister - ZYDIS_REGISTER_XMM0);
+            } else if (indexRegister >= ZYDIS_REGISTER_YMM0 &&
+                       indexRegister <= ZYDIS_REGISTER_YMM15) {
+                indexRegisterIndex = static_cast<int>(indexRegister - ZYDIS_REGISTER_YMM0);
+                indexIsYmm = true;
+            }
+            if (destinationRegister < 0 || maskRegister < 0 ||
+                indexRegisterIndex < 0 ||
+                destinationRegister == maskRegister ||
+                destinationRegister == indexRegisterIndex ||
+                maskRegister == indexRegisterIndex)
+                return Flow::Fail;
+
+            const bool destinationIsYmm = isYmm(0);
+            const bool maskIsYmm = isYmm(2);
+            const bool dataIsDouble = m == ZYDIS_MNEMONIC_VGATHERDPD ||
+                                      m == ZYDIS_MNEMONIC_VGATHERQPD;
+            const bool indexIsQword = m == ZYDIS_MNEMONIC_VGATHERQPS ||
+                                      m == ZYDIS_MNEMONIC_VGATHERQPD;
+            const size_t dataBytes = dataIsDouble ? 8U : 4U;
+            const size_t indexBytes = indexIsQword ? 8U : 4U;
+            const size_t vectorBytes = destinationIsYmm ? 32U : 16U;
+            const size_t indexVectorBytes = indexIsYmm ? 32U : 16U;
+            const size_t lanes = vectorBytes / dataBytes;
+            if (lanes * indexBytes > indexVectorBytes) return Flow::Fail;
+
+            uint8_t destination[32] = {};
+            uint8_t mask[32] = {};
+            uint8_t indices[32] = {};
+            if (!loadV(0, destination) || !loadV(2, mask)) return Flow::Fail;
+            memcpy(indices, cpu_.xmm[indexRegisterIndex], 16);
+            if (indexIsYmm)
+                memcpy(indices + 16, cpu_.ymmHi[indexRegisterIndex], 16);
+
+            const auto& memoryOperand = ops[1].mem;
+            uint64_t baseAddress = 0;
+            if (memoryOperand.base == ZYDIS_REGISTER_RIP ||
+                memoryOperand.base == ZYDIS_REGISTER_EIP) {
+                baseAddress = next_;
+            } else if (memoryOperand.base != ZYDIS_REGISTER_NONE) {
+                if (!readReg(memoryOperand.base, baseAddress)) return Flow::Fail;
+            }
+            if (memoryOperand.disp.has_displacement)
+                baseAddress += static_cast<uint64_t>(memoryOperand.disp.value);
+
+            for (size_t lane = 0; lane < lanes; ++lane) {
+                const size_t dataOffset = lane * dataBytes;
+                if ((mask[dataOffset + dataBytes - 1U] & 0x80U) == 0)
+                    continue;
+
+                int64_t signedIndex = 0;
+                const size_t indexOffset = lane * indexBytes;
+                if (indexIsQword) {
+                    memcpy(&signedIndex, indices + indexOffset, sizeof(signedIndex));
+                } else {
+                    int32_t index32 = 0;
+                    memcpy(&index32, indices + indexOffset, sizeof(index32));
+                    signedIndex = index32;
+                }
+                const uint64_t scaledIndex =
+                    static_cast<uint64_t>(signedIndex) *
+                    static_cast<uint64_t>(memoryOperand.scale);
+                uint64_t address = baseAddress + scaledIndex;
+                if (cur_.info.address_width == 32) address &= 0xFFFFFFFFULL;
+                else if (cur_.info.address_width == 16) address &= 0xFFFFULL;
+                if (memoryOperand.segment == ZYDIS_REGISTER_FS)
+                    address += cpu_.fsBase;
+                else if (memoryOperand.segment == ZYDIS_REGISTER_GS)
+                    address += cpu_.gsBase;
+
+                uint8_t element[8] = {};
+                if (!readMem(address, element, dataBytes)) {
+                    memFault(address);
+                    return Flow::Fail;
+                }
+                memcpy(destination + dataOffset, element, dataBytes);
+                memset(mask + dataOffset, 0, dataBytes);
+                if (!storeV(0, destination, !destinationIsYmm) ||
+                    !storeV(2, mask, !maskIsYmm))
+                    return Flow::Fail;
+            }
+            if (!storeV(0, destination, !destinationIsYmm) ||
+                !storeV(2, mask, !maskIsYmm))
+                return Flow::Fail;
+            return Flow::Next;
+        }
 
         // VMASKMOVPS/PD: inactive load lanes become zero; inactive store lanes
         // do not touch memory. Only active elements are individually accessed.
