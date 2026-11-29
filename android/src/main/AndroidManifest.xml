@@ -38,11 +38,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Native library metadata -->
-        <meta-data
-            android:name="android.app.lib_name"
-            android:value="rottr_android" />
-
     </application>
 
 </manifest>

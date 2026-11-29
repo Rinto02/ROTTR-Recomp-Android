@@ -40,6 +40,8 @@
 #include "input/input_types.h"
 #include "rottr/xinput.h"
 #include "graphics/graphics_types.h"
+#include "audio/audio_types.h"
+#include "video/video_types.h"
 
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -741,6 +743,10 @@ bool stop_guest_execution() {
     }
     g_guestExecutionStarted = false;
     rottr::setX64HeartbeatCallback({});
+    // One Play path: stop host subsystems after the guest stops.
+    video_shutdown();
+    input_shutdown();
+    audio_shutdown();
     // D1: persist settings on shutdown (no-op when storage is unavailable).
     rottr::settings_save();
     // D3: benchmark report (actual adapter, resolution and frame time).
@@ -766,6 +772,18 @@ bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
     if (g_guestExecutionStarted) {
         error = "A guest execution thread is already active.";
         return false;
+    }
+    // One Play path: initialize host subsystems before the guest starts.
+    // Graphics is owned by DXVK/start_rendering (K1.5); audio/input/video
+    // are started here and stopped in stop_guest_execution().
+    if (!audio_init(48000, AudioChannel::STEREO, AudioFormat::FLOAT)) {
+        LOGE("audio_init failed; continuing without audio");
+    }
+    if (!input_init()) {
+        LOGE("input_init failed; continuing without input");
+    }
+    if (!video_init(1280, 720)) {
+        LOGE("video_init failed; continuing without video");
     }
     std::unique_ptr<GuestExecutionArgs> args;
     try {
