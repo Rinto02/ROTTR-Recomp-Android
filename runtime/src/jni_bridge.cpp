@@ -567,9 +567,13 @@ std::string attempt_guest_startup(GuestImageState& state,
     const rottr::X64RunResult result =
             rottr::runX64Backend(cpu, guest, UINT64_MAX);
     bool detachSucceeded = true;
+    bool guestThreadsJoined = true;
     if (rottr::isExitRequested()) {
         const uint32_t exitCode = rottr::getExitCode();
+        rottr::requestX64ExecutionStop();
+        guestThreadsJoined = rottr::joinGuestThreads();
         rottr::resetExitRequest();
+        rottr::resetX64ExecutionStop();
         detachSucceeded = state.modules->detachEntryPoints(cpu, guest);
         rottr::setExitCode(exitCode);
     }
@@ -578,6 +582,8 @@ std::string attempt_guest_startup(GuestImageState& state,
                                     ? "guest_exit"
                                     : stop_reason_name(result.reason);
     reportData.detail = result.detail;
+    if (!guestThreadsJoined)
+        reportData.detail += " One or more guest-created threads could not be joined.";
     if (!detachSucceeded)
         reportData.detail += " One or more DLL_PROCESS_DETACH/TLS callbacks failed.";
     reportData.instructionsExecuted = result.instructionsExecuted;
