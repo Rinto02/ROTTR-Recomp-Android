@@ -98,7 +98,7 @@ Tick `[x]` when done. Every step has **Code** (what to write) and **Done when** 
   - Code: all `mov/movzx/movsx/movsxd/lea/xchg/push/pop/pushf/popf`, `call/ret/jmp/jcc/loop/jrcxz`, `cmovcc/setcc`, `add/sub/adc/sbb/inc/dec/neg/not/and/or/xor/cmp/test`, all shifts and rotates including `rcl/rcr/shld/shrd`, `mul/imul` (1/2/3 operand), `div/idiv` with `#DE`, `cbw/cwde/cdqe/cwd/cdq/cqo`, `bt/bts/btr/btc/bsf/bsr/popcnt/lzcnt/tzcnt/bswap/movbe`, `xadd/cmpxchg/cmpxchg16b`, `lahf/sahf`, flag ops, `enter/leave`, all `nop` forms, `prefetch*`, `pause`, `lfence/sfence/mfence`, `int3`, `ud2`, `rdtscp`, `cpuid`, BMI1/BMI2 (`andn bextr blsi blsmsk blsr bzhi pdep pext rorx sarx shlx shrx mulx`), `adcx/adox`, and string ops with `rep`.
   - Done when: no integer mnemonic in `census.json` is reported unsupported.
 
-- [ ] **B4. SSE and SSE2 (this is the baseline for all x64 MSVC code)**
+- [x] **B4. SSE and SSE2 (this is the baseline for all x64 MSVC code)**
   - Code: all scalar and packed float/double arithmetic, compares, min/max, sqrt, rcp/rsqrt, logic ops, all moves (`movaps/movups/movd/movq/movdqa/movdqu/movss/movsd/movlps/movhps/movmsk*/movnt*`), shuffles and unpacks, all pack/unpack, all conversions (`cvt*`, `cvtt*`) with correct MXCSR rounding, packed integer add/sub/mul/min/max/avg/compare/shift, `psadbw`, `pshufd/pshufhw/pshuflw`, `ldmxcsr/stmxcsr`, `comiss/ucomiss/comisd/ucomisd`, `maskmovdqu`, `clflush`. Honor MXCSR rounding mode, flush-to-zero and denormals-are-zero; set exception flags.
   - Done when: no SSE/SSE2 mnemonic in `census.json` is unsupported.
 
@@ -366,7 +366,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | B1 | DONE-CODE | R0.2 | x64_decode: Zydis wrapper + per-thread per-RIP decode cache. |
 | B2 | DONE-CODE | R0.2 | x64_exec: Zydis-mnemonic dispatch, lazy flags, default backend. |
 | B3 | DONE-CODE | R0.2 | Full integer families incl. BMI1/BMI2, CMPXCHG16B. |
-| B4 | PARTIAL | R0.2 | Only moves (MOVAPS/MOVUPS/MOVDQA/MOVDQU/MOVD/MOVQ/MOVSS/MOVSD), logic (ANDPS/ANDNPS/ANDPD/ANDNPD), LDMXCSR/STMXCSR. MISSING: scalar+packed float/double arithmetic, compares (CMPPS/SS/PD/SD), min/max, sqrt, rcp/rsqrt, COMISS/UCOMISS, conversions (CVT*), shuffles/unpacks/packs (SHUFPS/PSHUFD/UNPCK*/PACKSS*/PACKUS*), packed-int arith/compare/shift, PSADBW, MOVMSK*, MASKMOVDQU, MOVNT*. |
+| B4 | DONE-CODE | R0.2 | Full SSE/SSE2: moves (MOVAPS/MOVUPS/MOVDQA/MOVDQU/MOVD/MOVQ/MOVSS/MOVSD/MOVLPS/MOVHPS/MOVLHPS/MOVHLPS/MOVNT*/MASKMOVDQU), logic (AND/OR/XOR/ANDN PS/PD), scalar+packed float/double arithmetic (ADD/SUB/MUL/DIV/SQRT/MIN/MAX/RCP/RSQRT), compares (CMPPS/PD/SS/SD, COMISS/UCOMISS/COMISD/UCOMISD), conversions (CVTSI2/CVT*2SI/CVTPS2DQ/CVTDQ2PS/CVTSS2SD/CVTSD2SS/CVTPD2PS/CVTPS2PD/CVTDQ2PD/CVTPD2DQ), shuffles/unpacks/packs (SHUFPS/PD, PSHUF*, UNPCK*, PUNPCK*, PACKSS*/PACKUS*), packed-int arith/compare/shift (PADD*/PSUB*/PMULL*/PMIN*/PMAX*/PAVG*/PCMPEQ*/PCMPGT*/PSLL*/PSRL*/PSRA*/PSLLDQ/PSRLDQ/PMADDWD/PSADBW/PMOVMSKB/MOVMSK*), LDMXCSR/STMXCSR with fesetround. MOVNTQ (MMX) stays unsupported. |
 | B5 | TODO | R0.2 | No SSE3/SSSE3/SSE4.1/SSE4.2 (only POPCNT present). No HADDPS/PALIGNR/PBLENDW/ROUNDPS/DPPS/CRC32/PCMPESTRI/PMULLD. |
 | B6 | TODO | R0.2 | No x87 (FLD/FSTP/FADD/FSQRT/FXCH/FNSTCW/FXSAVE absent). MXCSR load/store only. No SoftFloat extF80. |
 | B7 | TODO | R0.2 | No YMM/AVX/AVX2/VEX. No VADDPS/VZEROUPPER/VBROADCASTSS/VPERMD/VGATHERDPS/VFMADD*/AESENC/PCLMULQDQ. |
