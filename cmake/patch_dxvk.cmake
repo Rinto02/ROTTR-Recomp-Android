@@ -59,6 +59,58 @@ string(FIND "${WSI}" "android/wsi_platform_android.cpp" WSI_VERIFY)
 if(WSI_VERIFY EQUAL -1)
   message(FATAL_ERROR "DXVK Android WSI: Android source files were not added to src/wsi/meson.build")
 endif()
+# ---- Vulkan surface lifetime hook -----------------------------------------
+# DXVK 3.2's Presenter destroys and recreates VkSurfaceKHR on
+# VK_ERROR_SURFACE_LOST_KHR. Route destruction through WSI so Android can
+# release the ANativeWindow reference associated with that exact surface.
+set(WSI_PLATFORM_H "${DXVK_SRC}/src/wsi/wsi_platform.h")
+file(READ "${WSI_PLATFORM_H}" PLATFORM_H)
+string(FIND "${PLATFORM_H}" "virtual void destroySurface(" DESTROY_H_MARK)
+if(DESTROY_H_MARK EQUAL -1)
+  string(REPLACE
+    "            VkSurfaceKHR*       pSurface) = 0;\n  };\n\n  struct WsiBootstrap"
+    "            VkSurfaceKHR*       pSurface) = 0;\n\n    virtual void destroySurface(PFN_vkDestroySurfaceKHR pfn, VkInstance instance, VkSurfaceKHR surface) {\n      if (pfn) pfn(instance, surface, nullptr);\n    }\n  };\n\n  void destroySurface(PFN_vkDestroySurfaceKHR pfn, VkInstance instance, VkSurfaceKHR surface);\n\n  struct WsiBootstrap"
+    PLATFORM_H "${PLATFORM_H}")
+  string(FIND "${PLATFORM_H}" "virtual void destroySurface(" DESTROY_H_MARK)
+  if(DESTROY_H_MARK EQUAL -1)
+    message(FATAL_ERROR "DXVK Android WSI: could not add WsiDriver surface destruction hook")
+  endif()
+  file(WRITE "${WSI_PLATFORM_H}" "${PLATFORM_H}")
+endif()
+
+set(WSI_PLATFORM_CPP "${DXVK_SRC}/src/wsi/wsi_platform.cpp")
+file(READ "${WSI_PLATFORM_CPP}" PLATFORM_CPP)
+string(FIND "${PLATFORM_CPP}" "s_driver->destroySurface" DESTROY_CPP_MARK)
+if(DESTROY_CPP_MARK EQUAL -1)
+  string(REPLACE
+    "    return s_driver->createSurface(hWindow, pfnVkGetInstanceProcAddr, instance, pSurface);\n  }"
+    "    return s_driver->createSurface(hWindow, pfnVkGetInstanceProcAddr, instance, pSurface);\n  }\n\n  void destroySurface(PFN_vkDestroySurfaceKHR pfn, VkInstance instance, VkSurfaceKHR surface) {\n    s_driver->destroySurface(pfn, instance, surface);\n  }"
+    PLATFORM_CPP "${PLATFORM_CPP}")
+  string(FIND "${PLATFORM_CPP}" "s_driver->destroySurface" DESTROY_CPP_MARK)
+  if(DESTROY_CPP_MARK EQUAL -1)
+    message(FATAL_ERROR "DXVK Android WSI: could not add surface destruction dispatch")
+  endif()
+  file(WRITE "${WSI_PLATFORM_CPP}" "${PLATFORM_CPP}")
+endif()
+
+set(PRESENTER_CPP "${DXVK_SRC}/src/dxvk/dxvk_presenter.cpp")
+file(READ "${PRESENTER_CPP}" PRESENTER)
+string(FIND "${PRESENTER}" "wsi::destroySurface(m_vki->vkDestroySurfaceKHR" PRESENTER_MARK)
+if(PRESENTER_MARK EQUAL -1)
+  string(REPLACE
+    "#include \"../wsi/wsi_window.h\""
+    "#include \"../wsi/wsi_window.h\"\n#include \"../wsi/wsi_platform.h\""
+    PRESENTER "${PRESENTER}")
+  string(REPLACE
+    "    m_vki->vkDestroySurfaceKHR(m_vki->instance(), m_surface, nullptr);"
+    "    wsi::destroySurface(m_vki->vkDestroySurfaceKHR, m_vki->instance(), m_surface);"
+    PRESENTER "${PRESENTER}")
+  string(FIND "${PRESENTER}" "wsi::destroySurface(m_vki->vkDestroySurfaceKHR" PRESENTER_MARK)
+  if(PRESENTER_MARK EQUAL -1)
+    message(FATAL_ERROR "DXVK Android WSI: could not route Presenter surface destruction")
+  endif()
+  file(WRITE "${PRESENTER_CPP}" "${PRESENTER}")
+endif()
 # ---- src/wsi/wsi_platform.h + wsi_platform.cpp -----------------------------
 # Compiling the Android files is not enough: register Android in the WSI
 # bootstrap list so DXVK_WSI_DRIVER=Android can select it.
