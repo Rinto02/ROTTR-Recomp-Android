@@ -692,7 +692,15 @@ static void* threadTrampoline(void* arg) {
     void* tlsVector = rottr_VirtualAlloc(
             nullptr, slotCount * sizeof(uint64_t),
             ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
-    if (stack == nullptr || teb == nullptr || tlsVector == nullptr) return nullptr;
+    if (stack == nullptr || teb == nullptr || tlsVector == nullptr) {
+        if (tlsVector != nullptr)
+            rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
+        if (teb != nullptr)
+            rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
+        if (stack != nullptr)
+            rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+        return nullptr;
+    }
 
     const uint64_t tebAddress = reinterpret_cast<uint64_t>(teb);
     const uint64_t tlsAddress = reinterpret_cast<uint64_t>(tlsVector);
@@ -701,9 +709,14 @@ static void* threadTrampoline(void* arg) {
     rottr_guest_write(mem, tebAddress + 0x58U, &tlsAddress, sizeof(tlsAddress));
     rottr_guest_write(mem, tebAddress + 0x60U, &pebAddress, sizeof(pebAddress));
 
-    if (registry != nullptr)
-        registry->initializeThreadTLS(tlsAddress, slotCount,
-                                      g_threadTlsAllocations);
+    if (registry != nullptr &&
+        !registry->initializeThreadTLS(tlsAddress, slotCount,
+                                       g_threadTlsAllocations)) {
+        rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
+        rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
+        rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+        return nullptr;
+    }
 
     const uint64_t stackTop = reinterpret_cast<uint64_t>(stack) +
                               kThreadStackSize - sizeof(uint64_t);
@@ -717,12 +730,16 @@ static void* threadTrampoline(void* arg) {
     if (startAddr != 0) runX64Backend(cpu, guest, UINT64_MAX);
 
     if (registry != nullptr) {
-        registry->runThreadCallbacks(cpu, guest, 0U);  // DLL_THREAD_DETACH
+        if (!isExitRequested() && !x64ExecutionStopRequested())
+            registry->runThreadCallbacks(cpu, guest, 0U);  // DLL_THREAD_DETACH
         if (!g_threadTlsAllocations.empty()) {
             registry->releaseThreadTLS(g_threadTlsAllocations);
             g_threadTlsAllocations.clear();
         }
     }
+    rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
+    rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
+    rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
     return nullptr;
 }
 // ---- Thread-local last error ----
