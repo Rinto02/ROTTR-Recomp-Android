@@ -4367,30 +4367,98 @@ Executor::Flow Executor::execX87() {
         return Flow::Next;
     }
 
-    if (m == ZYDIS_MNEMONIC_FPTAN || m == ZYDIS_MNEMONIC_FPATAN) {
-        extFloat80_t a;
-        loadExt(stIdx(0), a);
-        const double da = extF80_to_f64(a);
-        double r = da;
-        bool pushOne = false;
-        bool popAfter = false;
-        switch (m) {
-            case ZYDIS_MNEMONIC_FPTAN: r = std::tan(da); pushOne = true; break;
-            case ZYDIS_MNEMONIC_FPATAN: {
-                extFloat80_t b;
-                loadExt(stIdx(1), b);
-                r = std::atan2(extF80_to_f64(b), da);
-                popAfter = true;
-                break;
-            }
-            default:
-                break;
+    if (m == ZYDIS_MNEMONIC_FPTAN) {
+        extFloat80_t input;
+        loadExt(stIdx(0), input);
+        const extFloat80_t one = i64_to_extF80(1);
+        const uint16_t exponentField = static_cast<uint16_t>(input.signExp & 0x7FFFU);
+        if (exponentField == 0x7FFFU) {
+            extFloat80_t result = input;
+            if (input.significand == 0x8000000000000000ULL ||
+                (input.significand & 0x4000000000000000ULL) == 0)
+                cpu_.fsw |= 1U;
+            result.significand |= 0xC000000000000000ULL;
+            cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 10U));
+            storeExt(stIdx(0), result);
+            push(one);
+            return Flow::Next;
         }
-        storeExt(stIdx(0), f64_to_extF80(r));
-        if (pushOne) push(f64_to_extF80(1.0));
-        if (popAfter) pop();
+
+        const int inputExponent = ext80Exponent(input);
+        if (inputExponent >= 63) {
+            cpu_.fsw |= (1U << 10U);
+            return Flow::Next;
+        }
+        cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~(1U << 10U));
+
+        extFloat80_t halfPi{};
+        halfPi.signExp = 0x3FFFU;
+        halfPi.significand = 0xC90FDAA22168C235ULL;
+        extFloat80_t remainder = extF80_rem(input, halfPi);
+
+        // Recover the parity of the nearest reduction quotient without converting
+        // it to a host integer (the quotient may contain up to 63 significant bits).
+        bool quotientOdd = false;
+        if (inputExponent >= -1) {
+            extFloat80_t magnitude = input;
+            magnitude.signExp = static_cast<uint16_t>(magnitude.signExp & 0x7FFFU);
+            const extFloat80_t normalized = ext80ScalePowerOfTwo(magnitude, -inputExponent);
+            const uint64_t numerator = normalized.significand;
+            const uint64_t denominator = halfPi.significand;
+            if (inputExponent == -1) {
+                const unsigned __int128 divisor =
+                    static_cast<unsigned __int128>(denominator) << 1U;
+                const unsigned __int128 quotient = numerator / divisor;
+                const unsigned __int128 fraction = numerator % divisor;
+                quotientOdd = (quotient & 1U) != 0;
+                const unsigned __int128 twiceFraction = fraction << 1U;
+                if (twiceFraction > divisor ||
+                    (twiceFraction == divisor && quotientOdd))
+                    quotientOdd = !quotientOdd;
+            } else {
+                const unsigned __int128 modulus =
+                    static_cast<unsigned __int128>(denominator) << 1U;
+                unsigned __int128 residue =
+                    static_cast<unsigned __int128>(numerator) % modulus;
+                for (int bit = 0; bit < inputExponent; ++bit)
+                    residue = (residue << 1U) % modulus;
+                quotientOdd = residue >= denominator;
+                const unsigned __int128 fraction = residue % denominator;
+                const unsigned __int128 twiceFraction = fraction << 1U;
+                if (twiceFraction > denominator)
+                    quotientOdd = !quotientOdd;
+                else if (twiceFraction == denominator)
+                    quotientOdd = false;
+            }
+        }
+
+        // Taylor series are evaluated only after reduction to [-pi/4, pi/4].
+        const extFloat80_t square = extF80_mul(remainder, remainder);
+        extFloat80_t sineTerm = remainder;
+        extFloat80_t sine = remainder;
+        extFloat80_t cosineTerm = one;
+        extFloat80_t cosine = one;
+        for (int n = 1; n <= 18; ++n) {
+            const int sineDenominator = (2 * n) * (2 * n + 1);
+            sineTerm = extF80_div(
+                extF80_mul(sineTerm, square), i64_to_extF80(sineDenominator));
+            sineTerm.signExp ^= 0x8000U;
+            sine = extF80_add(sine, sineTerm);
+
+            const int cosineDenominator = (2 * n - 1) * (2 * n);
+            cosineTerm = extF80_div(
+                extF80_mul(cosineTerm, square), i64_to_extF80(cosineDenominator));
+            cosineTerm.signExp ^= 0x8000U;
+            cosine = extF80_add(cosine, cosineTerm);
+        }
+        extFloat80_t tangent = extF80_div(sine, cosine);
+        if (quotientOdd) tangent.signExp ^= 0x8000U;
+        storeExt(stIdx(0), tangent);
+        push(one);
         return Flow::Next;
     }
+
+    if (m == ZYDIS_MNEMONIC_FPATAN) return Flow::Fail;
 
     return Flow::Fail;
 }
