@@ -5408,22 +5408,97 @@ extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
-                                                uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
-    return 0;
+;
+// K4.1: process-wide environment block, mirrored as wide strings.
+namespace {
+std::map<std::wstring, std::wstring> g_envBlock;
+std::mutex g_envBlockMutex;
+
+// Build a wide environment block: "NAME=VALUE\0" entries, double-null terminated.
+std::vector<uint16_t> buildEnvBlockWide() {
+    std::vector<uint16_t> block;
+    std::lock_guard<std::mutex> lock(g_envBlockMutex);
+    for (auto& kv : g_envBlock) {
+        for (wchar_t c : kv.first) block.push_back(static_cast<uint16_t>(c));
+        block.push_back('=');
+        for (wchar_t c : kv.second) block.push_back(static_cast<uint16_t>(c));
+        block.push_back(0);
+    }
+    block.push_back(0);  // extra terminator
+    return block;
 }
-extern "C" uint64_t host_FreeEnvironmentStringsW(uint64_t, uint64_t, uint64_t, uint64_t,
-                                                 uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t, uint64_t,
-                                                  uint64_t, uint64_t, uint64_t,
-                                                  uint64_t, uint64_t) {
-    std::string name;
-    if (namePtr != 0 && !copyGuestString(namePtr, name)) {
+}  // namespace
+
+extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    // Return a host-allocated pointer to a wide environment block.
+    std::vector<uint16_t> block = buildEnvBlockWide();
+    void* memory = rottr_VirtualAlloc(nullptr, block.size() * sizeof(uint16_t),
+                                      ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                      ROTTR_PAGE_READWRITE);
+    if (memory == nullptr) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_ENOUGH_MEMORY
+        return 0;
+    }
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        rottr_VirtualFree(memory, 0, ROTTR_MEM_RELEASE);
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
+    }
+    if (rottr_guest_write(mem, reinterpret_cast<uint64_t>(memory),
+                          block.data(), block.size() * sizeof(uint16_t)) != 0) {
+        rottr_VirtualFree(memory, 0, ROTTR_MEM_RELEASE);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return reinterpret_cast<uint64_t>(memory);
+}
+
+extern "C" uint64_t host_FreeEnvironmentStringsW(uint64_t envBlock, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    if (envBlock == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    rottr_VirtualFree(reinterpret_cast<void*>(envBlock), 0, ROTTR_MEM_RELEASE);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valuePtr,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    std::wstring name;
+    if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::wstring value;
+    if (valuePtr != 0 && !copyGuestWideString(valuePtr, value)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_envBlockMutex);
+        if (value.empty()) {
+            g_envBlock.erase(name);
+        } else {
+            g_envBlock[name] = value;
+        }
+    }
+    // Also set in the C library environment for consistency.
+    std::string nameA(name.begin(), name.end());
+    std::string valueA(value.begin(), value.end());
+    if (value.empty()) {
+        unsetenv(nameA.c_str());
+    } else {
+        setenv(nameA.c_str(), valueA.c_str(), 1);
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
@@ -5664,8 +5739,29 @@ extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
-    (void)lpStartupInfo;
-
+    // K4.1: fill the STARTUPINFOW structure so the guest gets defined values.
+    // x64 STARTUPINFOW is 104 bytes; only cb and dwFlags/wShowWindow matter
+    // for typical usage. Everything else is NULL/zero.
+    if (lpStartupInfo == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t si[104] = {};
+    uint32_t cb = 104;
+    uint32_t dwFlags = 0x1;      // STARTF_USESHOWWINDOW
+    uint16_t wShowWindow = 0xa;  // SW_SHOWDEFAULT
+    std::memcpy(si + 0, &cb, sizeof(cb));
+    std::memcpy(si + 60, &dwFlags, sizeof(dwFlags));
+    std::memcpy(si + 64, &wShowWindow, sizeof(wShowWindow));
+    if (rottr_guest_write(mem, lpStartupInfo, si, sizeof(si)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -5673,9 +5769,11 @@ extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
+    // K4.1: signal process termination with the given exit code, like ExitProcess.
     (void)hProcess;
-    (void)exitCode;
-
+    g_exitCode.store(static_cast<uint32_t>(exitCode), std::memory_order_release);
+    g_exitRequested.store(true);
+    requestX64ExecutionStop();
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -5767,48 +5865,148 @@ extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+// Read a null-terminated or length-limited wide string from guest memory.
+static std::wstring readGuestWideString(uint64_t address, uint64_t count) {
+    std::wstring out;
+    if (address == 0) return out;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) return out;
+    const size_t limit = count == 0 ? 4096 : static_cast<size_t>(count);
+    for (size_t i = 0; i < limit; ++i) {
+        uint16_t c = 0;
+        if (rottr_guest_read(mem, address + i * 2, &c, 2) != 0 || c == 0) break;
+        out.push_back(static_cast<wchar_t>(c));
+    }
+    return out;
+}
+
+// Write UTF-16 code units to guest memory, returning the number written.
+static uint64_t writeGuestWideString(uint64_t address, const std::wstring& text,
+                                     uint64_t capacity) {
+    if (address == 0) return 0;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) return 0;
+    size_t count = text.size();
+    if (capacity != 0 && count >= capacity) count = capacity - 1;
+    std::vector<uint16_t> buf(count + 1);
+    for (size_t i = 0; i < count; ++i) buf[i] = static_cast<uint16_t>(text[i]);
+    buf[count] = 0;
+    if (rottr_guest_write(mem, address, buf.data(), (count + 1) * sizeof(uint16_t)) != 0)
+        return 0;
+    return static_cast<uint64_t>(count);
+}
+
+// Character type flags (CT_CTYPE1)
+constexpr uint16_t C1_UPPER   = 0x0001;
+constexpr uint16_t C1_LOWER   = 0x0002;
+constexpr uint16_t C1_DIGIT   = 0x0004;
+constexpr uint16_t C1_SPACE   = 0x0008;
+constexpr uint16_t C1_PUNCT   = 0x0010;
+constexpr uint16_t C1_CTRL    = 0x0020;
+constexpr uint16_t C1_BLANK   = 0x0040;
+constexpr uint16_t C1_XDIGIT  = 0x0080;
+
+static uint16_t classifyChar(wchar_t c) {
+    uint16_t type = 0;
+    if (c >= L'A' && c <= L'Z') type |= C1_UPPER;
+    if (c >= L'a' && c <= L'z') type |= C1_LOWER;
+    if (c >= L'0' && c <= L'9') type |= C1_DIGIT | C1_XDIGIT;
+    if (c == L' ' || c == L'\t' || c == L'\n' || c == L'\r' || c == L'\f' || c == L'\v') type |= C1_SPACE;
+    if (c == L' ' || c == L'\t') type |= C1_BLANK;
+    if (c < L' ' || c == L'\x7f') type |= C1_CTRL;
+    if ((c >= L'!' && c <= L'/') || (c >= L':' && c <= L'@') ||
+        (c >= L'[' && c <= L'`') || (c >= L'{' && c <= L'~')) type |= C1_PUNCT;
+    if ((c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f')) type |= C1_XDIGIT;
+    if (type == 0) type |= C1_PUNCT;
+    return type;
+}
+
 extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
                                          uint64_t charCount, uint64_t flags,
                                          uint64_t lpCharTypes, uint64_t,
                                          uint64_t, uint64_t) {
     (void)charSet;
-    (void)lpCharType;
-    (void)charCount;
-    (void)flags;
-    (void)lpCharTypes;
 
+    if (lpCharTypes == 0 || charCount == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    std::wstring chars = readGuestWideString(lpCharType, charCount);
+    if (chars.empty()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> types;
+    types.reserve(chars.size());
+    for (wchar_t c : chars) types.push_back(classifyChar(c));
+    if (rottr_guest_write(mem, lpCharTypes, types.data(), types.size() * sizeof(uint16_t)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
+    return static_cast<uint64_t>(chars.size());
 }
+
 extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
                                         uint64_t lpSrcString, uint64_t cchSrc,
                                         uint64_t lpDestBuf, uint64_t cchDest,
                                         uint64_t, uint64_t) {
     (void)locale;
-    (void)lcMapFlags;
-    (void)lpSrcString;
-    (void)cchSrc;
-    (void)lpDestBuf;
-    (void)cchDest;
 
+    std::wstring src = readGuestWideString(lpSrcString, cchSrc);
+    std::wstring result;
+
+    constexpr uint64_t LCMAP_UPPERCASE = 0x200;
+    constexpr uint64_t LCMAP_LOWERCASE = 0x400;
+
+    if ((lcMapFlags & LCMAP_UPPERCASE) != 0) {
+        for (wchar_t c : src) result.push_back(std::towupper(c));
+    } else if ((lcMapFlags & LCMAP_LOWERCASE) != 0) {
+        for (wchar_t c : src) result.push_back(std::towlower(c));
+    } else {
+        result = src;
+    }
+
+    uint64_t written = writeGuestWideString(lpDestBuf, result, cchDest);
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return written;
 }
+
 extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
                                          uint64_t lpString1, uint64_t cchString1,
                                          uint64_t lpString2, uint64_t cchString2,
                                          uint64_t retFlags, uint64_t,
                                          uint64_t) {
     (void)locale;
-    (void)compareFlags;
-    (void)lpString1;
-    (void)cchString1;
-    (void)lpString2;
-    (void)cchString2;
-    (void)retFlags;
+
+    constexpr uint64_t NORM_IGNORECASE = 0x1;
+    constexpr uint64_t CSTR_LESS_THAN = 1;
+    constexpr uint64_t CSTR_EQUAL = 2;
+    constexpr uint64_t CSTR_GREATER_THAN = 3;
+
+    std::wstring s1 = readGuestWideString(lpString1, cchString1);
+    std::wstring s2 = readGuestWideString(lpString2, cchString2);
+
+    bool ignoreCase = (compareFlags & NORM_IGNORECASE) != 0;
+    if (ignoreCase) {
+        for (wchar_t& c : s1) c = std::towlower(c);
+        for (wchar_t& c : s2) c = std::towlower(c);
+    }
+
+    uint64_t result;
+    if (s1 < s2) result = CSTR_LESS_THAN;
+    else if (s1 > s2) result = CSTR_GREATER_THAN;
+    else result = CSTR_EQUAL;
 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 2;
+    return result;
 }
 extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
                                           uint64_t lpLocaleString, uint64_t cchLocaleFont,
@@ -5902,35 +6100,74 @@ extern "C" uint64_t host_IsValidCodePage(uint64_t codePage, uint64_t flags,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return (codePage == 1252 || codePage == 437 || codePage == 65001) ? 1 : 0;
 }
+// Write a narrow ANSI message into the guest buffer, null-terminated, and
+// return the character count (not including the terminator).
+static uint64_t writeAnsiMessage(uint64_t lpBuffer, uint64_t nSize,
+                                 const std::string& msg) {
+    if (lpBuffer == 0 || nSize == 0) return 0;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) return 0;
+    size_t len = std::min(msg.size(), static_cast<size_t>(nSize) - 1);
+    if (rottr_guest_write(mem, lpBuffer, msg.data(), len) != 0) return 0;
+    uint8_t nul = 0;
+    rottr_guest_write(mem, lpBuffer + len, &nul, 1);
+    return static_cast<uint64_t>(len);
+}
+
+// Write a wide UTF-16 message into the guest buffer, null-terminated, and
+// return the character count (not including the terminator).
+static uint64_t writeWideMessage(uint64_t lpBuffer, uint64_t nSize,
+                                 const std::wstring& msg) {
+    if (lpBuffer == 0 || nSize == 0) return 0;
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) return 0;
+    size_t len = std::min(msg.size(), static_cast<size_t>(nSize) - 1);
+    std::vector<uint16_t> buf(len + 1);
+    for (size_t i = 0; i < len; ++i) buf[i] = static_cast<uint16_t>(msg[i]);
+    buf[len] = 0;
+    if (rottr_guest_write(mem, lpBuffer, buf.data(), (len + 1) * sizeof(uint16_t)) != 0)
+        return 0;
+    return static_cast<uint64_t>(len);
+}
+
 extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
                                           uint64_t vaList, uint64_t) {
-    (void)dwFlags;
-    (void)lpSource;
-    (void)dwMessageId;
-    (void)dwLanguageId;
-    (void)lpBuffer;
-    (void)nSize;
-    (void)vaList;
+    (void)lpSource; (void)dwLanguageId; (void)vaList;
 
+    // K4.1: synthesize a system error message instead of returning 0.
+    // Only FORMAT_MESSAGE_FROM_SYSTEM (0x1000) and FORMAT_MESSAGE_ARGUMENT_ARRAY
+    // (0x2000) are meaningfully handled; others just produce a placeholder.
+    bool fromSystem = (dwFlags & 0x1000) != 0;
+    std::wstring msg;
+    if (fromSystem) {
+        wchar_t tmp[64];
+        std::swprintf(tmp, 64, L"System error 0x%08lx", dwMessageId);
+        msg = tmp;
+    } else {
+        wchar_t tmp[64];
+        std::swprintf(tmp, 64, L"Message 0x%08lx", dwMessageId);
+        msg = tmp;
+    }
+    uint64_t written = writeWideMessage(lpBuffer, nSize, msg);
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return written;
 }
+
 extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t dwMessageId, uint64_t dwLanguageId,
                                           uint64_t lpBuffer, uint64_t nSize,
                                           uint64_t vaList, uint64_t) {
-    (void)dwFlags;
-    (void)lpSource;
-    (void)dwMessageId;
-    (void)dwLanguageId;
-    (void)lpBuffer;
-    (void)nSize;
-    (void)vaList;
+    (void)lpSource; (void)dwLanguageId; (void)vaList;
 
+    bool fromSystem = (dwFlags & 0x1000) != 0;
+    char tmp[64];
+    std::snprintf(tmp, sizeof(tmp), "System error 0x%08lx", dwMessageId);
+    std::string msg = tmp;
+    uint64_t written = writeAnsiMessage(lpBuffer, nSize, msg);
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return written;
 }
 namespace {
 void putU16(uint8_t* p, uint16_t v) { std::memcpy(p, &v, sizeof(v)); }
@@ -5964,13 +6201,12 @@ extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMino
                                          uint64_t spMajorVersion, uint64_t spMinorVersion,
                                          uint64_t, uint64_t,
                                          uint64_t, uint64_t) {
-    (void)osMajorVersion;
-    (void)osMinorVersion;
-    (void)spMajorVersion;
-    (void)spMinorVersion;
+    // K4.1: report Windows 10 product type (PRODUCT_PROFESSIONAL = 0x30).
+    (void)osMajorVersion; (void)osMinorVersion;
+    (void)spMajorVersion; (void)spMinorVersion;
 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0x00000002;
+    return 0x30;  // PRODUCT_PROFESSIONAL
 }
 extern "C" uint64_t host_GetVersionExW(uint64_t lpVersionInformation,
                                         uint64_t, uint64_t,
@@ -6001,12 +6237,86 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t dwType,
                                              uint64_t conditions,
                                              uint64_t) {
-    (void)lpVersionInformation;
-    (void)dwType;
-    (void)conditions;
+    // K4.1: verify OS version info against conditions.
+    constexpr uint64_t VER_MAJORVERSION = 0x00000002;
+    constexpr uint64_t VER_MINORVERSION = 0x00000001;
+    constexpr uint64_t VER_BUILDNUMBER = 0x00000004;
+    constexpr uint64_t VER_SERVICEPACKMAJOR = 0x00000020;
+    constexpr uint64_t VER_SERVICEPACKMINOR = 0x00000010;
+    constexpr uint64_t VER_PRODUCT_TYPE = 0x00000080;
+
+    constexpr uint64_t VER_EQUAL = 1;
+    constexpr uint64_t VER_GREATER = 2;
+    constexpr uint64_t VER_GREATER_EQUAL = 3;
+    constexpr uint64_t VER_LESS = 4;
+    constexpr uint64_t VER_LESS_EQUAL = 5;
+    constexpr uint64_t VER_AND = 8;
+    constexpr uint64_t VER_OR = 16;
+
+    if (lpVersionInformation == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    // Report Windows 10.0 build 19045.
+    constexpr uint32_t kMajor = 10, kMinor = 0, kBuild = 19045,
+                       kSPMajor = 0, kSPMinor = 0;
+    constexpr uint16_t kProductType = 1;  // VER_NT_WORKSTATION
+
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    uint64_t typeMask = dwType;
+    bool matched = true;
+    uint64_t condCursor = conditions;
+
+    while (typeMask != 0 && matched) {
+        uint64_t typeBit = typeMask & (~typeMask + 1);
+        uint32_t expectedValue = 0;
+        uint32_t comparison = 0;
+        uint8_t raw[8] = {};
+        if (rottr_guest_read(mem, condCursor, raw, 8) != 0) {
+            matched = false;
+            break;
+        }
+        std::memcpy(&expectedValue, raw, 4);
+        std::memcpy(&comparison, raw + 4, 4);
+        condCursor += 8;
+        typeMask &= ~typeBit;
+
+        uint32_t actualValue = 0;
+        switch (typeBit) {
+            case VER_MAJORVERSION: actualValue = kMajor; break;
+            case VER_MINORVERSION: actualValue = kMinor; break;
+            case VER_BUILDNUMBER: actualValue = kBuild; break;
+            case VER_SERVICEPACKMAJOR: actualValue = kSPMajor; break;
+            case VER_SERVICEPACKMINOR: actualValue = kSPMinor; break;
+            case VER_PRODUCT_TYPE: actualValue = kProductType; break;
+            default:
+                matched = false;
+                break;
+        }
+        if (!matched) break;
+
+        bool condMatch = false;
+        switch (comparison) {
+            case VER_EQUAL: condMatch = (actualValue == expectedValue); break;
+            case VER_GREATER: condMatch = (actualValue > expectedValue); break;
+            case VER_GREATER_EQUAL: condMatch = (actualValue >= expectedValue); break;
+            case VER_LESS: condMatch = (actualValue < expectedValue); break;
+            case VER_LESS_EQUAL: condMatch = (actualValue <= expectedValue); break;
+            case VER_AND: condMatch = ((actualValue & expectedValue) == expectedValue); break;
+            case VER_OR: condMatch = ((actualValue & expectedValue) != 0); break;
+            default: condMatch = false; break;
+        }
+        if (!condMatch) matched = false;
+    }
 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
+    return matched ? 1 : 0;
 }
 extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
                                                     uint64_t lpFileInformation,
@@ -6029,14 +6339,35 @@ extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
                                                    uint64_t lpFileName,
                                                    uint64_t nFileNameLength,
                                                    uint64_t, uint64_t) {
-    (void)hFile;
-
-    if (lpFileName != 0 && nFileNameLength != 0) {
-        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    // K4.1: return the final path of an open file handle.
+    if (lpFileName == 0 || nFileNameLength == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(hFile);
+    if (it == g_handles.end() || it->second.path.empty()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    const std::string& path = it->second.path;
+    std::wstring wpath(path.begin(), path.end());
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    size_t count = wpath.size();
+    if (count >= static_cast<size_t>(nFileNameLength)) count = nFileNameLength - 1;
+    std::vector<uint16_t> buf(count + 1);
+    for (size_t i = 0; i < count; ++i) buf[i] = static_cast<uint16_t>(wpath[i]);
+    buf[count] = 0;
+    if (rottr_guest_write(mem, lpFileName, buf.data(), (count + 1) * sizeof(uint16_t)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(count);
 }
 extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(lpFileName);
