@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
+import android.view.View;
 import android.view.SurfaceView;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -14,12 +15,14 @@ import android.widget.TextView;
 public final class BootScreen extends FrameLayout implements SurfaceHolder.Callback {
     private final TextView report;
     private final SurfaceView surfaceView;
+    private final ScrollView reportScroll;
     private final StringBuilder lines = new StringBuilder();
     private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
     private TextView performance;
     private final Runnable performancePoll = new Runnable() {
         @Override public void run() {
             performance.setText("Guest IPS: " + NativeBridge.guestIps());
+            if (NativeBridge.guestSwapchainActive()) reportScroll.setVisibility(View.GONE);
             postDelayed(this, 1000);
         }
     };
@@ -38,12 +41,12 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         report.setTextColor(Color.rgb(226, 232, 238));
         report.setTextSize(13);
         report.setShadowLayer(4, 0, 1, Color.BLACK);
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(report);
+        reportScroll = new ScrollView(activity);
+        reportScroll.addView(report);
         LayoutParams textLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
         textLp.setMargins((int) (40 * density), (int) (20 * density),
                 (int) (140 * density), (int) (80 * density));
-        addView(scroll, textLp);
+        addView(reportScroll, textLp);
 
         performance = new TextView(activity);
         performance.setTextColor(Color.rgb(110, 220, 255));
