@@ -100,6 +100,8 @@ if(ANDROID)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/d3d11_device.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/d3d11_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxgi_behavior.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/bc_decode.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/d3d11_dispatch.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/vulkan_backend.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/xaudio_host.cpp

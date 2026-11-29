@@ -4,6 +4,7 @@
 
 #include "com_thunks_gen.h"
 
+#include "rottr/d3d11_dispatch.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
@@ -127,8 +128,11 @@ void* com_proxy_host_object(uint64_t guestProxy) {
 uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                             uint64_t r1, uint64_t r2, uint64_t r3, uint64_t r4,
                             uint64_t r5, uint64_t r6, uint64_t r7, uint64_t r8) {
-    (void)ifaceId;
     (void)r8;
+    // F7: device/context interfaces are handled by the D3D11 dispatch.
+    if (rottr_d3d11_is_iface(ifaceId))
+        return rottr_d3d11_dispatch(ifaceId, slot, thisPtr,
+                                    r1, r2, r3, r4, r5, r6, r7, r8);
     com_proxy_init();
     uint64_t host = 0;
     if (!guestRead(thisPtr + kProxyHostObject, &host, sizeof(host)))

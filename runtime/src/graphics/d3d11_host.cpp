@@ -37,6 +37,7 @@ extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
 // dxgi_behavior.cpp; the factory vtable and creation are delegated to it.
 uint64_t rottr_dxgi_factory_vtable();
 uint64_t rottr_dxgi_create_factory(uint64_t out);
+uint64_t rottr_d3d11_create_device(uint64_t out);
 
 namespace {
 
@@ -226,14 +227,9 @@ void ensureVtables() {
 // ===================== D3D11 =====================
 extern "C" uint64_t host_D3D11CreateDevice(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t) {
+                                           uint64_t, uint64_t ppDevice) {
     ensureVtables();
-    auto object = std::make_shared<HostObject>();
-    object->device = std::make_shared<gfx::d3d11::Device>(
-            std::make_shared<NullBackend>());
-    object->context = std::make_shared<gfx::d3d11::ImmediateContext>(
-            *object->device);
-    return allocObject(object, g_deviceVtable);
+    return rottr_d3d11_create_device(ppDevice);
 }
 extern "C" uint64_t host_D3D11CreateDeviceAndSwapChain(uint64_t, uint64_t,
                                                       uint64_t, uint64_t,
