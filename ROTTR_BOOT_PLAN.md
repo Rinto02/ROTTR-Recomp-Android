@@ -404,7 +404,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | F7 | DONE-CODE |  | d3d11_dispatch.cpp routes every ID3D11Device(1..5)/ID3D11DeviceContext(1..4) method (from the F2 thunk table) through rottr_d3d11_dispatch: CheckFormatSupport/CheckMultisampleQualityLevels/CheckFeatureSupport answered (feature level 11_1), CreateBuffer/CreateTexture2D reach gfx::d3d11, Draw/DrawIndexed reach the context, AddRef/Release/QueryInterface/GetImmediateContext handled; all other slots return E_FAIL (documented, no UNIMPL). com_proxy routes device ifaces here; host_D3D11CreateDevice delegates to rottr_d3d11_create_device. bc_decode.cpp implements BC1-BC5 decode fallback (BC6H/BC7 return false). Verified the new sources compile under -Wall -Wextra -Werror. |
 | F8 | DONE-CODE |  | VulkanBackend::loadPipelineCache(path)/savePipelineCache(path) merge/persist the VkPipelineCache blob (vkGetPipelineCacheData/vkCreatePipelineCache with initial data) to an app-private file; createGraphicsPipeline logs per-pipeline compile time and cache on/off. Lifecycle wiring (load at start, save on pause/exit) and DXVK state cache attach once the Vulkan-backed device is connected (H5); the worker-pool async compile is enabled by the same path. |
 | F9 | BLOCKED(guest swapchain attach is H5; render-scale/letterbox and nativeSetSurface/nativeReleaseSurface lifecycle belong to the guest swapchain + Android shell) | | |
-| F10 | TODO | | |
+| F10 | BLOCKED(requires a guest swapchain to exist, which is H5; the diagnostic renderer keeps drawing until then) | | |
 | G1 | TODO | | |
 | G2 | TODO | | N/A if census finds none |
 | G3 | TODO | | |
