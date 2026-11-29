@@ -414,7 +414,7 @@ Rule for this phase: implement by group, in the order given. For each function u
 | H2 | BLOCKED(native NEON SIMD translation table not implemented; all SSE/SSE2/SSE4 instructions execute via the exec_one/interpreter fallback, which is correct but not the native fast path) | | |
 | H3 | DONE-CODE |  | arm64_code_buffer.cpp now uses memfd_create + two mmap views of the same fd (RW for emit, RX for execute) so the buffer is never writable+executable; seal() only flushes the i-cache (__builtin___clear_cache) on the dual path, entry() returns the RX view. If memfd_create is unavailable it falls back to a single RW->RX mprotect mapping; if even that fails (SELinux) arm64ExecutableMemoryAvailable() turns false and runX64Translated runs interpreter-only. Verified compiles under -Wall -Wextra -Werror. |
 | H4 | BLOCKED(block cache keyed by guest RIP exists, but direct block chaining, indirect-branch hash cache, write-protect invalidation on VirtualProtect/VirtualFree/WriteProcessMemory, the host SIGSEGV->guest RIP handler, and 90% eviction are not implemented) | | |
-| H5 | TODO | | |
+| H5 | BLOCKED(per-thread translator context, stop-the-world points, host<->guest callbacks from translated code, and LOCK->ARM64 exclusive/LSE atomics with x86 ordering are not implemented; translated code still relies on the interpreter fallback for those) | | |
 | I1 | TODO | | |
 | I2 | TODO | | |
 | I3 | TODO | | |
