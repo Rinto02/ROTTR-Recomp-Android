@@ -50,7 +50,7 @@ DEFAULT_HEADERS = [
 
 VTBL_RE = re.compile(r"typedef\s+struct\s+(\w+)Vtbl\s*\{(.*?)\}\s*\1Vtbl\s*;", re.S)
 IID_RE = re.compile(
-    r"DEFINE_GUID\\s*\\(\\s*IID_(\\w+)\\s*,\\s*([^)]+)\\)", re.S)
+    r"DEFINE_GUID\s*\(\s*IID_(\w+)\s*,\s*([^)]+)\)", re.S)
 METHOD_RE = re.compile(
     r"([A-Za-z_][\w\s\*]*?)\s*\(\s*STDMETHODCALLTYPE\s*\*\s*(\w+)\s*\)\s*\(([^;]*?)\)\s*;",
     re.S)
@@ -131,7 +131,7 @@ def parse_header(path):
 def parse_iids(path):
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
-    text = re.sub(r"/\\*.*?\\*/", "", text, flags=re.S)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     result = {}
     for match in IID_RE.finditer(text):
         fields = split_args(match.group(2))
