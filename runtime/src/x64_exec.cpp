@@ -59,6 +59,94 @@ bool parityEven(uint64_t value) {
     return (__builtin_popcountll(value & 0xffULL) & 1) == 0;
 }
 
+
+uint64_t roundRight(uint64_t value, unsigned shift, bool negative, unsigned mode) {
+    if (shift == 0) return value;
+    const uint64_t quotient = shift >= 64 ? 0 : value >> shift;
+    const uint64_t remainder = shift >= 64
+        ? value
+        : value & ((1ULL << shift) - 1ULL);
+    bool increment = false;
+    if (remainder != 0) {
+        if (mode == 1) increment = negative;
+        else if (mode == 2) increment = !negative;
+        else if (mode == 0 && shift <= 64) {
+            const uint64_t halfway = 1ULL << (shift - 1U);
+            increment = remainder > halfway ||
+                        (remainder == halfway && (quotient & 1ULL) != 0);
+        }
+    }
+    return quotient + (increment ? 1ULL : 0ULL);
+}
+
+uint16_t floatToHalf(float value, unsigned roundingMode) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const uint16_t sign = static_cast<uint16_t>((bits >> 16U) & 0x8000U);
+    const uint32_t exponent = (bits >> 23U) & 0xffU;
+    const uint32_t mantissa = bits & 0x7fffffU;
+    if (exponent == 0xffU) {
+        if (mantissa == 0) return static_cast<uint16_t>(sign | 0x7c00U);
+        uint16_t payload = static_cast<uint16_t>(mantissa >> 13U);
+        payload = static_cast<uint16_t>(payload | 0x0200U);
+        return static_cast<uint16_t>(sign | 0x7c00U | payload);
+    }
+    const bool negative = (sign != 0);
+    const int unbiased = exponent == 0 ? -126 : static_cast<int>(exponent) - 127;
+    const uint64_t significand = exponent == 0 ? mantissa : (0x800000U | mantissa);
+    auto overflow = [&]() -> uint16_t {
+        const bool toInfinity = roundingMode == 0 ||
+                                (roundingMode == 1 && negative) ||
+                                (roundingMode == 2 && !negative);
+        return static_cast<uint16_t>(sign | (toInfinity ? 0x7c00U : 0x7bffU));
+    };
+    if (exponent == 0 && mantissa == 0) return sign;
+    if (unbiased > 15) return overflow();
+    if (unbiased >= -14) {
+        uint64_t rounded = roundRight(significand, 13, negative, roundingMode);
+        int halfExponent = unbiased + 15;
+        if (rounded >= 0x800U) {
+            rounded >>= 1U;
+            ++halfExponent;
+        }
+        if (halfExponent >= 31) return overflow();
+        return static_cast<uint16_t>(sign |
+            (static_cast<uint16_t>(halfExponent) << 10U) |
+            static_cast<uint16_t>(rounded & 0x03ffU));
+    }
+    const unsigned shift = static_cast<unsigned>(-14 - unbiased + 13);
+    const uint64_t rounded = roundRight(significand, shift, negative, roundingMode);
+    if (rounded >= 0x400U) return static_cast<uint16_t>(sign | 0x0400U);
+    return static_cast<uint16_t>(sign | static_cast<uint16_t>(rounded));
+}
+
+float halfToFloat(uint16_t value) {
+    const uint32_t sign = static_cast<uint32_t>(value & 0x8000U) << 16U;
+    uint32_t exponent = (value >> 10U) & 0x1fU;
+    uint32_t mantissa = value & 0x03ffU;
+    uint32_t bits = sign;
+    if (exponent == 0) {
+        if (mantissa != 0) {
+            int unbiased = -14;
+            while ((mantissa & 0x0400U) == 0) {
+                mantissa <<= 1U;
+                --unbiased;
+            }
+            mantissa &= 0x03ffU;
+            bits |= static_cast<uint32_t>(unbiased + 127) << 23U;
+            bits |= mantissa << 13U;
+        }
+    } else if (exponent == 0x1fU) {
+        bits |= 0x7f800000U | (mantissa << 13U);
+    } else {
+        exponent += 112U;
+        bits |= (exponent << 23U) | (mantissa << 13U);
+    }
+    float result = 0.0f;
+    std::memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
 uint64_t applyOp(AtomicOp op, uint64_t a, uint64_t b) {
     switch (op) {
         case AtomicOp::Add: return a + b;
@@ -3075,6 +3163,82 @@ Executor::Flow Executor::execVex() {
                 return Flow::Next;
             }
         }
+
+        // B7.4b1 F16C packed-half <-> single-precision conversions.
+        if (m == ZYDIS_MNEMONIC_VCVTPH2PS || m == ZYDIS_MNEMONIC_VCVTPS2PH) {
+            auto loadVectorBytes = [&](int index, uint8_t* value, size_t bytes) -> bool {
+                memset(value, 0, 32);
+                const int xi = regIdx(index);
+                if (xi >= 0) {
+                    const size_t lowBytes = bytes < 16U ? bytes : 16U;
+                    memcpy(value, cpu_.xmm[xi], lowBytes);
+                    if (bytes > 16U) memcpy(value + 16, cpu_.ymmHi[xi], bytes - 16U);
+                    return true;
+                }
+                Loc location;
+                if (!locate(ops[index], location) || location.kind != Loc::Kind::Mem)
+                    return false;
+                if (!readMem(location.addr, value, bytes)) {
+                    memFault(location.addr);
+                    return false;
+                }
+                return true;
+            };
+            auto storeVectorBytes = [&](int index, const uint8_t* value, size_t bytes) -> bool {
+                const int xi = regIdx(index);
+                if (xi >= 0) {
+                    memset(cpu_.xmm[xi], 0, 16);
+                    memset(cpu_.ymmHi[xi], 0, 16);
+                    const size_t lowBytes = bytes < 16U ? bytes : 16U;
+                    memcpy(cpu_.xmm[xi], value, lowBytes);
+                    if (bytes > 16U) memcpy(cpu_.ymmHi[xi], value + 16, bytes - 16U);
+                    return true;
+                }
+                Loc location;
+                if (!locate(ops[index], location) || location.kind != Loc::Kind::Mem)
+                    return false;
+                if (!writeMem(location.addr, value, bytes)) {
+                    memFault(location.addr);
+                    return false;
+                }
+                return true;
+            };
+            uint8_t input[32] = {};
+            uint8_t output[32] = {};
+            if (m == ZYDIS_MNEMONIC_VCVTPH2PS) {
+                const size_t outputBytes = isYmm(0) ? 32U : 16U;
+                const size_t lanes = outputBytes / sizeof(float);
+                const size_t inputBytes = lanes * sizeof(uint16_t);
+                if (!loadVectorBytes(1, input, inputBytes)) return Flow::Fail;
+                for (size_t lane = 0; lane < lanes; ++lane) {
+                    uint16_t half = 0;
+                    memcpy(&half, input + lane * sizeof(half), sizeof(half));
+                    const float value = halfToFloat(half);
+                    memcpy(output + lane * sizeof(value), &value, sizeof(value));
+                }
+                if (!storeVectorBytes(0, output, outputBytes)) return Flow::Fail;
+            } else {
+                const size_t inputBytes = ops[1].size / 8U;
+                if (inputBytes != 16U && inputBytes != 32U) return Flow::Fail;
+                const size_t lanes = inputBytes / sizeof(float);
+                const size_t outputBytes = lanes * sizeof(uint16_t);
+                if (ops[2].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) return Flow::Fail;
+                const uint8_t immediate = static_cast<uint8_t>(ops[2].imm.value.u);
+                const unsigned roundingMode = (immediate & 4U) != 0
+                    ? ((cpu_.mxcsr >> 13U) & 3U)
+                    : (immediate & 3U);
+                if (!loadVectorBytes(1, input, inputBytes)) return Flow::Fail;
+                for (size_t lane = 0; lane < lanes; ++lane) {
+                    float value = 0.0f;
+                    memcpy(&value, input + lane * sizeof(value), sizeof(value));
+                    const uint16_t half = floatToHalf(value, roundingMode);
+                    memcpy(output + lane * sizeof(half), &half, sizeof(half));
+                }
+                if (!storeVectorBytes(0, output, outputBytes)) return Flow::Fail;
+            }
+            return Flow::Next;
+        }
+
         // VPSHUFB: shuffle bytes from src1 using indices in src2.
         if (m == ZYDIS_MNEMONIC_VPSHUFB) {
             uint8_t a[32];
