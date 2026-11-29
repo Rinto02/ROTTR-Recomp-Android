@@ -4458,7 +4458,105 @@ Executor::Flow Executor::execX87() {
         return Flow::Next;
     }
 
-    if (m == ZYDIS_MNEMONIC_FPATAN) return Flow::Fail;
+    if (m == ZYDIS_MNEMONIC_FPATAN) {
+        extFloat80_t x;
+        extFloat80_t y;
+        loadExt(stIdx(0), x);
+        loadExt(stIdx(1), y);
+        const bool xNegative = (x.signExp & 0x8000U) != 0;
+        const bool yNegative = (y.signExp & 0x8000U) != 0;
+        const uint16_t xExponent = static_cast<uint16_t>(x.signExp & 0x7FFFU);
+        const uint16_t yExponent = static_cast<uint16_t>(y.signExp & 0x7FFFU);
+        const bool xZero = xExponent == 0 && x.significand == 0;
+        const bool yZero = yExponent == 0 && y.significand == 0;
+        const bool xInfinity = xExponent == 0x7FFFU &&
+                               x.significand == 0x8000000000000000ULL;
+        const bool yInfinity = yExponent == 0x7FFFU &&
+                               y.significand == 0x8000000000000000ULL;
+        const bool xNaN = xExponent == 0x7FFFU && !xInfinity;
+        const bool yNaN = yExponent == 0x7FFFU && !yInfinity;
+
+        extFloat80_t pi{};
+        pi.signExp = 0x4000U;
+        pi.significand = 0xC90FDAA22168C235ULL;
+        extFloat80_t halfPi{};
+        halfPi.signExp = 0x3FFFU;
+        halfPi.significand = 0xC90FDAA22168C235ULL;
+        extFloat80_t quarterPi{};
+        quarterPi.signExp = 0x3FFEU;
+        quarterPi.significand = 0xC90FDAA22168C235ULL;
+        const extFloat80_t one = i64_to_extF80(1);
+        extFloat80_t result{};
+
+        if (xNaN || yNaN) {
+            result = yNaN ? y : x;
+            if ((result.significand & 0x4000000000000000ULL) == 0) cpu_.fsw |= 1U;
+            result.significand |= 0xC000000000000000ULL;
+        } else if (xInfinity && yInfinity) {
+            result = xNegative ? extF80_add(halfPi, quarterPi) : quarterPi;
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else if (yInfinity) {
+            result = halfPi;
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else if (xInfinity) {
+            result = xNegative ? pi : i64_to_extF80(0);
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else if (xZero && yZero) {
+            result = xNegative ? pi : i64_to_extF80(0);
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else if (xZero) {
+            result = halfPi;
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else if (yZero) {
+            result = xNegative ? pi : i64_to_extF80(0);
+            if (yNegative) result.signExp ^= 0x8000U;
+        } else {
+            extFloat80_t absX = x;
+            extFloat80_t absY = y;
+            absX.signExp = static_cast<uint16_t>(absX.signExp & 0x7FFFU);
+            absY.signExp = static_cast<uint16_t>(absY.signExp & 0x7FFFU);
+            extFloat80_t ratio = extF80_div(absY, absX);
+
+            // Reduce atan(z) to |z| <= 1/2, then use its alternating
+            // extF80 power series. Reciprocal and pi/4 transforms keep the
+            // series well-conditioned for every finite nonzero ratio.
+            bool complement = false;
+            bool quarterShift = false;
+            if ((ratio.signExp & 0x7FFFU) == 0x7FFFU) {
+                complement = true;
+                ratio = i64_to_extF80(0);
+            } else if (extF80_lt(one, ratio)) {
+                ratio = extF80_div(one, ratio);
+                complement = true;
+            }
+            const extFloat80_t half = extF80_div(one, i64_to_extF80(2));
+            if (extF80_lt(half, ratio)) {
+                ratio = extF80_div(extF80_sub(ratio, one),
+                                   extF80_add(ratio, one));
+                quarterShift = true;
+            }
+
+            const extFloat80_t square = extF80_mul(ratio, ratio);
+            extFloat80_t term = ratio;
+            extFloat80_t angle = ratio;
+            for (int n = 1; n <= 64; ++n) {
+                term = extF80_mul(term, square);
+                term = extF80_div(term, i64_to_extF80(2 * n + 1));
+                term.signExp ^= 0x8000U;
+                angle = extF80_add(angle, term);
+            }
+            if (quarterShift) angle = extF80_add(quarterPi, angle);
+            if (complement) angle = extF80_sub(halfPi, angle);
+            if (xNegative) angle = extF80_sub(pi, angle);
+            if (yNegative) angle.signExp ^= 0x8000U;
+            result = angle;
+        }
+
+        // FPATAN writes ST(1), then pops the old ST(0).
+        storeExt(stIdx(1), result);
+        pop();
+        return Flow::Next;
+    }
 
     return Flow::Fail;
 }
