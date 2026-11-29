@@ -44,11 +44,13 @@ int main() {
     }
     rottr::resetExitRequest();
     exitProcess(37, 0, 0, 0, 0, 0, 0, 0);
-    if (!rottr::isExitRequested() || rottr::getExitCode() != 37) {
-        std::fprintf(stderr, "ExitProcess did not publish its exit code\\n");
+    if (!rottr::isExitRequested() || rottr::getExitCode() != 37 ||
+        !rottr::x64ExecutionStopRequested()) {
+        std::fprintf(stderr, "ExitProcess did not publish its exit code and stop request\\n");
         return 1;
     }
     rottr::resetExitRequest();
+    rottr::resetX64ExecutionStop();
     std::puts("PASS: GetCommandLineA/W expose and clear guest process command lines");
     return 0;
 }
