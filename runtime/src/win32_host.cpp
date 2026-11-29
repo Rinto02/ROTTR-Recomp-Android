@@ -37,6 +37,7 @@
 #include <condition_variable>
 #include <ctime>
 #include <deque>
+#include <set>
 namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
@@ -770,6 +771,9 @@ struct ThreadInfo {
 };
 std::map<uint64_t, pthread_t> g_threads;
 std::mutex g_threadsMutex;
+// Thread handles whose pthread was already joined by a multi-wait probe; they
+// stay signaled until the guest closes the handle.
+std::set<uint64_t> g_joinedThreads;
 // Per-thread static TLS block allocations, released when the thread exits.
 thread_local std::vector<uint64_t> g_threadTlsAllocations;
 
@@ -3406,6 +3410,162 @@ extern "C" uint64_t host_WaitForSingleObjectEx(uint64_t handle,
     }
     return host_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
 }
+// ---- K3.4: multi-object waits ----
+// Non-consuming probe: 1 = signaled, 0 = not signaled, -1 = invalid handle.
+// Side effects of the probe (mutex trylock, semaphore trywait, thread
+// tryjoin) are undone immediately so only the selected handle is consumed.
+int peekHandleSignaled(uint64_t handle) {
+    {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_events.find(handle);
+        if (it != g_events.end()) {
+            std::shared_ptr<EventEntry> entry = it->second;
+            pthread_mutex_lock(&entry->mutex);
+            const bool signaled = entry->signaled;
+            pthread_mutex_unlock(&entry->mutex);
+            return signaled ? 1 : 0;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_mutexesMutex);
+        auto it = g_mutexes.find(handle);
+        if (it != g_mutexes.end()) {
+            const int rc = pthread_mutex_trylock(&it->second->native);
+            if (rc == 0) {
+                pthread_mutex_unlock(&it->second->native);
+                return 1;
+            }
+            if (rc == EBUSY) return 0;
+            return -1;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+        auto it = g_semaphores.find(handle);
+        if (it != g_semaphores.end()) {
+            if (sem_trywait(&it->second->sem) == 0) {
+                sem_post(&it->second->sem);
+                return 1;
+            }
+            if (errno == EAGAIN) return 0;
+            return -1;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        if (g_joinedThreads.count(handle)) return 1;  // already joined, signaled
+        auto it = g_threads.find(handle);
+        if (it != g_threads.end()) {
+            const int rc = pthread_tryjoin_np(it->second, nullptr);
+            if (rc == 0) {
+                // Joined here; leave a tombstone so a later wait succeeds
+                // exactly once instead of joining twice.
+                g_threads.erase(it);
+                g_joinedThreads.insert(handle);
+                return 1;
+            }
+            if (rc == EBUSY) return 0;
+            return -1;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        if (g_handles.count(handle)) return 1;  // file handles are signaled
+    }
+    return -1;
+}
+extern "C" uint64_t host_WaitForMultipleObjects(uint64_t count,
+                                                uint64_t handlesPtr,
+                                                uint64_t waitAll,
+                                                uint64_t timeout,
+                                                uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    constexpr uint64_t kInfinite = 0xffffffffULL;
+    constexpr uint64_t kWaitTimeout = 0x102ULL;
+    constexpr uint64_t kWaitFailed = 0xffffffffULL;
+    constexpr uint64_t kMaxObjects = 64;
+    if (count == 0 || count > kMaxObjects || handlesPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return kWaitFailed;
+    }
+    uint8_t* handles = nullptr;
+    if (!callbackMemoryRange(handlesPtr, count * sizeof(uint64_t), false,
+                             handles)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return kWaitFailed;
+    }
+    const uint64_t startedNs = steadyNanoseconds();
+    const auto timedOut = [timeout, startedNs] {
+        return timeout != kInfinite &&
+               (steadyNanoseconds() - startedNs) / 1000000ULL >= timeout;
+    };
+    for (;;) {
+        bool anyInvalid = false;
+        uint64_t signaledCount = 0;
+        uint64_t firstSignaled = 0;
+        for (uint64_t i = 0; i < count; ++i) {
+            uint64_t handle = 0;
+            std::memcpy(&handle, handles + i * sizeof(uint64_t), sizeof(handle));
+            const int state = peekHandleSignaled(handle);
+            if (state < 0) {
+                anyInvalid = true;
+                break;
+            }
+            if (state > 0) {
+                if (signaledCount == 0) firstSignaled = i;
+                ++signaledCount;
+                if (!waitAll) break;
+            }
+        }
+        if (anyInvalid) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return kWaitFailed;
+        }
+        const bool ready = waitAll ? (signaledCount == count)
+                                   : (signaledCount > 0);
+        if (ready) {
+            if (waitAll) {
+                // Consume every handle now that all are signaled.
+                for (uint64_t i = 0; i < count; ++i) {
+                    uint64_t handle = 0;
+                    std::memcpy(&handle, handles + i * sizeof(uint64_t),
+                                sizeof(handle));
+                    host_WaitForSingleObject(handle, 0, 0, 0, 0, 0, 0, 0);
+                }
+                return 0;  // WAIT_OBJECT_0
+            }
+            // Consume only the selected handle.
+            uint64_t handle = 0;
+            std::memcpy(&handle, handles + firstSignaled * sizeof(uint64_t),
+                        sizeof(handle));
+            const uint64_t result =
+                    host_WaitForSingleObject(handle, 0, 0, 0, 0, 0, 0, 0);
+            if (result == 0) return firstSignaled;  // WAIT_OBJECT_0 + index
+            // Lost the race (another thread consumed it): retry.
+            continue;
+        }
+        if (timeout == 0 || x64ExecutionStopRequested() || timedOut())
+            return kWaitTimeout;
+        timespec pause{0, 5000000L};  // 5 ms
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR &&
+               !x64ExecutionStopRequested()) {
+        }
+    }
+}
+extern "C" uint64_t host_WaitForMultipleObjectsEx(uint64_t count,
+                                                  uint64_t handlesPtr,
+                                                  uint64_t waitAll,
+                                                  uint64_t timeout,
+                                                  uint64_t alertable,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t) {
+    if (alertable != 0) {
+        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffULL;  // WAIT_FAILED
+    }
+    return host_WaitForMultipleObjects(count, handlesPtr, waitAll, timeout, 0,
+                                       0, 0, 0);
+}
 extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
                                       uint64_t name, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -3796,6 +3956,8 @@ void registerHostModules() {
         {"ResetEvent", reinterpret_cast<uint64_t>(&host_ResetEvent)},
         {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
         {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
+        {"WaitForMultipleObjects", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjects)},
+        {"WaitForMultipleObjectsEx", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjectsEx)},
         {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
         {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
         {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
