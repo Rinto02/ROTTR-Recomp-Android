@@ -43,6 +43,12 @@ uint64_t host_GetEnvironmentVariableA(uint64_t name, uint64_t buffer, uint64_t s
 uint64_t host_SHGetFolderPathA(uint64_t hwnd, uint64_t csidl, uint64_t token,
                                uint64_t flags, uint64_t path, uint64_t, uint64_t,
                                uint64_t);
+uint64_t host_GetCurrentDirectoryA(uint64_t length, uint64_t buffer,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t);
+uint64_t host_GetCurrentDirectoryW(uint64_t length, uint64_t buffer,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t);
 }  // namespace rottr
 }
 
@@ -143,6 +149,35 @@ bool checkSeededValues(const char* expectedMachineGuid) {
                         "Installed", 1U))
         return false;
     return true;
+}
+
+bool checkVirtualCurrentDirectory() {
+    const char expected[] =
+            "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rise of the Tomb Raider";
+    char ansi[256] = {};
+    const uint64_t ansiLength = rottr::host_GetCurrentDirectoryA(
+            sizeof(ansi), reinterpret_cast<uint64_t>(ansi), 0, 0, 0, 0, 0, 0);
+    if (ansiLength != std::strlen(expected) || std::strcmp(ansi, expected) != 0)
+        return false;
+    char smallAnsi[4] = {};
+    if (rottr::host_GetCurrentDirectoryA(
+                sizeof(smallAnsi), reinterpret_cast<uint64_t>(smallAnsi),
+                0, 0, 0, 0, 0, 0) != std::strlen(expected) + 1U)
+        return false;
+
+    uint16_t wide[256] = {};
+    const uint64_t wideLength = rottr::host_GetCurrentDirectoryW(
+            sizeof(wide) / sizeof(wide[0]),
+            reinterpret_cast<uint64_t>(wide), 0, 0, 0, 0, 0, 0);
+    if (wideLength != std::strlen(expected) || wide[wideLength] != 0)
+        return false;
+    for (size_t i = 0; i < wideLength; ++i) {
+        if (wide[i] != static_cast<uint8_t>(expected[i])) return false;
+    }
+    uint16_t smallWide[4] = {};
+    return rottr::host_GetCurrentDirectoryW(
+            4, reinterpret_cast<uint64_t>(smallWide), 0, 0, 0, 0, 0, 0) ==
+            std::strlen(expected) + 1U;
 }
 
 int child(const char* path, bool expectDeleted,
@@ -313,6 +348,11 @@ int main(int argc, char** argv) {
                 "RegEnumKeyExA must list the child key"))
         return 1;
     rottr::host_RegCloseKey(software, 0, 0, 0, 0, 0, 0, 0);
+
+    // ---- Virtual process paths ----
+    if (!expect(checkVirtualCurrentDirectory(),
+                "GetCurrentDirectoryA/W must return the virtual game directory"))
+        return 1;
 
     // ---- User folders ----
     char profile[512] = {};

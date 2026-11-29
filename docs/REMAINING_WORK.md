@@ -507,8 +507,8 @@ Done when: the keys read back seeded values.
 
 ### D4.2 virtual module and current-directory paths — DONE-CODE
 Goal: expose the same virtual game directory through GetModuleFileNameA/W, GetCurrentDirectoryA/W, and PEB.ProcessParameters.
-Files: runtime/src/win32_host.cpp, runtime/src/jni_bridge.cpp.
-Code present: GetModuleFileNameA/W resolve guest module names through the module registry and return the virtual Steam game path; GetCurrentDirectoryA/W return that directory with Win32 buffer-size behavior; PEB ImagePathName and CurrentDirectory.DosPath now use matching full paths.
+Files: runtime/src/win32_host.cpp, runtime/src/jni_bridge.cpp, tests/test_win32_registry.cpp.
+Code present: GetModuleFileNameA/W resolve guest module names through the module registry and return the virtual Steam game path; GetCurrentDirectoryA/W return that directory with Win32 buffer-size behavior; PEB ImagePathName and CurrentDirectory.DosPath now use matching full paths. The registry test covers current-directory ANSI/Unicode results and insufficient-buffer sizes.
 Verification pending: Android build/CTest and device readback of the path APIs.
 Done when: module, current-directory, PEB, and registry paths agree.
 
