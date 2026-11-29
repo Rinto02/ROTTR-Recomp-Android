@@ -78,6 +78,8 @@ struct GuestImageState {
     std::vector<void*> processRegions;
 
     ~GuestImageState() {
+        rottr::setGuestProcessCommandLine(0, 0);
+        rottr::setGuestProcessEnvironment(0, 0);
         if (modules && !tlsBlocks.empty())
             modules->releaseThreadTLS(tlsBlocks);
         modules.reset();
@@ -360,8 +362,15 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* teb = allocate_guest_region(state, kPageSize);
     void* peb = allocate_guest_region(state, kPageSize);
     void* tlsVector = allocate_guest_region(state, tlsVectorSize);
+    void* processParameters = allocate_guest_region(state, kPageSize);
+    void* imagePathWide = allocate_guest_region(state, kPageSize);
+    void* commandLineWide = allocate_guest_region(state, kPageSize);
+    void* commandLineAnsi = allocate_guest_region(state, kPageSize);
+    void* environment = allocate_guest_region(state, kPageSize);
     if (stack == nullptr || teb == nullptr || peb == nullptr ||
-        tlsVector == nullptr) {
+        tlsVector == nullptr || processParameters == nullptr ||
+        imagePathWide == nullptr || commandLineWide == nullptr ||
+        commandLineAnsi == nullptr || environment == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail =
                 "Could not allocate the guest stack, PEB/TEB, or TLS vector.";
@@ -371,6 +380,14 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t tebAddress = reinterpret_cast<uintptr_t>(teb);
     const uint64_t pebAddress = reinterpret_cast<uintptr_t>(peb);
     const uint64_t tlsAddress = reinterpret_cast<uintptr_t>(tlsVector);
+    const uint64_t processParametersAddress =
+            reinterpret_cast<uintptr_t>(processParameters);
+    const uint64_t imagePathAddress = reinterpret_cast<uintptr_t>(imagePathWide);
+    const uint64_t commandLineWideAddress =
+            reinterpret_cast<uintptr_t>(commandLineWide);
+    const uint64_t commandLineAnsiAddress =
+            reinterpret_cast<uintptr_t>(commandLineAnsi);
+    const uint64_t environmentAddress = reinterpret_cast<uintptr_t>(environment);
     if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
                           &tebAddress, sizeof(tebAddress)) != 0 ||
         rottr_guest_write(state.memory.get(), tebAddress + 0x58U,
@@ -383,9 +400,90 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail = "Could not initialize the guest TEB and static TLS.";
         return "Guest process startup failed: could not initialize TEB and static TLS.\n";
     }
-    // C7: publish the process PEB/main TEB so threads created later inherit the
-    // same process environment block and static TLS template.
+    // Build the minimum x64 RTL_USER_PROCESS_PARAMETERS block consumed by
+    // the CRT and Win32 startup APIs. The selected SAF folder is exposed by
+    // basename today, so keep the image path consistent with ROTTR.exe lookup.
+    struct GuestUnicodeString {
+        uint16_t length;
+        uint16_t maximumLength;
+        uint32_t padding;
+        uint64_t buffer;
+    };
+    static_assert(sizeof(GuestUnicodeString) == 16, "x64 UNICODE_STRING layout");
+    const std::u16string imagePath = u"ROTTR.exe";
+    const std::u16string commandLine = u"\"ROTTR.exe\"";
+    const auto writeWide = [&](uint64_t address, const std::u16string& value,
+                               bool doubleTerminated = false) {
+        std::vector<uint16_t> units;
+        units.reserve(value.size() + (doubleTerminated ? 2U : 1U));
+        for (char16_t character : value)
+            units.push_back(static_cast<uint16_t>(character));
+        units.push_back(0);
+        if (doubleTerminated) units.push_back(0);
+        return rottr_guest_write(state.memory.get(), address, units.data(),
+                                 units.size() * sizeof(uint16_t)) == 0;
+    };
+    const auto writeUnicodeString = [&](uint64_t descriptor, uint64_t buffer,
+                                        const std::u16string& value) {
+        GuestUnicodeString string{};
+        string.length = static_cast<uint16_t>(value.size() * sizeof(uint16_t));
+        string.maximumLength = static_cast<uint16_t>(
+                string.length + sizeof(uint16_t));
+        string.buffer = buffer;
+        return rottr_guest_write(state.memory.get(), descriptor, &string,
+                                 sizeof(string)) == 0;
+    };
+    constexpr uint32_t kProcessParametersLength = 0x100U;
+    const uint32_t parametersMaximumLength = static_cast<uint32_t>(kPageSize);
+    const uint32_t parametersLength = kProcessParametersLength;
+    const uint32_t parametersFlags = 1U;  // RTL_USER_PROC_PARAMS_NORMALIZED
+    const uint64_t imageBase = mainImage->base();
+    const uint64_t emptyEnvironment[1] = {0};
+    const char commandLineAscii[] = "\"ROTTR.exe\"";
+    if (!writeWide(imagePathAddress, imagePath) ||
+        !writeWide(commandLineWideAddress, commandLine) ||
+        !writeWide(environmentAddress, u"", true) ||
+        rottr_guest_write(state.memory.get(), commandLineAnsiAddress,
+                          commandLineAscii, sizeof(commandLineAscii)) != 0 ||
+        rottr_guest_write(state.memory.get(), environmentAddress,
+                          emptyEnvironment, sizeof(emptyEnvironment)) != 0 ||
+        rottr_guest_write(state.memory.get(), processParametersAddress,
+                          &parametersMaximumLength,
+                          sizeof(parametersMaximumLength)) != 0 ||
+        rottr_guest_write(state.memory.get(), processParametersAddress + 4U,
+                          &parametersLength, sizeof(parametersLength)) != 0 ||
+        rottr_guest_write(state.memory.get(), processParametersAddress + 8U,
+                          &parametersFlags, sizeof(parametersFlags)) != 0 ||
+        !writeUnicodeString(processParametersAddress + 0x60U,
+                            imagePathAddress, imagePath) ||
+        !writeUnicodeString(processParametersAddress + 0x70U,
+                            commandLineWideAddress, commandLine) ||
+        rottr_guest_write(state.memory.get(), processParametersAddress + 0x80U,
+                          &environmentAddress, sizeof(environmentAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0x10U,
+                          &imageBase, sizeof(imageBase)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0x20U,
+                          &processParametersAddress,
+                          sizeof(processParametersAddress)) != 0) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail = "Could not initialize guest process parameters.";
+        return "Guest process startup failed: could not initialize process parameters.\\n";
+    }
+    // TEB stack bounds are required by the x64 runtime and exception unwinder.
+    const uint64_t stackBase = reinterpret_cast<uintptr_t>(stack) + kStackSize;
+    const uint64_t stackLimit = reinterpret_cast<uintptr_t>(stack);
+    if (rottr_guest_write(state.memory.get(), tebAddress + 0x08U,
+                          &stackBase, sizeof(stackBase)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x10U,
+                          &stackLimit, sizeof(stackLimit)) != 0) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail = "Could not initialize guest TEB stack bounds.";
+        return "Guest process startup failed: could not initialize TEB stack bounds.\\n";
+    }
+    // C7: publish the process environment and the guest command-line buffers.
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
+    rottr::setGuestProcessCommandLine(commandLineAnsiAddress,
+                                      commandLineWideAddress);
     // D1: load persisted settings (window/audio/graphics/quality/controls).
     rottr::settings_load("settings.ini");
     // D3: apply graphics options (resolution, quality, frame cap, VSync).
