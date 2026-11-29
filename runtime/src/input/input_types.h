@@ -22,15 +22,15 @@ enum class XInputButton : UINT16 {
     RIGHT = 0x0008,
     START = 0x0010,
     BACK = 0x0020,
-    LEFT_THUMB_BUTTON = 0x0100,
-    RIGHT_THUMB_BUTTON = 0x0200,
-    LEFT_SHOULDER = 0x0400,
-    RIGHT_SHOULDER = 0x0800,
-    GUIDE = 0x1000,
-    A = 0x2000,
-    B = 0x4000,
-    X = 0x8000,
-    Y = 0x0001,  // Fixed: was 0x0000
+    LEFT_THUMB_BUTTON = 0x0040,
+    RIGHT_THUMB_BUTTON = 0x0080,
+    LEFT_SHOULDER = 0x0100,
+    RIGHT_SHOULDER = 0x0200,
+    GUIDE = 0x0000,  // XInput GAMEPAD has no guide-button bit.
+    A = 0x1000,
+    B = 0x2000,
+    X = 0x4000,
+    Y = 0x8000
 };
 
 // --- XInput State ---
