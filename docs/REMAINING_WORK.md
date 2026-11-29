@@ -185,9 +185,9 @@ Goal: F2XM1/FYL2X/FPTAN/FPATAN/FXTRACT/FPREM/FPREM1/FSCALE; FNSTCW/FNSTSW/FLDCW;
 Files: runtime/src/x64_exec.cpp, runtime/src/census.cpp.
 Done when: transcendental + env + fxsave/fxrstor use the architectural x87 state and extF80 precision. (Compares set C0-C3; env + current fxsave/fxrstor + transcendentals via host libm on the double value are incomplete.)
 
-### B6.3.1 FXSAVE64/FXRSTOR64 complete legacy region — TODO
+### B6.3.1 FXSAVE64/FXRSTOR64 complete legacy region — DONE-CODE
 Goal: save/restore the 512-byte legacy area with FCW/FSW/abridged FTW/FOP/FIP/FDP, MXCSR/mask, logical ST0-ST7 slots, and XMM0-XMM15 at architectural offsets.
-Files: runtime/include/rottr/guest.h, runtime/src/guest.c, runtime/src/x64_exec.cpp (Executor::execX87).
+Files: runtime/include/rottr/guest.h (rottr_cpu x87 state), runtime/src/guest.c (rottr_cpu_reset), runtime/src/x64_exec.cpp (Executor::execX87).
 Done when: FXSAVE/FXRSTOR round-trip x87 stack, tags, pointers, MXCSR, and all XMM registers using the 64-bit architectural layout.
 
 ### B6.3.2 SoftFloat extF80 transcendental/remainder operations — TODO

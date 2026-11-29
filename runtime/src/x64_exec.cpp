@@ -3648,19 +3648,35 @@ Executor::Flow Executor::execX87() {
         for (int i = 7; i >= 0; --i) sig = (sig << 8) | p[i];
         v.significand = sig;
     };
+    auto tagForExt = [&](const extFloat80_t& v) -> uint16_t {
+        const uint16_t exponent = static_cast<uint16_t>(v.signExp & 0x7FFFU);
+        if (exponent == 0 && v.significand == 0) return 1;
+        if (exponent == 0 || exponent == 0x7FFFU ||
+            (v.significand & 0x8000000000000000ULL) == 0) return 2;
+        return 0;
+    };
+    auto setTag = [&](unsigned idx, uint16_t tag) {
+        const unsigned shift = (idx & 7U) * 2U;
+        cpu_.ftw = static_cast<uint16_t>((cpu_.ftw & ~(3U << shift)) |
+                                         ((tag & 3U) << shift));
+    };
     auto storeExt = [&](unsigned idx, const extFloat80_t& v) {
         uint8_t* p = cpu_.st[idx];
         uint64_t sig = v.significand;
         for (int i = 0; i < 8; ++i) { p[i] = static_cast<uint8_t>(sig & 0xFFu); sig >>= 8; }
         p[8] = static_cast<uint8_t>(v.signExp & 0xFFu);
         p[9] = static_cast<uint8_t>((v.signExp >> 8) & 0xFFu);
+        setTag(idx, tagForExt(v));
     };
     auto push = [&](const extFloat80_t& v) {
         const unsigned t = (top() - 1u) & 7u;
         storeExt(t, v);
         setTop(t);
     };
-    auto pop = [&]() { setTop((top() + 1u) & 7u); };
+    auto pop = [&]() {
+        setTag(top(), 3);
+        setTop((top() + 1u) & 7u);
+    };
     auto roundMode = [&]() -> int {
         switch ((cpu_.fcw >> 10) & 3u) {
             case 1: return softfloat_round_min;
@@ -3696,6 +3712,22 @@ Executor::Flow Executor::execX87() {
         }
     };
     if (!isX87()) return Flow::Fail;
+
+    if (m != ZYDIS_MNEMONIC_FXSAVE && m != ZYDIS_MNEMONIC_FXRSTOR) {
+        cpu_.fip = start_;
+        cpu_.fop = static_cast<uint16_t>(cur_.info.opcode);
+        if (cur_.info.raw.modrm.offset != 0) {
+            cpu_.fop = static_cast<uint16_t>((static_cast<uint16_t>(cur_.info.opcode) << 3U) |
+                                             cur_.info.raw.modrm.reg);
+        }
+        for (int i = 0; i < cur_.info.operand_count_visible; ++i) {
+            if (ops[i].type != ZYDIS_OPERAND_TYPE_MEMORY) continue;
+            Loc dataOperand;
+            if (locate(ops[i], dataOperand) && dataOperand.kind == Loc::Kind::Mem)
+                cpu_.fdp = dataOperand.addr;
+            break;
+        }
+    }
 
     // Loads: FLD m80, FILD m16/32/64.
     if (m == ZYDIS_MNEMONIC_FLD) {
@@ -3874,27 +3906,59 @@ Executor::Flow Executor::execX87() {
     if (m == ZYDIS_MNEMONIC_FWAIT) {
         return Flow::Next;
     }
-    // B6.3 FXSAVE/FXRSTOR (x87 state at 0..31, ST at 32..111).
+    // B6.3.1 FXSAVE64/FXRSTOR64 512-byte legacy region.
     if (m == ZYDIS_MNEMONIC_FXSAVE || m == ZYDIS_MNEMONIC_FXRSTOR) {
         Loc l;
-        if (!locate(ops[0], l)) return Flow::Fail;
-        if (l.kind != Loc::Kind::Mem) return Flow::Fail;
+        if (!locate(ops[0], l) || l.kind != Loc::Kind::Mem) return Flow::Fail;
         uint8_t buf[512];
         if (m == ZYDIS_MNEMONIC_FXSAVE) {
-            memset(buf, 0, sizeof buf);
-            memcpy(buf, &cpu_.fcw, 2);
-            memcpy(buf + 2, &cpu_.fsw, 2);
-            memcpy(buf + 4, &cpu_.ftw, 2);
-            memcpy(buf + 8, &cpu_.mxcsr, 4);
-            for (int i = 0; i < 8; ++i) memcpy(buf + 32 + i * 16, cpu_.st[i], 10);
-            if (!writeMem(l.addr, buf, sizeof buf)) { memFault(l.addr); return Flow::Fail; }
+            memset(buf, 0, sizeof(buf));
+            memcpy(buf + 0, &cpu_.fcw, sizeof(cpu_.fcw));
+            memcpy(buf + 2, &cpu_.fsw, sizeof(cpu_.fsw));
+            uint8_t abridgedTag = 0;
+            for (unsigned physical = 0; physical < 8; ++physical) {
+                const uint16_t tag = static_cast<uint16_t>((cpu_.ftw >> (physical * 2U)) & 3U);
+                if (tag != 3) abridgedTag |= static_cast<uint8_t>(1U << physical);
+            }
+            buf[4] = abridgedTag;
+            memcpy(buf + 6, &cpu_.fop, sizeof(cpu_.fop));
+            memcpy(buf + 8, &cpu_.fip, sizeof(cpu_.fip));
+            memcpy(buf + 16, &cpu_.fdp, sizeof(cpu_.fdp));
+            memcpy(buf + 24, &cpu_.mxcsr, sizeof(cpu_.mxcsr));
+            const uint32_t mxcsrMask = 0x0000FFBFU;
+            memcpy(buf + 28, &mxcsrMask, sizeof(mxcsrMask));
+            const unsigned currentTop = (cpu_.fsw >> 11U) & 7U;
+            for (unsigned logical = 0; logical < 8; ++logical) {
+                const unsigned physical = (currentTop + logical) & 7U;
+                memcpy(buf + 32U + logical * 16U, cpu_.st[physical], 10);
+            }
+            for (unsigned i = 0; i < 16; ++i)
+                memcpy(buf + 160U + i * 16U, cpu_.xmm[i], 16);
+            if (!writeMem(l.addr, buf, sizeof(buf))) { memFault(l.addr); return Flow::Fail; }
         } else {
-            if (!readMem(l.addr, buf, sizeof buf)) { memFault(l.addr); return Flow::Fail; }
-            memcpy(&cpu_.fcw, buf, 2);
-            memcpy(&cpu_.fsw, buf + 2, 2);
-            memcpy(&cpu_.ftw, buf + 4, 2);
-            memcpy(&cpu_.mxcsr, buf + 8, 4);
-            for (int i = 0; i < 8; ++i) memcpy(cpu_.st[i], buf + 32 + i * 16, 10);
+            if (!readMem(l.addr, buf, sizeof(buf))) { memFault(l.addr); return Flow::Fail; }
+            memcpy(&cpu_.fcw, buf + 0, sizeof(cpu_.fcw));
+            memcpy(&cpu_.fsw, buf + 2, sizeof(cpu_.fsw));
+            memcpy(&cpu_.fop, buf + 6, sizeof(cpu_.fop));
+            memcpy(&cpu_.fip, buf + 8, sizeof(cpu_.fip));
+            memcpy(&cpu_.fdp, buf + 16, sizeof(cpu_.fdp));
+            memcpy(&cpu_.mxcsr, buf + 24, sizeof(cpu_.mxcsr));
+            const uint8_t abridgedTag = buf[4];
+            const unsigned currentTop = (cpu_.fsw >> 11U) & 7U;
+            cpu_.ftw = 0xFFFFU;
+            for (unsigned logical = 0; logical < 8; ++logical) {
+                const unsigned physical = (currentTop + logical) & 7U;
+                memcpy(cpu_.st[physical], buf + 32U + logical * 16U, 10);
+                if ((abridgedTag & (1U << physical)) != 0) {
+                    extFloat80_t value;
+                    loadExt(physical, value);
+                    setTag(physical, tagForExt(value));
+                } else {
+                    setTag(physical, 3);
+                }
+            }
+            for (unsigned i = 0; i < 16; ++i)
+                memcpy(cpu_.xmm[i], buf + 160U + i * 16U, 16);
         }
         return Flow::Next;
     }

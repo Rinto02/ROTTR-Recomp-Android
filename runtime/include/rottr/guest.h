@@ -23,7 +23,10 @@ typedef struct {
     uint8_t st[8][10];   /* x87 ST0..ST7, 80-bit extended (extF80) */
     uint16_t fcw;        /* x87 control word */
     uint16_t fsw;        /* x87 status word (TOP in bits 11-13) */
-    uint16_t ftw;        /* x87 tag word */
+    uint16_t ftw;        /* full x87 tag word, two bits per physical register */
+    uint16_t fop;        /* last x87 opcode */
+    uint64_t fip;        /* last x87 instruction pointer */
+    uint64_t fdp;        /* last x87 memory operand pointer */
 } rottr_cpu;
 
 void rottr_cpu_reset(rottr_cpu *cpu, uint64_t entry, uint64_t stack_top);
