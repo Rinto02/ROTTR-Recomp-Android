@@ -4466,12 +4466,44 @@ extern "C" uint64_t host_ExitProcess(uint64_t exitCode, uint64_t, uint64_t,
 // report entry instead of silently succeeding.
 extern "C" uint64_t host_CreateProcessA(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateProcessA: not supported on Android\n");
     host_SetLastError(740, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ELEVATION_REQUIRED
     return 0;
 }
 extern "C" uint64_t host_CreateProcessW(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateProcessW: not supported on Android\n");
     host_SetLastError(740, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ELEVATION_REQUIRED
+    return 0;
+}
+// K3.5: named pipes and mailslots are cross-process IPC not available on
+// Android; fail explicitly rather than silently succeeding.
+extern "C" uint64_t host_CreateNamedPipeA(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateNamedPipeA: not supported on Android\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
+    return 0;
+}
+extern "C" uint64_t host_CreateNamedPipeW(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateNamedPipeW: not supported on Android\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
+    return 0;
+}
+extern "C" uint64_t host_CreateMailslotA(uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateMailslotA: not supported on Android\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
+    return 0;
+}
+extern "C" uint64_t host_CreateMailslotW(uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    fprintf(stderr, "REPORT kernel32.dll!CreateMailslotW: not supported on Android\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
     return 0;
 }
 // =====================================================================
@@ -4520,6 +4552,10 @@ void registerHostModules() {
         {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
         {"CreateProcessA", reinterpret_cast<uint64_t>(&host_CreateProcessA)},
         {"CreateProcessW", reinterpret_cast<uint64_t>(&host_CreateProcessW)},
+        {"CreateNamedPipeA", reinterpret_cast<uint64_t>(&host_CreateNamedPipeA)},
+        {"CreateNamedPipeW", reinterpret_cast<uint64_t>(&host_CreateNamedPipeW)},
+        {"CreateMailslotA", reinterpret_cast<uint64_t>(&host_CreateMailslotA)},
+        {"CreateMailslotW", reinterpret_cast<uint64_t>(&host_CreateMailslotW)},
         {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
