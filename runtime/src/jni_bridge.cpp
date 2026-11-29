@@ -1120,6 +1120,7 @@ JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
     g_guestUserStopRequested.store(true);
     stop_guest_execution();
+    g_guestIps.store(0, std::memory_order_relaxed);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1195,6 +1196,11 @@ Java_com_rottr_recomp_NativeBridge_nativeSetStagesDone(JNIEnv*, jclass, jint cou
 JNIEXPORT jlong JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeGuestIps(JNIEnv*, jclass) {
     return static_cast<jlong>(g_guestIps.load(std::memory_order_relaxed));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeGuestSwapchainActive(JNIEnv*, jclass) {
+    return g_guestSwapchainActive.load() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
