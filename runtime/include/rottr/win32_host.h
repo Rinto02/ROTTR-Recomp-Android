@@ -18,6 +18,11 @@ PeModuleRegistry* activeGuestModuleRegistry();
 // later can inherit the process environment block (C7: TLS end to end).
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress);
 uint64_t guestProcessPebAddress();
+void setGuestProcessCommandLine(uint64_t ansiAddress, uint64_t wideAddress);
+extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetCommandLineW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
 
 // C11: registers the USER32/GDI32/COMDLG32/SHELL32/SHLWAPI/UXTHEME host
 // modules. Defined in win32_user.cpp.
