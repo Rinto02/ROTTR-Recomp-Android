@@ -65,7 +65,7 @@ This file is code-only: no build, test, or on-device run was performed for it.
 | F10 | DONE-CODE (device unverified) | Diagnostic renderer stops after DXVK successfully creates the guest swapchain; DXVK HUD requests FPS/frametimes/submissions and Android overlay displays guest IPS. |
 | G1 | PARTIAL | WASAPI COM vtables and a float32 ring exist. MISSING: Oboe is not linked or used by audio.cpp (which uses AAudio/OpenSL); no Oboe callback drains rottr_audio_pull or drives event buffers. |
 | G2 | PARTIAL | DirectSound and XAudio2 host modules exist. MISSING: XAudio2 SubmitSourceBuffer is a no-op, DirectSound Lock allocates scratch memory rather than feeding the audio ring, and neither path uses the required Oboe engine. |
-| G3 | PARTIAL | Android touch controls and XInput host modules exist. MISSING: input/touch state is not wired to rottr_xinput_set_state, so guest XInput state does not track touch or physical controllers. |
+| G3 | PARTIAL | BootScreen multitouch now flows through NativeBridge/JNI and touch_controls into rottr_xinput_set_state; XInput button masks and neutral stick initialization are corrected. MISSING: physical Android gamepad/key event forwarding and Android vibration output. |
 | G4 | PARTIAL | No bink-specific code; bink2w64 only loads generically if imported. BinkOpen/BinkDoFrame path unverified. |
 | G5 | PARTIAL | CSIDL AppData Roaming mapped. MISSING/verify: Documents CSIDL + 'Rise of the Tomb Raider' virtual-root overlay + cross-run persistence. |
 | H1 | PARTIAL | Memory-backed regs (loadA/storeA over cpu.gpr[]) + per-instruction interpreter fallback present. MISSING: fixed rax..r15->x19..x28 / xmm->v16..31 register mapping. |
