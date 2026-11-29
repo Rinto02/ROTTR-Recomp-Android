@@ -15,6 +15,13 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
     private final TextView report;
     private final StringBuilder lines = new StringBuilder();
     private String vulkanLine = "Vulkan presentation test starting (not game rendering)";
+    private final TextView performance;
+    private final Runnable performancePoll = new Runnable() {
+        @Override public void run() {
+            performance.setText("Guest IPS: " + NativeBridge.guestIps());
+            postDelayed(this, 1000);
+        }
+    };
 
     public BootScreen(Activity activity, Runnable onBack) {
         super(activity);
@@ -36,6 +43,17 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         textLp.setMargins((int) (40 * density), (int) (20 * density),
                 (int) (140 * density), (int) (80 * density));
         addView(scroll, textLp);
+
+        performance = new TextView(activity);
+        performance.setTextColor(Color.rgb(110, 220, 255));
+        performance.setTextSize(14);
+        performance.setShadowLayer(4, 0, 1, Color.BLACK);
+        performance.setBackgroundColor(Color.argb(150, 0, 0, 0));
+        performance.setPadding(12, 6, 12, 6);
+        LayoutParams performanceLp = new LayoutParams(LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        performanceLp.setMargins(0, (int) (76 * density), (int) (24 * density), 0);
+        addView(performance, performanceLp);
 
         Button back = new Button(activity);
         back.setText("Back");
@@ -70,6 +88,16 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
 
     private void refresh() {
         report.setText(vulkanLine + "\n\n" + lines);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(performancePoll);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        removeCallbacks(performancePoll);
+        super.onDetachedFromWindow();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {}
