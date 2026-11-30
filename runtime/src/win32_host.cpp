@@ -911,6 +911,8 @@ static void* threadTrampoline(void* arg) {
 }
 // ---- Thread-local last error ----
 thread_local uint32_t g_lastError = 0;
+std::atomic<uint32_t> g_errorMode{0};
+std::atomic<bool> g_heapTerminationOnCorruption{false};
 std::map<uint64_t, std::string> g_loadedHostModuleHandles;
 std::map<std::string, uint64_t> g_loadedHostModuleNames;
 std::mutex g_loadedHostModulesMutex;
@@ -1287,6 +1289,37 @@ extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint6
 extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
     return static_cast<uint64_t>(pthread_self());
+}
+extern "C" uint64_t host_SetErrorMode(uint64_t mode, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    const uint32_t previous = g_errorMode.exchange(
+            static_cast<uint32_t>(mode), std::memory_order_acq_rel);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return previous;
+}
+extern "C" uint64_t host_OutputDebugStringA(
+        uint64_t stringAddress, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (stringAddress == 0) return 0;
+    std::string message;
+    if (!copyGuestString(stringAddress, message)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::fprintf(stderr, "ROTTR guest debug: %s\n", message.c_str());
+    return 0;
+}
+extern "C" uint64_t host_OutputDebugStringW(
+        uint64_t stringAddress, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (stringAddress == 0) return 0;
+    std::string message;
+    if (!copyGuestWideString(stringAddress, message)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::fprintf(stderr, "ROTTR guest debug: %s\n", message.c_str());
+    return 0;
 }
 extern "C" uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
@@ -3582,6 +3615,88 @@ extern "C" uint64_t host_HeapSize(uint64_t heap, uint64_t flags,
         return UINT64_MAX;
     }
     return it->second.size;
+}
+extern "C" uint64_t host_HeapSetInformation(
+        uint64_t heap, uint64_t informationClass, uint64_t information,
+        uint64_t informationLength, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (heap == 0) heap = processHeapHandle();
+    const auto entry = findHeapEntry(heap);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    switch (informationClass) {
+        case 0: { // HeapCompatibilityInformation
+            // LFH selection is an optimization hint. The Android guest heap
+            // has one allocation policy; length zero is a no-op and must not
+            // dereference the supplied Information value.
+            if (informationLength == 0) {
+                host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+                return 1;
+            }
+            if (information == 0 || informationLength != sizeof(uint32_t)) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            const X64GuestMemory* memory = activeGuestMemory();
+            if (memory == nullptr || memory->data == nullptr ||
+                information < memory->base ||
+                information - memory->base > memory->size ||
+                sizeof(uint32_t) > memory->size -
+                        static_cast<size_t>(information - memory->base)) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            uint32_t compatibility = 0;
+            std::memcpy(&compatibility,
+                        memory->data + static_cast<size_t>(
+                                information - memory->base),
+                        sizeof(compatibility));
+            if (compatibility > 2U) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        }
+        case 1: // HeapEnableTerminationOnCorruption
+            if (information != 0 || informationLength != 0) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            g_heapTerminationOnCorruption.store(true, std::memory_order_release);
+            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        case 3: { // HeapOptimizeResources (allocator-specific optimization)
+            if (information == 0 || informationLength < 8U) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            const X64GuestMemory* memory = activeGuestMemory();
+            if (memory == nullptr || memory->data == nullptr ||
+                information < memory->base ||
+                information - memory->base > memory->size ||
+                8U > memory->size -
+                        static_cast<size_t>(information - memory->base)) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            uint32_t version = 0;
+            std::memcpy(&version,
+                        memory->data + static_cast<size_t>(
+                                information - memory->base),
+                        sizeof(version));
+            if (version != 1U) {
+                host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        }
+        default:
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+    }
 }
 extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
@@ -6774,6 +6889,10 @@ void registerHostModules() {
         {"QueueUserAPC", reinterpret_cast<uint64_t>(&host_QueueUserAPC)},
         {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
         {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
+        {"SetErrorMode", reinterpret_cast<uint64_t>(&host_SetErrorMode)},
+        {"OutputDebugStringA", reinterpret_cast<uint64_t>(&host_OutputDebugStringA)},
+        {"OutputDebugStringW", reinterpret_cast<uint64_t>(&host_OutputDebugStringW)},
+        {"SetThreadPriority", reinterpret_cast<uint64_t>(&host_SetThreadPriority)},
         {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
         {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
         {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
@@ -6884,6 +7003,7 @@ void registerHostModules() {
         {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
         {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
         {"HeapSize", reinterpret_cast<uint64_t>(&host_HeapSize)},
+        {"HeapSetInformation", reinterpret_cast<uint64_t>(&host_HeapSetInformation)},
         {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
         {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
         {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},

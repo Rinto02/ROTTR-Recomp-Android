@@ -1035,45 +1035,77 @@ std::string resolveApiSetModule(const std::string& name) {
     return {};
 }
 
+std::string normalizedSystemModule(const std::string& name) {
+    const size_t separator = name.find_last_of("/\\\\");
+    const size_t start = separator == std::string::npos ? 0 : separator + 1U;
+    std::string result;
+    result.reserve(name.size() - start + 4U);
+    for (size_t i = start; i < name.size(); ++i)
+        result.push_back(static_cast<char>(
+                std::tolower(static_cast<unsigned char>(name[i]))));
+    if (result.size() < 4U ||
+        result.compare(result.size() - 4U, 4U, ".dll") != 0)
+        result += ".dll";
+    return result;
+}
+
+bool isUnimplementedWindowsSystemModule(const std::string& name) {
+    const std::string module = normalizedSystemModule(name);
+    // Windows system components are not game-directory redistributables.
+    // Keep unavailable APIs trapped/reported rather than probing SAF for them.
+    return module == "iphlpapi.dll" || module == "hid.dll" ||
+           module == "msacm32.dll";
+}
+
 }  // namespace
 
 bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
                                             uint64_t& address,
                                             unsigned depth) {
-    // Check host-registered modules first (Windows API implementations).
     ensureHostModulesRegistered();
-    if (uint64_t hostAddr = resolveHostExport(request.module, request.function,
-                                              request.ordinal, request.byOrdinal)) {
+
+    const std::string requestedModule = normalize(request.module);
+    if (uint64_t hostAddr = resolveHostExport(
+                requestedModule, request.function, request.ordinal,
+                request.byOrdinal)) {
         address = hostAddr;
         return true;
     }
 
-    // API-set aliasing: api-ms-win-* / ext-ms-win-* names map to real DLLs
-    // that are registered as host modules. Retry resolution under the real
-    // module name so imports like api-ms-win-core-file-l1-1-0!CreateFileW bind
-    // to the host kernel32 implementation.
-    if (request.module.rfind("api-ms-win-", 0) == 0 ||
-        request.module.rfind("ext-ms-win-", 0) == 0) {
-        const std::string realModule = resolveApiSetModule(request.module);
-        if (!realModule.empty()) {
-            PeImportRequest aliased = request;
-            aliased.module = realModule;
-            if (uint64_t hostAddr = resolveHostExport(
+    std::string moduleToLoad = requestedModule;
+    const bool isApiSet = requestedModule.rfind("api-ms-win-", 0) == 0 ||
+                          requestedModule.rfind("ext-ms-win-", 0) == 0;
+    if (isApiSet) {
+        const std::string realModule = resolveApiSetModule(requestedModule);
+        if (realModule.empty()) return false;
+        if (uint64_t hostAddr = resolveHostExport(
                     realModule, request.function, request.ordinal,
                     request.byOrdinal)) {
-                address = hostAddr;
-                return true;
-            }
+            address = hostAddr;
+            return true;
         }
+        if (isHostModuleRegistered(realModule) ||
+            isUnimplementedWindowsSystemModule(realModule))
+            return false;
+        // Probe app-local providers (for example ucrtbase.dll) once under the
+        // canonical provider name, not once per api-ms-win-crt-* contract.
+        moduleToLoad = realModule;
     }
 
-    Module* module = findModuleEntry(request.module);
+    // A missing export in an implemented Windows module is an unimplemented
+    // API, not a missing DLL that belongs beside the game executable.
+    if (isHostModuleRegistered(moduleToLoad) ||
+        isUnimplementedWindowsSystemModule(moduleToLoad))
+        return false;
+
+    Module* module = findModuleEntry(moduleToLoad);
     if (module == nullptr) {
         std::string error;
-        loadModule(request.module, &error);
-        module = findModuleEntry(request.module);
+        loadModule(moduleToLoad, &error);
+        module = findModuleEntry(moduleToLoad);
     }
-    if (module == nullptr || module->image == nullptr || module->failed) return false;
+    if (module == nullptr || module->image == nullptr || module->failed)
+        return false;
     if (!resolveExport(module->image.get(), request.function, request.ordinal,
                        request.byOrdinal, address, static_cast<int>(depth)))
         return false;

@@ -154,6 +154,25 @@ int main() {
             "kernel32.dll", "GetProcAddress", 0, false);
     const uint64_t getTickCount = rottr::resolveHostExport(
             "KERNEL32.DLL", "GetTickCount", 0, false);
+    const uint64_t getTickCountKernelbase = rottr::resolveHostExport(
+            "kernelbase.dll", "GetTickCount", 0, false);
+    const uint64_t getTopWindow = rottr::resolveHostExport(
+            "user32.dll", "GetTopWindow", 0, false);
+    const uint64_t getWindowLongA = rottr::resolveHostExport(
+            "user32.dll", "GetWindowLongA", 0, false);
+    const uint64_t getActiveWindow = rottr::resolveHostExport(
+            "user32.dll", "GetActiveWindow", 0, false);
+    const uint64_t getWindowThreadProcessId = rottr::resolveHostExport(
+            "user32.dll", "GetWindowThreadProcessId", 0, false);
+    const uint64_t getWindow = rottr::resolveHostExport(
+            "user32.dll", "GetWindow", 0, false);
+    if (!expect(getTickCountKernelbase == getTickCount,
+                "kernelbase exports must forward to kernel32") ||
+        !expect(getTopWindow != 0 && getWindowLongA != 0 &&
+                getActiveWindow != 0 && getWindowThreadProcessId != 0 &&
+                getWindow != 0,
+                "observed USER32 window imports must be registered"))
+        return 1;
     const uint64_t moduleNameAddress = base + 0x1000;
     const uint64_t functionNameAddress = base + 0x1020;
     const uint64_t missingModuleAddress = base + 0x1040;
@@ -187,6 +206,41 @@ int main() {
                 "LoadLibraryA must fail explicitly for an unregistered module")) {
         return 1;
     }
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.gpr[1] = 0;
+    uint64_t windowResult = 0;
+    if (!expect(rottr::callHostProc(getTopWindow, cpu, guest, windowResult) &&
+                windowResult == 0x10000ULL,
+                "GetTopWindow(NULL) must return the synthetic guest window") ||
+        !expect(rottr::callHostProc(getActiveWindow, cpu, guest, windowResult) &&
+                windowResult == 0x10000ULL,
+                "GetActiveWindow must return the synthetic guest window"))
+        return 1;
+    cpu.gpr[1] = 0x10000ULL;
+    cpu.gpr[2] = 0;
+    if (!expect(rottr::callHostProc(getWindowLongA, cpu, guest, windowResult) &&
+                windowResult == 0,
+                "GetWindowLongA must recognize the synthetic guest window"))
+        return 1;
+    cpu.gpr[1] = 0x10000ULL;
+    cpu.gpr[2] = base + 0x1180;
+    if (!expect(rottr::callHostProc(
+                    getWindowThreadProcessId, cpu, guest, windowResult) &&
+                windowResult != 0,
+                "GetWindowThreadProcessId must return the guest thread ID"))
+        return 1;
+    uint32_t reportedPid = 0;
+    if (!expect(rottr_guest_read(mem, base + 0x1180, &reportedPid,
+                                sizeof(reportedPid)) == 0 && reportedPid != 0,
+                "GetWindowThreadProcessId must fill the process ID output"))
+        return 1;
+    cpu.gpr[1] = 0x10000ULL;
+    cpu.gpr[2] = 4; // GW_OWNER
+    if (!expect(rottr::callHostProc(getWindow, cpu, guest, windowResult) &&
+                windowResult == 0,
+                "GetWindow must report that the synthetic HWND has no owner"))
+        return 1;
+
     const uint64_t getLastError = rottr::resolveHostExport(
             "kernel32.dll", "GetLastError", 0, false);
     uint64_t lastError = 0;

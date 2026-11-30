@@ -256,17 +256,38 @@ void registerHostModule(HostModule module) {
 uint64_t resolveHostExport(const std::string& module, const std::string& name,
                            uint16_t ordinal, bool byOrdinal) {
     std::lock_guard<std::mutex> lock(hostModulesMutex());
-    for (const HostModule& mod : hostModules()) {
-        if (!sameModuleName(mod.name, module)) continue;
-        if (byOrdinal) {
-            auto it = mod.exportsByOrdinal.find(ordinal);
-            if (it != mod.exportsByOrdinal.end()) return it->second;
-        } else if (!name.empty()) {
-            auto it = mod.exportsByName.find(name);
-            if (it != mod.exportsByName.end()) return it->second;
+    const auto findExport = [&](const std::string& moduleName) -> uint64_t {
+        for (const HostModule& mod : hostModules()) {
+            if (!sameModuleName(mod.name, moduleName)) continue;
+            if (byOrdinal) {
+                auto it = mod.exportsByOrdinal.find(ordinal);
+                if (it != mod.exportsByOrdinal.end()) return it->second;
+            } else if (!name.empty()) {
+                auto it = mod.exportsByName.find(name);
+                if (it != mod.exportsByName.end()) return it->second;
+            }
         }
-    }
+        return 0;
+    };
+    if (const uint64_t direct = findExport(module)) return direct;
+    if (sameModuleName(module, "kernelbase.dll"))
+        return findExport("kernel32.dll");
+    if (sameModuleName(module, "ole32.dll"))
+        return findExport("combase.dll");
     return 0;
+}
+
+bool isHostModuleRegistered(const std::string& module) {
+    std::lock_guard<std::mutex> lock(hostModulesMutex());
+    const auto contains = [&](const std::string& moduleName) {
+        for (const HostModule& mod : hostModules())
+            if (sameModuleName(mod.name, moduleName)) return true;
+        return false;
+    };
+    if (contains(module)) return true;
+    if (sameModuleName(module, "kernelbase.dll")) return contains("kernel32.dll");
+    if (sameModuleName(module, "ole32.dll")) return contains("combase.dll");
+    return false;
 }
 
 void ensureHostModulesRegistered() {

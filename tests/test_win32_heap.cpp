@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstring>
 #include "rottr/guest_mem.h"
+#include "rottr/pe_loader.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_runtime.h"
 
@@ -23,6 +24,9 @@ uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags, uint64_t mem, uint64_t 
                            uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_HeapSize(uint64_t heap, uint64_t flags, uint64_t mem, uint64_t,
                        uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_HeapSetInformation(uint64_t heap, uint64_t informationClass,
+                                 uint64_t information, uint64_t informationLength,
+                                 uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t, uint64_t, uint64_t);
 }
@@ -53,6 +57,10 @@ int main() {
     }
     if (!expect(host_HeapFree(customHeap, 0, zeroBlock, 0, 0, 0, 0, 0) != 0,
                 "zeroed allocation must be freeable"))
+        return 1;
+    if (!expect(host_HeapSetInformation(
+                    customHeap, 0, 4, 0, 0, 0, 0, 0) != 0,
+                "HeapSetInformation must accept the observed zero-length compatibility query"))
         return 1;
     uint64_t customBlock = host_HeapAlloc(customHeap, 0, 128, 0, 0, 0, 0, 0);
     if (!expect(customBlock != 0, "custom HeapAlloc must succeed") ||
@@ -104,6 +112,8 @@ int main() {
             "kernel32.dll", "HeapFree", 0, false);
     const uint64_t heapDestroyProc = rottr::resolveHostExport(
             "kernel32.dll", "HeapDestroy", 0, false);
+    const uint64_t heapSetInformationProc = rottr::resolveHostExport(
+            "kernel32.dll", "HeapSetInformation", 0, false);
     uint64_t guestHeap = host_HeapCreate(0, 0, 0, 0, 0, 0, 0, 0);
     rottr_cpu guestCpu{};
     rottr_cpu_reset(&guestCpu, guestBase, guestBase + 0x4000);
@@ -126,6 +136,58 @@ int main() {
                 "guest heap allocation must be committed and writable"))
         return 1;
     std::memset(guestRange.host, 0x6b, 96);
+    const uint32_t compatibilityMode = 2;
+    const uint64_t compatibilityAddress = guestBase + 0x2000;
+    if (!expect(rottr_guest_write(guestMemory, compatibilityAddress,
+                                  &compatibilityMode,
+                                  sizeof(compatibilityMode)) == 0,
+                "HeapSetInformation compatibility buffer must be writable"))
+        return 1;
+    guestCpu.gpr[1] = guestHeap;
+    guestCpu.gpr[2] = 0;
+    guestCpu.gpr[9] = compatibilityAddress;
+    guestCpu.gpr[10] = sizeof(compatibilityMode);
+    uint64_t heapInfoResult = 0;
+    if (!expect(heapSetInformationProc != 0 &&
+                rottr::callHostProc(heapSetInformationProc, guestCpu, guest,
+                                   heapInfoResult) && heapInfoResult != 0,
+                "HeapSetInformation must validate and accept LFH compatibility mode"))
+        return 1;
+
+    bool openedWindowsModule = false;
+    std::string openedModule;
+    rottr::PeModuleRegistry importRegistry(guestMemory);
+    importRegistry.setFileOpener([&](const std::string& name,
+                                     std::vector<uint8_t>&) {
+        openedWindowsModule = true;
+        openedModule = name;
+        return false;
+    });
+    rottr::PeImportRequest absentKernelExport;
+    absentKernelExport.module = "KERNEL32.DLL";
+    absentKernelExport.function = "ROTTR_MissingExportForTest";
+    uint64_t unresolvedAddress = 0;
+    if (!expect(!importRegistry.resolveImport(
+                    absentKernelExport, unresolvedAddress) &&
+                !openedWindowsModule,
+                "a missing host export must not trigger game-folder DLL lookup"))
+        return 1;
+
+    rottr::PeImportRequest apiSetImport;
+    apiSetImport.module = "API-MS-WIN-CORE-FILE-L1-1-0.DLL";
+    apiSetImport.function = "ROTTR_MissingExportForTest";
+    if (!expect(!importRegistry.resolveImport(apiSetImport, unresolvedAddress) &&
+                !openedWindowsModule,
+                "API-set contracts for host modules must not trigger game-folder lookup"))
+        return 1;
+
+    rottr::PeImportRequest crtApiSetImport;
+    crtApiSetImport.module = "API-MS-WIN-CRT-HEAP-L1-1-0.DLL";
+    crtApiSetImport.function = "ROTTR_MissingCrtExportForTest";
+    (void)importRegistry.resolveImport(crtApiSetImport, unresolvedAddress);
+    if (!expect(openedWindowsModule && openedModule == "ucrtbase.dll",
+                "CRT API-set imports must probe their provider, not the contract DLL"))
+        return 1;
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
     guestCpu.gpr[9] = guestBlock;

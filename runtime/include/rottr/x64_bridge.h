@@ -58,6 +58,7 @@ struct ApiImportCount {
 void registerHostModule(HostModule module);
 uint64_t resolveHostExport(const std::string& module, const std::string& name,
                            uint16_t ordinal, bool byOrdinal);
+bool isHostModuleRegistered(const std::string& module);
 
 // Initialize host modules (Windows API implementations). Call once before
 // resolving imports.

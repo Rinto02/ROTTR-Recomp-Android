@@ -9,6 +9,8 @@
 #include "rottr/win32_host.h"
 
 #include <cstdint>
+#include <pthread.h>
+#include <unistd.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -221,6 +223,54 @@ extern "C" uint64_t host_GetForegroundWindow(uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t) {
     return 0x10000ULL;
+}
+constexpr uint64_t kGuestMainWindow = 0x10000ULL;
+extern "C" uint64_t host_GetActiveWindow(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kGuestMainWindow;
+}
+extern "C" uint64_t host_GetTopWindow(
+        uint64_t parent, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return parent == 0 ? kGuestMainWindow : 0;
+}
+extern "C" uint64_t host_GetWindow(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // The host exposes one top-level guest window and no child/owner HWNDs.
+    return 0;
+}
+extern "C" uint64_t host_GetWindowLongA(
+        uint64_t hwnd, uint64_t index, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hwnd == kGuestMainWindow
+            ? host_GetWindowLongPtrA(hwnd, index, 0, 0, 0, 0, 0, 0)
+            : 0;
+}
+extern "C" uint64_t host_GetWindowLongW(
+        uint64_t hwnd, uint64_t index, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hwnd == kGuestMainWindow
+            ? host_GetWindowLongPtrW(hwnd, index, 0, 0, 0, 0, 0, 0)
+            : 0;
+}
+extern "C" uint64_t host_GetWindowThreadProcessId(
+        uint64_t hwnd, uint64_t processIdAddress, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hwnd != kGuestMainWindow) {
+        host_SetLastError(1400, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
+    if (processIdAddress != 0) {
+        const uint32_t processId = static_cast<uint32_t>(getpid());
+        if (!gWrite(processIdAddress, &processId, sizeof(processId))) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint32_t>(pthread_self());
 }
 extern "C" uint64_t host_IsIconic(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t) {
@@ -541,6 +591,12 @@ void registerUserHostModules() {
         {"SetWindowLongPtrA", reinterpret_cast<uint64_t>(&host_SetWindowLongPtrA)},
         {"GetWindowLongPtrW", reinterpret_cast<uint64_t>(&host_GetWindowLongPtrW)},
         {"GetWindowLongPtrA", reinterpret_cast<uint64_t>(&host_GetWindowLongPtrA)},
+        {"GetWindowLongA", reinterpret_cast<uint64_t>(&host_GetWindowLongA)},
+        {"GetWindowLongW", reinterpret_cast<uint64_t>(&host_GetWindowLongW)},
+        {"GetActiveWindow", reinterpret_cast<uint64_t>(&host_GetActiveWindow)},
+        {"GetTopWindow", reinterpret_cast<uint64_t>(&host_GetTopWindow)},
+        {"GetWindowThreadProcessId", reinterpret_cast<uint64_t>(&host_GetWindowThreadProcessId)},
+        {"GetWindow", reinterpret_cast<uint64_t>(&host_GetWindow)},
         {"AdjustWindowRect", reinterpret_cast<uint64_t>(&host_AdjustWindowRect)},
         {"GetClientRect", reinterpret_cast<uint64_t>(&host_GetClientRect)},
         {"GetWindowRect", reinterpret_cast<uint64_t>(&host_GetWindowRect)},
