@@ -6807,6 +6807,47 @@ extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uin
 
 extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength) {
+    // Android does not have traditional volume labels/drives like Windows.
+    // Use the root path provided and extract available filesystem info.
+    const char* rootPath = reinterpret_cast<const char*>(lpRootPathName);
+    if (rootPath == nullptr || rootPath[0] == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // Try to get filesystem info using statvfs if available
+    struct statvfs fs;
+    if (statvfs(rootPath, &fs) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    if (lpVolumeSerialNumber != 0) {
+        *reinterpret_cast<uint32_t*>(lpVolumeSerialNumber) = static_cast<uint32_t>(fs.f_frsize);
+    }
+    if (lpMaximumComponentLength != 0) {
+        *reinterpret_cast<uint32_t*>(lpMaximumComponentLength) = static_cast<uint32_t>(fs.f_bsize);
+    }
+    if (lpFileSystemFlags != 0) {
+        *reinterpret_cast<uint32_t*>(lpFileSystemFlags) = 0;  // No specific flags to set
+    }
+    if (lpFileSystemNameBuffer != 0 && nFileSystemNameLength > 0) {
+        // Android filesystem - provide a reasonable name
+        const char* fsName = "ext";
+        size_t nameLen = strlen(fsName);
+        if (nameLen >= nFileSystemNameLength) {
+            nameLen = nFileSystemNameLength - 1;
+        }
+        memcpy(reinterpret_cast<char*>(lpFileSystemNameBuffer), fsName, nameLen);
+        reinterpret_cast<char*>(lpFileSystemNameBuffer)[nameLen] = 0;
+    }
+    if (lpVolumeNameBuffer != 0 && nVolumeNameLength > 0) {
+        // No volume label on Android
+        reinterpret_cast<char*>(lpVolumeNameBuffer)[0] = 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
                                        uint64_t, uint64_t) {
     // K3.4: park the target thread at its next guest safe point.
     pthread_t thread;
