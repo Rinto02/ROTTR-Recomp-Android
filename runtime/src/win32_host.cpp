@@ -6143,6 +6143,22 @@ extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszL
 extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
     // ANSI version: convert to wide and call W version
+extern "C" uint64_t host_MoveFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t dwFlags, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // K4.1: move/rename file
+    const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
+    const char* newName = reinterpret_cast<const char*>(lpNewFileName);
+    if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // On Android, just rename the file
+    if (rename(existing, newName) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
     const char* path = reinterpret_cast<const char*>(lpPathName);
     if (path == nullptr || path[0] == '\\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
