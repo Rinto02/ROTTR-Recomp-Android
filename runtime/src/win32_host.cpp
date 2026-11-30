@@ -6114,158 +6114,19 @@ extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
     if (!copyWidePath(pathPtr, path)) {
 extern "C" uint64_t host_GetLogicalDrives(uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t) {
-    // Android: return drive bitmask based on available SD card / internal storage
-    // Return drives A-Z that have accessible storage
-    // On Android, we consider external storage (emulated/0) as drive A
+    // Android: return drive bitmask with drive A available
+    uint64_t drives = 1;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return drives;
+}
+
 extern "C" uint64_t host_GetDriveTypeW(uint64_t lpRootPathName, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
-    // Android: determine drive type based on path
     const char* path = reinterpret_cast<const char*>(lpRootPathName);
-    if (path == nullptr || path[0] == '\\0') {
-extern "C" uint64_t host_GetDriveTypeA(uint64_t lpRootPathName, uint64_t, uint64_t,
-                                       uint64_t, uint64_t) {
-    // ANSI version: just delegate to the wide version
-extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
-    // ANSI version: convert ANSI path to wide and call W version
-    const char* ansiPath = reinterpret_cast<const char*>(lpFileName);
-    if (ansiPath == nullptr || ansiPath[0] == '\\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+    if (path == nullptr || path[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
-    // K4.1: get full path name
-    const char* fileName = reinterpret_cast<const char*>(lpFileName);
-    if (fileName == nullptr || fileName[0] == '\\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
-    // ANSI version: delegate to wide version
-    return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
-extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    // ANSI version: convert to wide and call W version
-extern "C" uint64_t host_MoveFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t dwFlags, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // K4.1: move/rename file
-    const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
-extern "C" uint64_t host_CopyFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t lpProgressRoutine, uint64_t lpData, uint64_t dwFlags, uint64_t lpCancel, uint64_t lpReserved) {
-    // K4.1: copy file with progress notification
-    const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
-extern "C" uint64_t host_DuplicateHandle(uint64_t hSourceProcessHandle, uint64_t hSourceHandle, uint64_t hTargetProcessHandle, uint64_t lpTargetHandle, uint64_t dwDesiredAccess, uint64_t bInheritHandle, uint64_t dwOptions) {
-    // K4.1: duplicate a handle
-    (void)hSourceProcessHandle; (void)hTargetProcessHandle; (void)dwDesiredAccess;
-extern "C" uint64_t host_GetStdHandleW(uint64_t nFlags, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    // K4.1: get standard handle (stdin, stdout, stderr)
-extern "C" uint64_t host_CancelIoEx(uint64_t hFile, uint64_t lpOverlapped, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // K4.1: cancel I/O operation
-    (void)hFile; (void)lpOverlapped;
-    // On Android, cancel is not fully supported; just log and return
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-    int fd = -1;
-    switch (nFlags) {
-        case 1: fd = 0; break;  // STD_INPUT_HANDLE
-        case 2: fd = 1; break;  // STD_OUTPUT_HANDLE
-        case 3: fd = 2; break;  // STD_ERROR_HANDLE
-        default: host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); return 0;
-    }
-    // On Android, return a handle representing the file descriptor
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return static_cast<uint64_t>(fd + 3);  // File handles start at 3
-}
-    (void)bInheritHandle; (void)dwOptions;
-    
-    // Simple implementation: if handles are valid, return a duplicate
-    // In a full implementation, this would use dup2 or similar
-    if (hSourceHandle == 0 || hTargetProcessHandle == 0) {
-        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
-        return 0;
-    }
-    // Return the source handle as "duplicated"
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return hSourceHandle;
-}
-    const char* newName = reinterpret_cast<const char*>(lpNewFileName);
-    if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    // On Android, just copy the file
-    FILE* src = fopen(existing, "rb");
-    if (src == nullptr) {
-        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
-        return 0;
-    }
-    FILE* dst = fopen(newName, "wb");
-    if (dst == nullptr) {
-        fclose(src);
-        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
-        return 0;
-    }
-    char buffer[8192];
-    size_t bytesRead;
-    while ((bytesRead = fread(buffer, 1, sizeof(buffer), src)) > 0) {
-        if (fwrite(buffer, 1, bytesRead, dst) != bytesRead) {
-            fclose(src);
-            fclose(dst);
-            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);  // ERROR_HANDLE_EOF
-            return 0;
-        }
-    }
-    fclose(src);
-    fclose(dst);
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-    const char* newName = reinterpret_cast<const char*>(lpNewFileName);
-    if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    // On Android, just rename the file
-    if (rename(existing, newName) != 0) {
-        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-    const char* path = reinterpret_cast<const char*>(lpPathName);
-    if (path == nullptr || path[0] == '\\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    // Simple: just use the path as-is for Android
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return rmdir(path) == 0 ? 1 : 0;
-}
-}
-        return 0;
-    }
-    // On Android, just return the path as-is (already native)
-    size_t fileNameLen = strlen(fileName);
-    if (lpBuffer != 0 && nBufferLength > 0) {
-        size_t copyLen = fileNameLen < static_cast<size_t>(nBufferLength - 1) ? fileNameLen : nBufferLength - 1;
-        memcpy(reinterpret_cast<char*>(lpBuffer), fileName, copyLen);
-        reinterpret_cast<char*>(lpBuffer)[copyLen] = '\\0';
-    }
-    if (lpFilePart != 0) {
-        *lpFilePart = 0;
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return static_cast<uint64_t>(fileNameLen);
-}
-    // Simple conversion: assume guest is passing correct string type for each version
-    // In a full implementation, MultiByteToWideChar would be used
-    return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
-}
-    return host_GetDriveTypeW(lpRootPathName, 0, 0, 0, 0);
-}
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    // On Android, all paths are file system paths
-    // Return DRIVE_FIXED (3) for regular paths, DRIVE_REMOVABLE (2) for SD card paths
     if (strstr(path, "sdcard") != nullptr || strstr(path, "ext") != nullptr) {
         host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
         return 2;  // DRIVE_REMOVABLE
@@ -6273,17 +6134,55 @@ extern "C" uint64_t host_CancelIoEx(uint64_t hFile, uint64_t lpOverlapped, uint6
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 3;  // DRIVE_FIXED
 }
-    uint64_t drives = 1;  // Drive A (external storage)
-    // Add more drives as available - for now just return drive A
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return drives;
+
+extern "C" uint64_t host_GetDriveTypeA(uint64_t lpRootPathName, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    return host_GetDriveTypeW(lpRootPathName, 0, 0, 0, 0);
 }
-        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
+
+extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
+    const char* ansiPath = reinterpret_cast<const char*>(lpFileName);
+    if (ansiPath == nullptr || ansiPath[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    return host_SetCurrentDirectoryA(reinterpret_cast<uint64_t>(path.c_str()),
-                                     0, 0, 0, 0, 0, 0, 0);
+    return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
 }
+
+extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
+    const char* fileName = reinterpret_cast<const char*>(lpFileName);
+    if (fileName == nullptr || fileName[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    size_t fileNameLen = strlen(fileName);
+    if (lpBuffer != 0 && nBufferLength > 0) {
+        size_t copyLen = fileNameLen < static_cast<size_t>(nBufferLength - 1) ? fileNameLen : nBufferLength - 1;
+        memcpy(reinterpret_cast<char*>(lpBuffer), fileName, copyLen);
+        reinterpret_cast<char*>(lpBuffer)[copyLen] = '\0';
+    }
+    if (lpFilePart != 0) {
+        *lpFilePart = 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(fileNameLen);
+}
+
+extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
+    return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
+}
+
+extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    const char* path = reinterpret_cast<const char*>(lpPathName);
+    if (path == nullptr || path[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return rmdir(path) == 0 ? 1 : 0;
+}
+
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
