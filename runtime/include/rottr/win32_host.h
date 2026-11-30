@@ -20,6 +20,9 @@ bool joinGuestThreads();
 // later can inherit the process environment block (C7: TLS end to end).
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress);
 uint64_t guestProcessPebAddress();
+// Windows thread id of the guest main thread, i.e. the thread that owns the
+// guest window. GetWindowThreadProcessId reports it.
+uint32_t guestMainThreadId();
 uint64_t guestProcessHeapHandle();
 void resetGuestHeaps();
 void setGuestProcessCommandLine(uint64_t ansiAddress, uint64_t wideAddress);

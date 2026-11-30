@@ -285,7 +285,9 @@ extern "C" uint64_t host_GetWindowThreadProcessId(
         }
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return static_cast<uint32_t>(pthread_self());
+    // The guest window belongs to the guest main thread, not to whichever
+    // thread happens to ask, so report that thread's Windows id.
+    return static_cast<uint64_t>(guestMainThreadId());
 }
 extern "C" uint64_t host_IsIconic(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t) {

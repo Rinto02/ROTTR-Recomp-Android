@@ -26,6 +26,7 @@
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -36,6 +37,8 @@
 #include <cerrno>
 #include <cctype>
 #include <condition_variable>
+#include <functional>
+#include <thread>
 #include <ctime>
 #include <deque>
 #include <set>
@@ -523,13 +526,23 @@ PeModuleRegistry* activeGuestModuleRegistry() {
     std::lock_guard<std::mutex> lock(g_guestModuleRegistryMutex);
     return g_guestModuleRegistry;
 }
+// Defined with the thread bookkeeping below; used for the main thread id.
+uint32_t guestThreadId();
+
 // ---- C7: process environment (PEB / main TEB) shared with new threads ----
 std::atomic<uint64_t> g_guestPebAddress{0};
 std::atomic<uint64_t> g_guestCommandLineA{0};
 std::atomic<uint64_t> g_guestCommandLineW{0};
+// Thread that owns the guest window; GetWindowThreadProcessId reports it.
+std::atomic<uint32_t> g_guestMainThreadId{0};
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress) {
     g_guestPebAddress.store(pebAddress, std::memory_order_release);
     (void)mainTebAddress;
+    g_guestMainThreadId.store(guestThreadId(), std::memory_order_release);
+}
+uint32_t guestMainThreadId() {
+    const uint32_t recorded = g_guestMainThreadId.load(std::memory_order_acquire);
+    return recorded != 0 ? recorded : guestThreadId();
 }
 uint64_t guestProcessPebAddress() {
     return g_guestPebAddress.load(std::memory_order_acquire);
@@ -781,6 +794,22 @@ struct ThreadInfo {
 };
 std::map<uint64_t, pthread_t> g_threads;
 std::mutex g_threadsMutex;
+// Windows thread ids must identify the same thread through GetCurrentThreadId,
+// CreateThread's lpThreadId and GetWindowThreadProcessId. Report the kernel tid
+// of the calling thread so all three agree.
+uint32_t guestThreadId() {
+#if defined(__linux__) && defined(SYS_gettid)
+    return static_cast<uint32_t>(syscall(SYS_gettid));
+#else
+    return static_cast<uint32_t>(
+            std::hash<std::thread::id>{}(std::this_thread::get_id()));
+#endif
+}
+// Windows ids of running guest threads, keyed by thread handle. CreateThread
+// waits for the new thread to publish its id before it returns.
+std::map<uint64_t, uint32_t> g_threadIds;
+std::mutex g_threadIdMutex;
+std::condition_variable g_threadIdPublished;
 // K3.4: exit codes of threads that already finished (handles stay valid until
 // the guest closes them). 259 = STILL_ACTIVE while the thread is running.
 constexpr uint32_t kStillActiveExitCode = 259;
@@ -824,6 +853,11 @@ static void* threadTrampoline(void* arg) {
     // K3.4: mark this native thread as a guest thread so GetExitCodeThread,
     // SuspendThread and friends can find it by its Windows handle.
     g_currentThreadHandle = threadHandle;
+    {
+        std::lock_guard<std::mutex> lock(g_threadIdMutex);
+        g_threadIds[threadHandle] = guestThreadId();
+        g_threadIdPublished.notify_all();
+    }
 
     rottr_cpu cpu{};
     const X64GuestMemory guest = makeGuestMemoryView();
@@ -1288,7 +1322,7 @@ extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint6
 }
 extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    return static_cast<uint64_t>(pthread_self());
+    return static_cast<uint64_t>(guestThreadId());
 }
 extern "C" uint64_t host_SetErrorMode(uint64_t mode, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1356,7 +1390,7 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
                                       uint64_t startAddr, uint64_t param,
                                       uint64_t flags, uint64_t threadIdPtr,
                                       uint64_t, uint64_t) {
-    (void)sa; (void)stackSize; (void)flags; (void)threadIdPtr;
+    (void)sa; (void)stackSize; (void)flags;
     std::lock_guard<std::mutex> lock(g_threadsMutex);
     if (isExitRequested() || x64ExecutionStopRequested()) return 0;
 
@@ -1374,6 +1408,19 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
         return static_cast<uint64_t>(-1);
     }
     threadEntry.first->second = thread;
+    // Windows guarantees the out parameter holds a usable id before CreateThread
+    // returns, so wait for the new thread to publish its kernel tid.
+    uint32_t threadId = 0;
+    {
+        std::unique_lock<std::mutex> lock(g_threadIdMutex);
+        g_threadIdPublished.wait_for(lock, std::chrono::seconds(2), [&] {
+            return g_threadIds.find(handle) != g_threadIds.end();
+        });
+        const auto it = g_threadIds.find(handle);
+        if (it != g_threadIds.end()) threadId = it->second;
+    }
+    if (threadIdPtr != 0 && threadId != 0)
+        *reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(threadIdPtr)) = threadId;
     return handle;
 }
 bool joinGuestThreads() {

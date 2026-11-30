@@ -1,10 +1,13 @@
 // Roadmap step 36: Implement threads, thread IDs and per-thread TLS.
 // Pass: 32 threads keep separate values and exit cleanly.
 #include "rottr/guest_mem.h"
+#include "rottr/win32_host.h"
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
 #include <pthread.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <vector>
 #include <atomic>
 
@@ -139,6 +142,28 @@ int main() {
     if (!expect(rottr::host_TlsFree(tlsIndex, 0, 0, 0, 0, 0, 0, 0) != 0,
                 "TlsFree must release the TLS slot"))
         return 1;
+
+    // ---- GetCurrentThreadId must report the kernel thread id ----
+    const uint64_t reportedTid =
+            rottr::host_GetCurrentThreadId(0, 0, 0, 0, 0, 0, 0, 0);
+#if defined(__linux__) && defined(SYS_gettid)
+    const uint64_t kernelTid = static_cast<uint64_t>(syscall(SYS_gettid));
+    if (!expect(reportedTid == kernelTid,
+                "GetCurrentThreadId must return the kernel thread id")) {
+        std::fprintf(stderr, "  reported=%llu tid=%llu\n",
+                     static_cast<unsigned long long>(reportedTid),
+                     static_cast<unsigned long long>(kernelTid));
+        return 1;
+    }
+    if (!expect(rottr::host_GetCurrentThreadId(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        reportedTid,
+                "GetCurrentThreadId must be stable within one thread"))
+        return 1;
+    rottr::setGuestProcessEnvironment(0, 0);
+    if (!expect(rottr::guestMainThreadId() == static_cast<uint32_t>(kernelTid),
+                "the guest window thread must be the main guest thread"))
+        return 1;
+#endif
 
     std::printf("OK (%d threads, counter=%u)\n", kThreads, counter);
     return 0;
