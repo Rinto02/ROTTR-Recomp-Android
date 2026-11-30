@@ -6961,6 +6961,24 @@ extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInf
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
     return 0;
 }
+extern "C" uint64_t host_GetLongPathNameW(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
+    // K4.1: get long path name from short path
+    const char* shortPath = reinterpret_cast<const char*>(lpszShortPath);
+    if (shortPath == nullptr || shortPath[0] == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // Android: provide the path as-is (already native)
+    size_t shortLen = strlen(shortPath);
+    if (lpLongPath != 0 && cchLong > 0) {
+        size_t copyLen = shortLen < static_cast<size_t>(cchLong - 1) ? shortLen : cchLong - 1;
+        memcpy(reinterpret_cast<char*>(lpLongPath), shortPath, copyLen);
+        reinterpret_cast<char*>(lpLongPath)[copyLen] = 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(shortLen);
+}
+
         *reinterpret_cast<uint64_t*>(lpTotalNumberOfFreeBytes) = static_cast<uint64_t>(fs.f_bfree * fs.f_frsize);
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
