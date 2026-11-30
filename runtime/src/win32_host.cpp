@@ -4661,319 +4661,7 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t conditions,
                                              uint64_t);
 
-void registerHostModules() {
-    HostModule k32;
-    k32.name = "kernel32.dll";
-    k32.exportsByName = {
-        {"GetLastError", reinterpret_cast<uint64_t>(&host_GetLastError)},
-        {"SetLastError", reinterpret_cast<uint64_t>(&host_SetLastError)},
-        {"ExitProcess", reinterpret_cast<uint64_t>(&host_ExitProcess)},
-        {"GetTickCount", reinterpret_cast<uint64_t>(&host_GetTickCount)},
-        {"GetTickCount64", reinterpret_cast<uint64_t>(&host_GetTickCount64)},
-        {"GetNativeSystemInfo", reinterpret_cast<uint64_t>(&host_GetNativeSystemInfo)},
-        {"GetVersionExW", reinterpret_cast<uint64_t>(&host_GetVersionExW)},
-        {"GetACP", reinterpret_cast<uint64_t>(&host_GetACP)},
-        {"GetOEMCP", reinterpret_cast<uint64_t>(&host_GetOEMCP)},
-        {"QueryPerformanceCounter", reinterpret_cast<uint64_t>(&host_QueryPerformanceCounter)},
-        {"QueryPerformanceFrequency", reinterpret_cast<uint64_t>(&host_QueryPerformanceFrequency)},
-        {"Sleep", reinterpret_cast<uint64_t>(&host_Sleep)},
-        {"SleepEx", reinterpret_cast<uint64_t>(&host_SleepEx)},
-        {"QueueUserAPC", reinterpret_cast<uint64_t>(&host_QueueUserAPC)},
-        {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
-        {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
-        {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
-        {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
-        {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
-        {"CreateProcessA", reinterpret_cast<uint64_t>(&host_CreateProcessA)},
-        {"CreateProcessW", reinterpret_cast<uint64_t>(&host_CreateProcessW)},
-        {"CreateNamedPipeA", reinterpret_cast<uint64_t>(&host_CreateNamedPipeA)},
-        {"CreateNamedPipeW", reinterpret_cast<uint64_t>(&host_CreateNamedPipeW)},
-        {"CreateMailslotA", reinterpret_cast<uint64_t>(&host_CreateMailslotA)},
-        {"CreateMailslotW", reinterpret_cast<uint64_t>(&host_CreateMailslotW)},
-        {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
-        {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
-        {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
-        {"ConvertThreadToFiber", reinterpret_cast<uint64_t>(&host_ConvertThreadToFiber)},
-        {"CreateFiber", reinterpret_cast<uint64_t>(&host_CreateFiber)},
-        {"DeleteFiber", reinterpret_cast<uint64_t>(&host_DeleteFiber)},
-        {"GetFiberData", reinterpret_cast<uint64_t>(&host_GetFiberData)},
-        {"IsThreadAFiber", reinterpret_cast<uint64_t>(&host_IsThreadAFiber)},
-        {"SwitchToFiber", reinterpret_cast<uint64_t>(&host_SwitchToFiber)},
-        {"GetExitCodeThread", reinterpret_cast<uint64_t>(&host_GetExitCodeThread)},
-        {"GetExitCodeProcess", reinterpret_cast<uint64_t>(&host_GetExitCodeProcess)},
-        {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
-        {"GetCommandLineW", reinterpret_cast<uint64_t>(&host_GetCommandLineW)},
-        {"GetModuleFileNameA", reinterpret_cast<uint64_t>(&host_GetModuleFileNameA)},
-        {"GetModuleFileNameW", reinterpret_cast<uint64_t>(&host_GetModuleFileNameW)},
-        {"GetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryA)},
-        {"GetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryW)},
-        {"SetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryA)},
-        {"SetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryW)},
-        {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
-        {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
-        {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
-        {"LoadLibraryA", reinterpret_cast<uint64_t>(&host_LoadLibraryA)},
-        {"LoadLibraryW", reinterpret_cast<uint64_t>(&host_LoadLibraryW)},
-        {"LoadLibraryExW", reinterpret_cast<uint64_t>(&host_LoadLibraryExW)},
-        {"LoadLibraryExA", reinterpret_cast<uint64_t>(&host_LoadLibraryExA)},
-        {"FreeLibrary", reinterpret_cast<uint64_t>(&host_FreeLibrary)},
-        {"GetModuleHandleExW", reinterpret_cast<uint64_t>(&host_GetModuleHandleExW)},
-        {"DisableThreadLibraryCalls", reinterpret_cast<uint64_t>(&host_DisableThreadLibraryCalls)},
-        {"AddDllDirectory", reinterpret_cast<uint64_t>(&host_AddDllDirectory)},
-        {"SetDllDirectoryW", reinterpret_cast<uint64_t>(&host_SetDllDirectoryW)},
-        {"SetDefaultDllDirectories", reinterpret_cast<uint64_t>(&host_SetDefaultDllDirectories)},
-        {"FindResourceA", reinterpret_cast<uint64_t>(&host_FindResourceA)},
-        {"FindResourceW", reinterpret_cast<uint64_t>(&host_FindResourceW)},
-        {"LoadResource", reinterpret_cast<uint64_t>(&host_LoadResource)},
-        {"LockResource", reinterpret_cast<uint64_t>(&host_LockResource)},
-        {"SizeofResource", reinterpret_cast<uint64_t>(&host_SizeofResource)},
-        {"LoadStringW", reinterpret_cast<uint64_t>(&host_LoadStringW)},
-        {"VirtualAlloc", reinterpret_cast<uint64_t>(&host_VirtualAlloc)},
-        {"VirtualFree", reinterpret_cast<uint64_t>(&host_VirtualFree)},
-        {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},
-        {"VirtualQuery", reinterpret_cast<uint64_t>(&host_VirtualQuery)},
-        {"CreateFileA", reinterpret_cast<uint64_t>(&host_CreateFileA)},
-        {"CreateFileW", reinterpret_cast<uint64_t>(&host_CreateFileW)},
-        {"DeleteFileA", reinterpret_cast<uint64_t>(&host_DeleteFileA)},
-        {"DeleteFileW", reinterpret_cast<uint64_t>(&host_DeleteFileW)},
-        {"CreateDirectoryW", reinterpret_cast<uint64_t>(&host_CreateDirectoryW)},
-        {"RemoveDirectoryW", reinterpret_cast<uint64_t>(&host_RemoveDirectoryW)},
-        {"GetFileAttributesW", reinterpret_cast<uint64_t>(&host_GetFileAttributesW)},
-        {"GetFileAttributesA", reinterpret_cast<uint64_t>(&host_GetFileAttributesA)},
-        {"MultiByteToWideChar", reinterpret_cast<uint64_t>(&host_MultiByteToWideChar)},
-        {"WideCharToMultiByte", reinterpret_cast<uint64_t>(&host_WideCharToMultiByte)},
-        {"GetFileType", reinterpret_cast<uint64_t>(&host_GetFileType)},
-        {"GetFileSize", reinterpret_cast<uint64_t>(&host_GetFileSize)},
-        {"GetFileSizeEx", reinterpret_cast<uint64_t>(&host_GetFileSizeEx)},
-        {"ReadFile", reinterpret_cast<uint64_t>(&host_ReadFile)},
-        {"WriteFile", reinterpret_cast<uint64_t>(&host_WriteFile)},
-        {"FlushFileBuffers", reinterpret_cast<uint64_t>(&host_FlushFileBuffers)},
-        {"SetEndOfFile", reinterpret_cast<uint64_t>(&host_SetEndOfFile)},
-        {"CloseHandle", reinterpret_cast<uint64_t>(&host_CloseHandle)},
-        {"SetFilePointer", reinterpret_cast<uint64_t>(&host_SetFilePointer)},
-        {"SetFilePointerEx", reinterpret_cast<uint64_t>(&host_SetFilePointerEx)},
-        {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},
-        {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
-        {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
-        {"MoveFileA", reinterpret_cast<uint64_t>(&host_MoveFileA)},
-        {"MoveFileW", reinterpret_cast<uint64_t>(&host_MoveFileW)},
-        {"CopyFileA", reinterpret_cast<uint64_t>(&host_CopyFileA)},
-        {"CopyFileW", reinterpret_cast<uint64_t>(&host_CopyFileW)},
-        {"GetTempPathA", reinterpret_cast<uint64_t>(&host_GetTempPathA)},
-        {"GetTempPathW", reinterpret_cast<uint64_t>(&host_GetTempPathW)},
-        {"CreatePipe", reinterpret_cast<uint64_t>(&host_CreatePipe)},
-        {"GetStdHandle", reinterpret_cast<uint64_t>(&host_GetStdHandle)},
-        {"SetStdHandle", reinterpret_cast<uint64_t>(&host_SetStdHandle)},
-        {"WriteConsoleA", reinterpret_cast<uint64_t>(&host_WriteConsoleA)},
-        {"WriteConsoleW", reinterpret_cast<uint64_t>(&host_WriteConsoleW)},
-        {"ReadConsoleA", reinterpret_cast<uint64_t>(&host_ReadConsoleA)},
-        {"ReadConsoleW", reinterpret_cast<uint64_t>(&host_ReadConsoleW)},
-        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
-        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
-        {"GetTempFileNameA", reinterpret_cast<uint64_t>(&host_GetTempFileNameA)},
-        {"GetTempFileNameW", reinterpret_cast<uint64_t>(&host_GetTempFileNameW)},
-        {"CreateIoCompletionPort", reinterpret_cast<uint64_t>(&host_CreateIoCompletionPort)},
-        {"GetQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_GetQueuedCompletionStatus)},
-        {"PostQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_PostQueuedCompletionStatus)},
-        {"CancelIo", reinterpret_cast<uint64_t>(&host_CancelIo)},
-        {"CancelIoEx", reinterpret_cast<uint64_t>(&host_CancelIoEx)},
-        {"GetOverlappedResult", reinterpret_cast<uint64_t>(&host_GetOverlappedResult)},
-        {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
-        {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
-        {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
-        {"MapViewOfFile", reinterpret_cast<uint64_t>(&host_MapViewOfFile)},
-        {"MapViewOfFileEx", reinterpret_cast<uint64_t>(&host_MapViewOfFileEx)},
-        {"FlushViewOfFile", reinterpret_cast<uint64_t>(&host_FlushViewOfFile)},
-        {"UnmapViewOfFile", reinterpret_cast<uint64_t>(&host_UnmapViewOfFile)},
-        {"HeapAlloc", reinterpret_cast<uint64_t>(&host_HeapAlloc)},
-        {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
-        {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
-        {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
-        {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
-        {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},
-        {"AcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_AcquireSRWLockShared)},
-        {"TryAcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockExclusive)},
-        {"TryAcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockShared)},
-        {"ReleaseSRWLockExclusive", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockExclusive)},
-        {"ReleaseSRWLockShared", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockShared)},
-        {"InitializeCriticalSection", reinterpret_cast<uint64_t>(&host_InitializeCriticalSection)},
-        {"InitializeCriticalSectionAndSpinCount", reinterpret_cast<uint64_t>(&host_InitializeCriticalSectionAndSpinCount)},
-        {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
-        {"TryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_TryEnterCriticalSection)},
-        {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
-        {"DeleteCriticalSection", reinterpret_cast<uint64_t>(&host_DeleteCriticalSection)},
-        {"InitializeConditionVariable", reinterpret_cast<uint64_t>(&host_InitializeConditionVariable)},
-        {"SleepConditionVariableCS", reinterpret_cast<uint64_t>(&host_SleepConditionVariableCS)},
-        {"SleepConditionVariableSRW", reinterpret_cast<uint64_t>(&host_SleepConditionVariableSRW)},
-        {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
-        {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
-        {"WaitOnAddress", reinterpret_cast<uint64_t>(&host_WaitOnAddress)},
-        {"WakeByAddressSingle", reinterpret_cast<uint64_t>(&host_WakeByAddressSingle)},
-        {"WakeByAddressAll", reinterpret_cast<uint64_t>(&host_WakeByAddressAll)},
-        {"InitOnceExecuteOnce", reinterpret_cast<uint64_t>(&host_InitOnceExecuteOnce)},
-        {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
-        {"CreateEventW", reinterpret_cast<uint64_t>(&host_CreateEventW)},
-        {"CreateEventExW", reinterpret_cast<uint64_t>(&host_CreateEventExW)},
-        {"SetEvent", reinterpret_cast<uint64_t>(&host_SetEvent)},
-        {"ResetEvent", reinterpret_cast<uint64_t>(&host_ResetEvent)},
-        {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
-        {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
-        {"WaitForMultipleObjects", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjects)},
-        {"WaitForMultipleObjectsEx", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjectsEx)},
-        {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
-        {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
-        {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
-        {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
-        {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
-        {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
-        {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
-        {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
-        {"FlsAlloc", reinterpret_cast<uint64_t>(&host_FlsAlloc)},
-        {"FlsFree", reinterpret_cast<uint64_t>(&host_FlsFree)},
-        {"FlsGetValue", reinterpret_cast<uint64_t>(&host_FlsGetValue)},
-        {"FlsSetValue", reinterpret_cast<uint64_t>(&host_FlsSetValue)},
-        {"SuspendThread", reinterpret_cast<uint64_t>(&host_SuspendThread)},
-        {"ResumeThread", reinterpret_cast<uint64_t>(&host_ResumeThread)},
-        {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
-        {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
-        {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},
-        {"ResetWriteWatch", reinterpret_cast<uint64_t>(&host_ResetWriteWatch)},
-        {"SetProcessWorkingSetSize", reinterpret_cast<uint64_t>(&host_SetProcessWorkingSetSize)},
-        {"GetLargePageMinimum", reinterpret_cast<uint64_t>(&host_GetLargePageMinimum)},
-        {"RaiseException", reinterpret_cast<uint64_t>(&host_RaiseException)},
-        {"AddVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_AddVectoredExceptionHandler)},
-        {"RemoveVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_RemoveVectoredExceptionHandler)},
-        {"SetUnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_SetUnhandledExceptionFilter)},
-        {"UnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_UnhandledExceptionFilter)},
-        {"RaiseFailFastException", reinterpret_cast<uint64_t>(&host_RaiseFailFastException)},
-        // K4.2: register previously-unregistered Appendix B kernel32 functions.
-        {"GetStartupInfoW", reinterpret_cast<uint64_t>(&host_GetStartupInfoW)},
-        {"TerminateProcess", reinterpret_cast<uint64_t>(&host_TerminateProcess)},
-        {"FormatMessageW", reinterpret_cast<uint64_t>(&host_FormatMessageW)},
-        {"FormatMessageA", reinterpret_cast<uint64_t>(&host_FormatMessageA)},
-        {"GetStringTypeW", reinterpret_cast<uint64_t>(&host_GetStringTypeW)},
-        {"LCMapStringW", reinterpret_cast<uint64_t>(&host_LCMapStringW)},
-        {"CompareStringW", reinterpret_cast<uint64_t>(&host_CompareStringW)},
-        {"GetEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_GetEnvironmentStringsW)},
-        {"FreeEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_FreeEnvironmentStringsW)},
-        {"SetEnvironmentVariableW", reinterpret_cast<uint64_t>(&host_SetEnvironmentVariableW)},
-        {"GetCPInfo", reinterpret_cast<uint64_t>(&host_GetCPInfo)},
-        {"GetUserDefaultLCID", reinterpret_cast<uint64_t>(&host_GetUserDefaultLCID)},
-        {"GetSystemDefaultLangID", reinterpret_cast<uint64_t>(&host_GetSystemDefaultLangID)},
-        {"EnumSystemLocalesW", reinterpret_cast<uint64_t>(&host_EnumSystemLocalesW)},
-        {"IsValidLocale", reinterpret_cast<uint64_t>(&host_IsValidLocale)},
-        {"IsValidCodePage", reinterpret_cast<uint64_t>(&host_IsValidCodePage)},
-        {"GetProductInfo", reinterpret_cast<uint64_t>(&host_GetProductInfo)},
-        {"VerifyVersionInfoW", reinterpret_cast<uint64_t>(&host_VerifyVersionInfoW)},
-        {"GetFileInformationByHandle", reinterpret_cast<uint64_t>(&host_GetFileInformationByHandle)},
-        {"GetFinalPathNameByHandleW", reinterpret_cast<uint64_t>(&host_GetFinalPathNameByHandleW)},
-        {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
-    };
-    {
-        std::lock_guard<std::mutex> lock(hostModulesMutex());
-        hostModules().push_back(std::move(k32));
-    }
-    registerRegistryHostModule();
-    registerWindowHostModule();
-    registerUserHostModules();
-    registerExtraHostModules();
-    registerLocaleHostModule();
-#if defined(__ANDROID__)
-    registerAndroidHostModules();
-#endif
-    registerComHostModule();
-    registerNetHostModule();
-    registerSystemHostModule();
-    // ntdll.dll exports needed by guest CRT and system libraries.
-    {
-        HostModule ntdll;
-        ntdll.name = "ntdll.dll";
-        ntdll.exportsByName = {
-            {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
-            {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},
-            {"RtlVirtualUnwind", reinterpret_cast<uint64_t>(&host_RtlVirtualUnwind)},
-            {"RtlUnwindEx", reinterpret_cast<uint64_t>(&host_RtlUnwindEx)},
-            {"RtlAddFunctionTable", reinterpret_cast<uint64_t>(&host_RtlAddFunctionTable)},
-            {"RtlDeleteFunctionTable", reinterpret_cast<uint64_t>(&host_RtlDeleteFunctionTable)},
-            {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
-            {"RtlGetVersion", reinterpret_cast<uint64_t>(&host_RtlGetVersion)},
-            {"RtlInitUnicodeString", reinterpret_cast<uint64_t>(&host_RtlInitUnicodeString)},
-            {"RtlAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlAllocateHeap)},
-            {"RtlFreeHeap", reinterpret_cast<uint64_t>(&host_RtlFreeHeap)},
-            {"RtlReAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlReAllocateHeap)},
-            {"RtlSizeHeap", reinterpret_cast<uint64_t>(&host_RtlSizeHeap)},
-            {"RtlEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlEnterCriticalSection)},
-            {"RtlLeaveCriticalSection", reinterpret_cast<uint64_t>(&host_RtlLeaveCriticalSection)},
-            {"RtlTryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlTryEnterCriticalSection)},
-            {"RtlInitializeSListHead", reinterpret_cast<uint64_t>(&host_RtlInitializeSListHead)},
-            {"RtlInterlockedPushEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPushEntrySList)},
-            {"RtlInterlockedPopEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPopEntrySList)},
-            {"RtlFlushSList", reinterpret_cast<uint64_t>(&host_RtlFlushSList)},
-            {"NtQueryInformationProcess", reinterpret_cast<uint64_t>(&host_NtQueryInformationProcess)},
-            {"NtQueryInformationThread", reinterpret_cast<uint64_t>(&host_NtQueryInformationThread)},
-            {"NtQuerySystemInformation", reinterpret_cast<uint64_t>(&host_NtQuerySystemInformation)},
-            {"NtQueryVirtualMemory", reinterpret_cast<uint64_t>(&host_NtQueryVirtualMemory)},
-            {"NtDelayExecution", reinterpret_cast<uint64_t>(&host_NtDelayExecution)},
-            {"NtYieldExecution", reinterpret_cast<uint64_t>(&host_NtYieldExecution)},
-            {"NtContinue", reinterpret_cast<uint64_t>(&host_NtContinue)},
-            {"NtRaiseException", reinterpret_cast<uint64_t>(&host_NtRaiseException)},
-            {"NtTerminateProcess", reinterpret_cast<uint64_t>(&host_NtTerminateProcess)},
-            {"NtClose", reinterpret_cast<uint64_t>(&host_NtClose)},
-            {"NtWaitForSingleObject", reinterpret_cast<uint64_t>(&host_NtWaitForSingleObject)},
-            {"NtSetEvent", reinterpret_cast<uint64_t>(&host_NtSetEvent)},
-        };
-        std::lock_guard<std::mutex> lock(hostModulesMutex());
-        hostModules().push_back(std::move(ntdll));
-    }
-    // kernelbase.dll is an alias of kernel32 exports for guest modules that
-    // import from it directly.
-    {
-        HostModule kbase;
-        kbase.name = "kernelbase.dll";
-        std::lock_guard<std::mutex> lock(hostModulesMutex());
-        hostModules().push_back(std::move(kbase));
-    }
-    // Reject duplicate (DLL, name) entries: first registration wins.
-    {
-        std::lock_guard<std::mutex> lock(hostModulesMutex());
-        auto& mods = hostModules();
-        for (size_t i = 0; i < mods.size(); ++i) {
-            auto& mod = mods[i];
-            auto it = mod.exportsByName.begin();
-            while (it != mod.exportsByName.end()) {
-                bool duplicate = false;
-                for (size_t j = 0; j < i && !duplicate; ++j) {
-                    if (mods[j].name != mod.name) continue;
-                    if (mods[j].exportsByName.find(it->first) != mods[j].exportsByName.end()) {
-                        duplicate = true;
-                    }
-                }
-                if (duplicate) {
-                    fprintf(stderr, "ROTTR: duplicate export %s!%s skipped (first registration wins)\n",
-                            mod.name.c_str(), it->first.c_str());
-                    it = mod.exportsByName.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-        }
-    }
-    // Allocate guest call addresses for each host export so the IAT can
-    // point to them.
-    for (HostModule& mod : hostModules()) {
-        for (auto& kv : mod.exportsByName) {
-            uint64_t guestAddr = addHostCallProc(
-                reinterpret_cast<HostProc>(kv.second), mod.name, kv.first);
-            kv.second = guestAddr; // overwrite with guest call address
-        }
-        for (auto& kv : mod.exportsByOrdinal) {
-            uint64_t guestAddr = addHostCallProc(
-                reinterpret_cast<HostProc>(kv.second), mod.name,
-                "#" + std::to_string(kv.first));
-            kv.second = guestAddr;
-        }
-    }
-}
+
 // =====================================================================
 // ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
@@ -6906,3 +6594,317 @@ extern "C" uint64_t host_memset(uint64_t dst, uint64_t value, uint64_t count,
     return count;
 }
 }  // namespace rottr
+
+void registerHostModules() {
+    HostModule k32;
+    k32.name = "kernel32.dll";
+    k32.exportsByName = {
+        {"GetLastError", reinterpret_cast<uint64_t>(&host_GetLastError)},
+        {"SetLastError", reinterpret_cast<uint64_t>(&host_SetLastError)},
+        {"ExitProcess", reinterpret_cast<uint64_t>(&host_ExitProcess)},
+        {"GetTickCount", reinterpret_cast<uint64_t>(&host_GetTickCount)},
+        {"GetTickCount64", reinterpret_cast<uint64_t>(&host_GetTickCount64)},
+        {"GetNativeSystemInfo", reinterpret_cast<uint64_t>(&host_GetNativeSystemInfo)},
+        {"GetVersionExW", reinterpret_cast<uint64_t>(&host_GetVersionExW)},
+        {"GetACP", reinterpret_cast<uint64_t>(&host_GetACP)},
+        {"GetOEMCP", reinterpret_cast<uint64_t>(&host_GetOEMCP)},
+        {"QueryPerformanceCounter", reinterpret_cast<uint64_t>(&host_QueryPerformanceCounter)},
+        {"QueryPerformanceFrequency", reinterpret_cast<uint64_t>(&host_QueryPerformanceFrequency)},
+        {"Sleep", reinterpret_cast<uint64_t>(&host_Sleep)},
+        {"SleepEx", reinterpret_cast<uint64_t>(&host_SleepEx)},
+        {"QueueUserAPC", reinterpret_cast<uint64_t>(&host_QueueUserAPC)},
+        {"GetCurrentProcessId", reinterpret_cast<uint64_t>(&host_GetCurrentProcessId)},
+        {"GetCurrentThreadId", reinterpret_cast<uint64_t>(&host_GetCurrentThreadId)},
+        {"IsDebuggerPresent", reinterpret_cast<uint64_t>(&host_IsDebuggerPresent)},
+        {"MulDiv", reinterpret_cast<uint64_t>(&host_MulDiv)},
+        {"CreateThread", reinterpret_cast<uint64_t>(&host_CreateThread)},
+        {"CreateProcessA", reinterpret_cast<uint64_t>(&host_CreateProcessA)},
+        {"CreateProcessW", reinterpret_cast<uint64_t>(&host_CreateProcessW)},
+        {"CreateNamedPipeA", reinterpret_cast<uint64_t>(&host_CreateNamedPipeA)},
+        {"CreateNamedPipeW", reinterpret_cast<uint64_t>(&host_CreateNamedPipeW)},
+        {"CreateMailslotA", reinterpret_cast<uint64_t>(&host_CreateMailslotA)},
+        {"CreateMailslotW", reinterpret_cast<uint64_t>(&host_CreateMailslotW)},
+        {"ExitThread", reinterpret_cast<uint64_t>(&host_ExitThread)},
+        {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
+        {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
+        {"ConvertThreadToFiber", reinterpret_cast<uint64_t>(&host_ConvertThreadToFiber)},
+        {"CreateFiber", reinterpret_cast<uint64_t>(&host_CreateFiber)},
+        {"DeleteFiber", reinterpret_cast<uint64_t>(&host_DeleteFiber)},
+        {"GetFiberData", reinterpret_cast<uint64_t>(&host_GetFiberData)},
+        {"IsThreadAFiber", reinterpret_cast<uint64_t>(&host_IsThreadAFiber)},
+        {"SwitchToFiber", reinterpret_cast<uint64_t>(&host_SwitchToFiber)},
+        {"GetExitCodeThread", reinterpret_cast<uint64_t>(&host_GetExitCodeThread)},
+        {"GetExitCodeProcess", reinterpret_cast<uint64_t>(&host_GetExitCodeProcess)},
+        {"GetCommandLineA", reinterpret_cast<uint64_t>(&host_GetCommandLineA)},
+        {"GetCommandLineW", reinterpret_cast<uint64_t>(&host_GetCommandLineW)},
+        {"GetModuleFileNameA", reinterpret_cast<uint64_t>(&host_GetModuleFileNameA)},
+        {"GetModuleFileNameW", reinterpret_cast<uint64_t>(&host_GetModuleFileNameW)},
+        {"GetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryA)},
+        {"GetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_GetCurrentDirectoryW)},
+        {"SetCurrentDirectoryA", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryA)},
+        {"SetCurrentDirectoryW", reinterpret_cast<uint64_t>(&host_SetCurrentDirectoryW)},
+        {"GetModuleHandleA", reinterpret_cast<uint64_t>(&host_GetModuleHandleA)},
+        {"GetModuleHandleW", reinterpret_cast<uint64_t>(&host_GetModuleHandleW)},
+        {"GetProcAddress", reinterpret_cast<uint64_t>(&host_GetProcAddress)},
+        {"LoadLibraryA", reinterpret_cast<uint64_t>(&host_LoadLibraryA)},
+        {"LoadLibraryW", reinterpret_cast<uint64_t>(&host_LoadLibraryW)},
+        {"LoadLibraryExW", reinterpret_cast<uint64_t>(&host_LoadLibraryExW)},
+        {"LoadLibraryExA", reinterpret_cast<uint64_t>(&host_LoadLibraryExA)},
+        {"FreeLibrary", reinterpret_cast<uint64_t>(&host_FreeLibrary)},
+        {"GetModuleHandleExW", reinterpret_cast<uint64_t>(&host_GetModuleHandleExW)},
+        {"DisableThreadLibraryCalls", reinterpret_cast<uint64_t>(&host_DisableThreadLibraryCalls)},
+        {"AddDllDirectory", reinterpret_cast<uint64_t>(&host_AddDllDirectory)},
+        {"SetDllDirectoryW", reinterpret_cast<uint64_t>(&host_SetDllDirectoryW)},
+        {"SetDefaultDllDirectories", reinterpret_cast<uint64_t>(&host_SetDefaultDllDirectories)},
+        {"FindResourceA", reinterpret_cast<uint64_t>(&host_FindResourceA)},
+        {"FindResourceW", reinterpret_cast<uint64_t>(&host_FindResourceW)},
+        {"LoadResource", reinterpret_cast<uint64_t>(&host_LoadResource)},
+        {"LockResource", reinterpret_cast<uint64_t>(&host_LockResource)},
+        {"SizeofResource", reinterpret_cast<uint64_t>(&host_SizeofResource)},
+        {"LoadStringW", reinterpret_cast<uint64_t>(&host_LoadStringW)},
+        {"VirtualAlloc", reinterpret_cast<uint64_t>(&host_VirtualAlloc)},
+        {"VirtualFree", reinterpret_cast<uint64_t>(&host_VirtualFree)},
+        {"VirtualProtect", reinterpret_cast<uint64_t>(&host_VirtualProtect)},
+        {"VirtualQuery", reinterpret_cast<uint64_t>(&host_VirtualQuery)},
+        {"CreateFileA", reinterpret_cast<uint64_t>(&host_CreateFileA)},
+        {"CreateFileW", reinterpret_cast<uint64_t>(&host_CreateFileW)},
+        {"DeleteFileA", reinterpret_cast<uint64_t>(&host_DeleteFileA)},
+        {"DeleteFileW", reinterpret_cast<uint64_t>(&host_DeleteFileW)},
+        {"CreateDirectoryW", reinterpret_cast<uint64_t>(&host_CreateDirectoryW)},
+        {"RemoveDirectoryW", reinterpret_cast<uint64_t>(&host_RemoveDirectoryW)},
+        {"GetFileAttributesW", reinterpret_cast<uint64_t>(&host_GetFileAttributesW)},
+        {"GetFileAttributesA", reinterpret_cast<uint64_t>(&host_GetFileAttributesA)},
+        {"MultiByteToWideChar", reinterpret_cast<uint64_t>(&host_MultiByteToWideChar)},
+        {"WideCharToMultiByte", reinterpret_cast<uint64_t>(&host_WideCharToMultiByte)},
+        {"GetFileType", reinterpret_cast<uint64_t>(&host_GetFileType)},
+        {"GetFileSize", reinterpret_cast<uint64_t>(&host_GetFileSize)},
+        {"GetFileSizeEx", reinterpret_cast<uint64_t>(&host_GetFileSizeEx)},
+        {"ReadFile", reinterpret_cast<uint64_t>(&host_ReadFile)},
+        {"WriteFile", reinterpret_cast<uint64_t>(&host_WriteFile)},
+        {"FlushFileBuffers", reinterpret_cast<uint64_t>(&host_FlushFileBuffers)},
+        {"SetEndOfFile", reinterpret_cast<uint64_t>(&host_SetEndOfFile)},
+        {"CloseHandle", reinterpret_cast<uint64_t>(&host_CloseHandle)},
+        {"SetFilePointer", reinterpret_cast<uint64_t>(&host_SetFilePointer)},
+        {"SetFilePointerEx", reinterpret_cast<uint64_t>(&host_SetFilePointerEx)},
+        {"FindFirstFileA", reinterpret_cast<uint64_t>(&host_FindFirstFileA)},
+        {"FindNextFileA", reinterpret_cast<uint64_t>(&host_FindNextFileA)},
+        {"FindClose", reinterpret_cast<uint64_t>(&host_FindClose)},
+        {"MoveFileA", reinterpret_cast<uint64_t>(&host_MoveFileA)},
+        {"MoveFileW", reinterpret_cast<uint64_t>(&host_MoveFileW)},
+        {"CopyFileA", reinterpret_cast<uint64_t>(&host_CopyFileA)},
+        {"CopyFileW", reinterpret_cast<uint64_t>(&host_CopyFileW)},
+        {"GetTempPathA", reinterpret_cast<uint64_t>(&host_GetTempPathA)},
+        {"GetTempPathW", reinterpret_cast<uint64_t>(&host_GetTempPathW)},
+        {"CreatePipe", reinterpret_cast<uint64_t>(&host_CreatePipe)},
+        {"GetStdHandle", reinterpret_cast<uint64_t>(&host_GetStdHandle)},
+        {"SetStdHandle", reinterpret_cast<uint64_t>(&host_SetStdHandle)},
+        {"WriteConsoleA", reinterpret_cast<uint64_t>(&host_WriteConsoleA)},
+        {"WriteConsoleW", reinterpret_cast<uint64_t>(&host_WriteConsoleW)},
+        {"ReadConsoleA", reinterpret_cast<uint64_t>(&host_ReadConsoleA)},
+        {"ReadConsoleW", reinterpret_cast<uint64_t>(&host_ReadConsoleW)},
+        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
+        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
+        {"GetTempFileNameA", reinterpret_cast<uint64_t>(&host_GetTempFileNameA)},
+        {"GetTempFileNameW", reinterpret_cast<uint64_t>(&host_GetTempFileNameW)},
+        {"CreateIoCompletionPort", reinterpret_cast<uint64_t>(&host_CreateIoCompletionPort)},
+        {"GetQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_GetQueuedCompletionStatus)},
+        {"PostQueuedCompletionStatus", reinterpret_cast<uint64_t>(&host_PostQueuedCompletionStatus)},
+        {"CancelIo", reinterpret_cast<uint64_t>(&host_CancelIo)},
+        {"CancelIoEx", reinterpret_cast<uint64_t>(&host_CancelIoEx)},
+        {"GetOverlappedResult", reinterpret_cast<uint64_t>(&host_GetOverlappedResult)},
+        {"CreateFileMappingA", reinterpret_cast<uint64_t>(&host_CreateFileMappingA)},
+        {"CreateFileMappingW", reinterpret_cast<uint64_t>(&host_CreateFileMappingW)},
+        {"OpenFileMappingW", reinterpret_cast<uint64_t>(&host_OpenFileMappingW)},
+        {"MapViewOfFile", reinterpret_cast<uint64_t>(&host_MapViewOfFile)},
+        {"MapViewOfFileEx", reinterpret_cast<uint64_t>(&host_MapViewOfFileEx)},
+        {"FlushViewOfFile", reinterpret_cast<uint64_t>(&host_FlushViewOfFile)},
+        {"UnmapViewOfFile", reinterpret_cast<uint64_t>(&host_UnmapViewOfFile)},
+        {"HeapAlloc", reinterpret_cast<uint64_t>(&host_HeapAlloc)},
+        {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
+        {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
+        {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
+        {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
+        {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},
+        {"AcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_AcquireSRWLockShared)},
+        {"TryAcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockExclusive)},
+        {"TryAcquireSRWLockShared", reinterpret_cast<uint64_t>(&host_TryAcquireSRWLockShared)},
+        {"ReleaseSRWLockExclusive", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockExclusive)},
+        {"ReleaseSRWLockShared", reinterpret_cast<uint64_t>(&host_ReleaseSRWLockShared)},
+        {"InitializeCriticalSection", reinterpret_cast<uint64_t>(&host_InitializeCriticalSection)},
+        {"InitializeCriticalSectionAndSpinCount", reinterpret_cast<uint64_t>(&host_InitializeCriticalSectionAndSpinCount)},
+        {"EnterCriticalSection", reinterpret_cast<uint64_t>(&host_EnterCriticalSection)},
+        {"TryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_TryEnterCriticalSection)},
+        {"LeaveCriticalSection", reinterpret_cast<uint64_t>(&host_LeaveCriticalSection)},
+        {"DeleteCriticalSection", reinterpret_cast<uint64_t>(&host_DeleteCriticalSection)},
+        {"InitializeConditionVariable", reinterpret_cast<uint64_t>(&host_InitializeConditionVariable)},
+        {"SleepConditionVariableCS", reinterpret_cast<uint64_t>(&host_SleepConditionVariableCS)},
+        {"SleepConditionVariableSRW", reinterpret_cast<uint64_t>(&host_SleepConditionVariableSRW)},
+        {"WakeConditionVariable", reinterpret_cast<uint64_t>(&host_WakeConditionVariable)},
+        {"WakeAllConditionVariable", reinterpret_cast<uint64_t>(&host_WakeAllConditionVariable)},
+        {"WaitOnAddress", reinterpret_cast<uint64_t>(&host_WaitOnAddress)},
+        {"WakeByAddressSingle", reinterpret_cast<uint64_t>(&host_WakeByAddressSingle)},
+        {"WakeByAddressAll", reinterpret_cast<uint64_t>(&host_WakeByAddressAll)},
+        {"InitOnceExecuteOnce", reinterpret_cast<uint64_t>(&host_InitOnceExecuteOnce)},
+        {"CreateEventA", reinterpret_cast<uint64_t>(&host_CreateEventA)},
+        {"CreateEventW", reinterpret_cast<uint64_t>(&host_CreateEventW)},
+        {"CreateEventExW", reinterpret_cast<uint64_t>(&host_CreateEventExW)},
+        {"SetEvent", reinterpret_cast<uint64_t>(&host_SetEvent)},
+        {"ResetEvent", reinterpret_cast<uint64_t>(&host_ResetEvent)},
+        {"WaitForSingleObject", reinterpret_cast<uint64_t>(&host_WaitForSingleObject)},
+        {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
+        {"WaitForMultipleObjects", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjects)},
+        {"WaitForMultipleObjectsEx", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjectsEx)},
+        {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
+        {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
+        {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
+        {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
+        {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
+        {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
+        {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
+        {"TlsFree", reinterpret_cast<uint64_t>(&host_TlsFree)},
+        {"FlsAlloc", reinterpret_cast<uint64_t>(&host_FlsAlloc)},
+        {"FlsFree", reinterpret_cast<uint64_t>(&host_FlsFree)},
+        {"FlsGetValue", reinterpret_cast<uint64_t>(&host_FlsGetValue)},
+        {"FlsSetValue", reinterpret_cast<uint64_t>(&host_FlsSetValue)},
+        {"SuspendThread", reinterpret_cast<uint64_t>(&host_SuspendThread)},
+        {"ResumeThread", reinterpret_cast<uint64_t>(&host_ResumeThread)},
+        {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
+        {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
+        {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},
+        {"ResetWriteWatch", reinterpret_cast<uint64_t>(&host_ResetWriteWatch)},
+        {"SetProcessWorkingSetSize", reinterpret_cast<uint64_t>(&host_SetProcessWorkingSetSize)},
+        {"GetLargePageMinimum", reinterpret_cast<uint64_t>(&host_GetLargePageMinimum)},
+        {"RaiseException", reinterpret_cast<uint64_t>(&host_RaiseException)},
+        {"AddVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_AddVectoredExceptionHandler)},
+        {"RemoveVectoredExceptionHandler", reinterpret_cast<uint64_t>(&host_RemoveVectoredExceptionHandler)},
+        {"SetUnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_SetUnhandledExceptionFilter)},
+        {"UnhandledExceptionFilter", reinterpret_cast<uint64_t>(&host_UnhandledExceptionFilter)},
+        {"RaiseFailFastException", reinterpret_cast<uint64_t>(&host_RaiseFailFastException)},
+        // K4.2: register previously-unregistered Appendix B kernel32 functions.
+        {"GetStartupInfoW", reinterpret_cast<uint64_t>(&host_GetStartupInfoW)},
+        {"TerminateProcess", reinterpret_cast<uint64_t>(&host_TerminateProcess)},
+        {"FormatMessageW", reinterpret_cast<uint64_t>(&host_FormatMessageW)},
+        {"FormatMessageA", reinterpret_cast<uint64_t>(&host_FormatMessageA)},
+        {"GetStringTypeW", reinterpret_cast<uint64_t>(&host_GetStringTypeW)},
+        {"LCMapStringW", reinterpret_cast<uint64_t>(&host_LCMapStringW)},
+        {"CompareStringW", reinterpret_cast<uint64_t>(&host_CompareStringW)},
+        {"GetEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_GetEnvironmentStringsW)},
+        {"FreeEnvironmentStringsW", reinterpret_cast<uint64_t>(&host_FreeEnvironmentStringsW)},
+        {"SetEnvironmentVariableW", reinterpret_cast<uint64_t>(&host_SetEnvironmentVariableW)},
+        {"GetCPInfo", reinterpret_cast<uint64_t>(&host_GetCPInfo)},
+        {"GetUserDefaultLCID", reinterpret_cast<uint64_t>(&host_GetUserDefaultLCID)},
+        {"GetSystemDefaultLangID", reinterpret_cast<uint64_t>(&host_GetSystemDefaultLangID)},
+        {"EnumSystemLocalesW", reinterpret_cast<uint64_t>(&host_EnumSystemLocalesW)},
+        {"IsValidLocale", reinterpret_cast<uint64_t>(&host_IsValidLocale)},
+        {"IsValidCodePage", reinterpret_cast<uint64_t>(&host_IsValidCodePage)},
+        {"GetProductInfo", reinterpret_cast<uint64_t>(&host_GetProductInfo)},
+        {"VerifyVersionInfoW", reinterpret_cast<uint64_t>(&host_VerifyVersionInfoW)},
+        {"GetFileInformationByHandle", reinterpret_cast<uint64_t>(&host_GetFileInformationByHandle)},
+        {"GetFinalPathNameByHandleW", reinterpret_cast<uint64_t>(&host_GetFinalPathNameByHandleW)},
+        {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
+    };
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(k32));
+    }
+    registerRegistryHostModule();
+    registerWindowHostModule();
+    registerUserHostModules();
+    registerExtraHostModules();
+    registerLocaleHostModule();
+#if defined(__ANDROID__)
+    registerAndroidHostModules();
+#endif
+    registerComHostModule();
+    registerNetHostModule();
+    registerSystemHostModule();
+    // ntdll.dll exports needed by guest CRT and system libraries.
+    {
+        HostModule ntdll;
+        ntdll.name = "ntdll.dll";
+        ntdll.exportsByName = {
+            {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
+            {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},
+            {"RtlVirtualUnwind", reinterpret_cast<uint64_t>(&host_RtlVirtualUnwind)},
+            {"RtlUnwindEx", reinterpret_cast<uint64_t>(&host_RtlUnwindEx)},
+            {"RtlAddFunctionTable", reinterpret_cast<uint64_t>(&host_RtlAddFunctionTable)},
+            {"RtlDeleteFunctionTable", reinterpret_cast<uint64_t>(&host_RtlDeleteFunctionTable)},
+            {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
+            {"RtlGetVersion", reinterpret_cast<uint64_t>(&host_RtlGetVersion)},
+            {"RtlInitUnicodeString", reinterpret_cast<uint64_t>(&host_RtlInitUnicodeString)},
+            {"RtlAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlAllocateHeap)},
+            {"RtlFreeHeap", reinterpret_cast<uint64_t>(&host_RtlFreeHeap)},
+            {"RtlReAllocateHeap", reinterpret_cast<uint64_t>(&host_RtlReAllocateHeap)},
+            {"RtlSizeHeap", reinterpret_cast<uint64_t>(&host_RtlSizeHeap)},
+            {"RtlEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlEnterCriticalSection)},
+            {"RtlLeaveCriticalSection", reinterpret_cast<uint64_t>(&host_RtlLeaveCriticalSection)},
+            {"RtlTryEnterCriticalSection", reinterpret_cast<uint64_t>(&host_RtlTryEnterCriticalSection)},
+            {"RtlInitializeSListHead", reinterpret_cast<uint64_t>(&host_RtlInitializeSListHead)},
+            {"RtlInterlockedPushEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPushEntrySList)},
+            {"RtlInterlockedPopEntrySList", reinterpret_cast<uint64_t>(&host_RtlInterlockedPopEntrySList)},
+            {"RtlFlushSList", reinterpret_cast<uint64_t>(&host_RtlFlushSList)},
+            {"NtQueryInformationProcess", reinterpret_cast<uint64_t>(&host_NtQueryInformationProcess)},
+            {"NtQueryInformationThread", reinterpret_cast<uint64_t>(&host_NtQueryInformationThread)},
+            {"NtQuerySystemInformation", reinterpret_cast<uint64_t>(&host_NtQuerySystemInformation)},
+            {"NtQueryVirtualMemory", reinterpret_cast<uint64_t>(&host_NtQueryVirtualMemory)},
+            {"NtDelayExecution", reinterpret_cast<uint64_t>(&host_NtDelayExecution)},
+            {"NtYieldExecution", reinterpret_cast<uint64_t>(&host_NtYieldExecution)},
+            {"NtContinue", reinterpret_cast<uint64_t>(&host_NtContinue)},
+            {"NtRaiseException", reinterpret_cast<uint64_t>(&host_NtRaiseException)},
+            {"NtTerminateProcess", reinterpret_cast<uint64_t>(&host_NtTerminateProcess)},
+            {"NtClose", reinterpret_cast<uint64_t>(&host_NtClose)},
+            {"NtWaitForSingleObject", reinterpret_cast<uint64_t>(&host_NtWaitForSingleObject)},
+            {"NtSetEvent", reinterpret_cast<uint64_t>(&host_NtSetEvent)},
+        };
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(ntdll));
+    }
+    // kernelbase.dll is an alias of kernel32 exports for guest modules that
+    // import from it directly.
+    {
+        HostModule kbase;
+        kbase.name = "kernelbase.dll";
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        hostModules().push_back(std::move(kbase));
+    }
+    // Reject duplicate (DLL, name) entries: first registration wins.
+    {
+        std::lock_guard<std::mutex> lock(hostModulesMutex());
+        auto& mods = hostModules();
+        for (size_t i = 0; i < mods.size(); ++i) {
+            auto& mod = mods[i];
+            auto it = mod.exportsByName.begin();
+            while (it != mod.exportsByName.end()) {
+                bool duplicate = false;
+                for (size_t j = 0; j < i && !duplicate; ++j) {
+                    if (mods[j].name != mod.name) continue;
+                    if (mods[j].exportsByName.find(it->first) != mods[j].exportsByName.end()) {
+                        duplicate = true;
+                    }
+                }
+                if (duplicate) {
+                    fprintf(stderr, "ROTTR: duplicate export %s!%s skipped (first registration wins)\n",
+                            mod.name.c_str(), it->first.c_str());
+                    it = mod.exportsByName.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+    // Allocate guest call addresses for each host export so the IAT can
+    // point to them.
+    for (HostModule& mod : hostModules()) {
+        for (auto& kv : mod.exportsByName) {
+            uint64_t guestAddr = addHostCallProc(
+                reinterpret_cast<HostProc>(kv.second), mod.name, kv.first);
+            kv.second = guestAddr; // overwrite with guest call address
+        }
+        for (auto& kv : mod.exportsByOrdinal) {
+            uint64_t guestAddr = addHostCallProc(
+                reinterpret_cast<HostProc>(kv.second), mod.name,
+                "#" + std::to_string(kv.first));
+            kv.second = guestAddr;
+        }
+    }
+}
