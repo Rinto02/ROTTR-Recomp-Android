@@ -1,5 +1,6 @@
 #include "rottr/import_report.h"
 
+#include "rottr/pe_loader.h"
 #include "rottr/x64_bridge.h"
 
 #include <algorithm>
@@ -211,16 +212,23 @@ bool isTested(const std::string& module, const std::string& name) {
 
 bool isHostExportImplemented(const std::string& module, const std::string& name,
                              uint16_t ordinal, bool byOrdinal) {
-    const std::string wanted = lower(module);
+    // An import goes through the same API-set mapping the loader uses, so
+    // api-ms-win-core-file-l1-1-0.dll!CreateFileW counts as kernel32 coverage.
+    std::vector<std::string> candidates{lower(module)};
+    const std::string mapped = resolveApiSetModuleName(candidates.front());
+    if (!mapped.empty()) candidates.push_back(lower(mapped));
     std::lock_guard<std::mutex> lock(hostModulesMutex());
-    for (const HostModule& host : hostModules()) {
-        if (host.name != wanted) continue;
-        if (byOrdinal) {
-            if (host.exportsByOrdinal.find(ordinal) != host.exportsByOrdinal.end())
-                return true;
-        } else if (!name.empty()) {
-            if (host.exportsByName.find(name) != host.exportsByName.end())
-                return true;
+    for (const std::string& wanted : candidates) {
+        for (const HostModule& host : hostModules()) {
+            if (host.name != wanted) continue;
+            if (byOrdinal) {
+                if (host.exportsByOrdinal.find(ordinal) !=
+                    host.exportsByOrdinal.end())
+                    return true;
+            } else if (!name.empty()) {
+                if (host.exportsByName.find(name) != host.exportsByName.end())
+                    return true;
+            }
         }
     }
     return false;

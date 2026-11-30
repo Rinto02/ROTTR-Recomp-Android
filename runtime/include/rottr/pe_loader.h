@@ -211,6 +211,11 @@ private:
 
 // Loads DLLs from the user's own game folder. The opener is supplied by the
 // application; nothing is read from the network or from bundled game data.
+// Maps an api-ms-win-* / ext-ms-win-* contract name to the implementing
+// system module (for example api-ms-win-core-file -> kernel32.dll). Returns an
+// empty string for unknown contracts.
+std::string resolveApiSetModuleName(const std::string& name);
+
 class PeModuleRegistry {
 public:
     explicit PeModuleRegistry(rottr_guest_mem* memory) : memory_(memory) {}

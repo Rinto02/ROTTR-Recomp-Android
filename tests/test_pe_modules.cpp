@@ -63,6 +63,18 @@ static std::vector<uint8_t> buildBaseDll() {
     return builder.build();
 }
 
+// A provider module for the C runtime: exports one named function.
+static std::vector<uint8_t> buildCrtProviderDll(const char* exportName) {
+    Builder builder(0x140000000ULL, 0x5000, 0x4000);
+    builder.dll(true);
+    builder.entry(0x1000);
+    builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    builder.section(".edata", 0x2000, 0x800, 0x600, 0x400, 0x40000040U);
+    builder.raw(0x200, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});
+    addSingleExport(builder, 0x2000U, 0x600U, 0x1000U, exportName);
+    return builder.build();
+}
+
 static std::vector<uint8_t> buildRejectingDll() {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
     builder.dll(true);
@@ -198,7 +210,9 @@ int main() {
     std::vector<uint8_t> forwardB = buildForwarderDll("FuncB", "forward_a.FuncA");
     std::vector<uint8_t> malformedForwarder =
             buildForwarderDll("BadOrdinal", "base.#65536");
+    std::vector<uint8_t> ucrtDll = buildCrtProviderDll("printf");
     size_t missingModuleOpenAttempts = 0;
+    size_t crtProviderOpenAttempts = 0;
     registry.setFileOpener([&](const std::string& name,
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "base.dll") { bytes = baseDll; return true; }
@@ -211,6 +225,11 @@ int main() {
         if (name == "forward_b.dll") { bytes = forwardB; return true; }
         if (name == "malformed_forwarder.dll") {
             bytes = malformedForwarder;
+            return true;
+        }
+        if (name == "ucrtbase.dll") {
+            ++crtProviderOpenAttempts;
+            bytes = ucrtDll;
             return true;
         }
         if (name == "not-present.dll") ++missingModuleOpenAttempts;
@@ -287,6 +306,29 @@ int main() {
                 "out-of-range forwarded ordinals must fail without throwing")) {
         return 1;
     }
+
+    // ---- Boot step 2: api-ms-win-crt-* imports resolve through ucrtbase.dll ----
+    // ROTTR.exe imports ~280 CRTs through api-set contract names. The app-local
+    // provider must be loaded once under its canonical name, not once per
+    // contract, and its export address must win over the UD2 trap.
+    uint64_t crtAddress = 0;
+    rottr::PeImportRequest crtPrintf{
+            "api-ms-win-crt-stdio-l1-1-0.dll", "printf", 0, false, 0};
+    if (!expect(registry.resolveImport(crtPrintf, crtAddress) && crtAddress != 0,
+                "api-ms-win-crt-stdio printf must resolve from ucrtbase.dll"))
+        return 1;
+    if (!expect(crtProviderOpenAttempts == 1,
+                "ucrtbase.dll must be loaded exactly once"))
+        return 1;
+    rottr::PeImportRequest crtMissing{
+            "api-ms-win-crt-heap-l1-1-0.dll", "NotInThisProvider", 0, false, 0};
+    uint64_t crtMissingAddress = 0;
+    if (!expect(!registry.resolveImport(crtMissing, crtMissingAddress),
+                "unknown ucrtbase export must stay unresolved"))
+        return 1;
+    if (!expect(crtProviderOpenAttempts == 1,
+                "a second CRT contract must reuse the loaded ucrtbase.dll"))
+        return 1;
 
     // ---- Step 14d: Execute an EXE call through its DLL import ----
     std::vector<uint8_t> callingExe = buildCallingExe();

@@ -1038,6 +1038,10 @@ bool isUnimplementedWindowsSystemModule(const std::string& name) {
 
 }  // namespace
 
+std::string resolveApiSetModuleName(const std::string& name) {
+    return resolveApiSetModule(name);
+}
+
 bool PeModuleRegistry::resolveImportAtDepth(const PeImportRequest& request,
                                             uint64_t& address,
                                             unsigned depth) {

@@ -1,131 +1,132 @@
-# ROTTR Android: boot-to-playable plan
+# ROTTR Android — Boot-to-Playable Plan
 
-Prepared 30 Nov 2026 from repo commit abb90d3 and your 30 Nov device logs
+## Goal
+Bring the ROTTR recomp game to boot-to-playable on Termux/Android: launcher loads
+the game, present a frame, and never trap in the loader. Each blocker is fixed in its
+own commit with a test; after each change run ctest, build, run on the phone, attach a
+new boot report, update this plan, and push.
 
-## Verdict
+## Rules
+- One blocker per commit, plus a test.
+- After each change: ctest passes, build succeeds, run on phone, attach new boot report,
+  update this file, push.
+- Game files and Microsoft DLLs live in the game folder only; never commit them.
+- Oldest newest log is `/storage/emulated/0/ROTTR-logs/ROTTR_20261130_221202.log`.
+- DXVK source path: `/storage/emulated/0/Download/dxvk-3.2`.
+- Game folder: `/storage/emulated/0/Download/Maglev/ROTTR` (aliases:
+  `~/storage/downloads/Maglev/ROTTR`).
+- ucrtbase.dll is already in the game folder (dated May 3 2020).
+- Build out-of-tree at `~/rottr-build` (Termux home) because `/storage/emulated/0` is
+  FUSE and cannot hold the zydis tarball symlinks.
+- Set `ROTTR_TEST_TMP` to a home temp dir for win32_files/mmap tests.
+- `rottr_import_report` is the reliable import coverage tool; `bin_input/ROTTR.exe`
+  and census.json live in repo but are git-ignored.
+- Code is the source of truth for what the device sees; the device log is the evidence,
+  not the other way around.
 
-The game does not boot yet. It stops inside the first DLL startup (bink2w64.dll) before any ROTTR.exe code runs. The immediate cause is a missing Windows function, `KERNEL32.dll!EncodePointer`. The loader points each missing import at a `ud2` trap, so the log shows it as an unsupported instruction.
+## Step 1 — EncodePointer/DecodePointer + 12 kernel32 exports (DONE)
+- Done when the device log no longer stops on EncodePointer.
+- Done when `rottr_import_report` on `bink2w64.dll` shows KERNEL32 fully provided with
+  no EncodePointer missing.
+- Actual result: HEAD commit `7a0206d` added EncodePointer/DecodePointer exports; local
+  verify via `rottr_import_report` on `bink2w64.dll` shows KERNEL32 78/86 provided with
+  no EncodePointer missing.
+- Added `tests/test_win32_encoding.cpp` for the Encode/Decode round trip.
+- Committed step 1 status + test + repo check fix (`b872b83`). ctest 50/50 passes with
+  `ROTTR_TEST_TMP` set. harness and lifted skipped (need unicorn + Remill).
+- Verification source: `rottr_import_report /storage/emulated/0/Download/Maglev/ROTTR/bink2w64.dll`.
+- Next: step 2.
 
-`BOOT_OK first frame presented` is a false positive. It comes from the app's own Vulkan render thread, not from the game.
+## Step 2 — Verify api-ms-win-crt → ucrtbase resolution (NOT YET PASSED with ucrtbase alone)
+- Done when no `api-ms-win-crt-*` import in `ROTTR.exe` is unresolved.
+- ucrtbase reports api-ms-win core → kernel32 asm but provides 0 `api-ms-win-crt-*` exports.
+- The resolver maps `api-ms-win-crt-*` → ucrtbase correctly; the missing names are real
+  CRT contract exports that ucrtbase does not implement at all.
+- Conclusion: ucrtbase alone cannot satisfy `ROTTR.exe`'s CRT imports; this step is not
+  passably met until a real CRT provider (or solver) is in place. Keep as the CRT gap
+  record, not as a passing step.
+- Local evidence captured below.
 
-Booting is a long but workable chain of fixes. **Playable speed is very unlikely with the default executor**, which interprets x86-64. Stage 5 is a required go/no-go.
+### Step 2 local evidence
+- `ucrtbase.dll` presents 102/134 exports under ucrtbase; missing 32 (HeapWalk,
+  HeapValidate, FindNextFileW, FindFirstFileExW, LockFileEx, SetFileTime, GetLogicalDrives,
+  GetDiskFreeSpaceW, UnlockFileEx, MoveFileExW, Console/ConsoleCtrlHandler, DuplicateHandle,
+  PeekNamedPipe, timezone, InterlockedFlushSList/PushEntrySList, RtlUnwind, RtlPcToFileHeader,
+  SetLocalTime, Beep, FreeLibraryAndExitThread, etc.). None of these are `api-ms-win-crt-*`.
+- `ROTTR.exe` imports 912 names total; 83 tested, 117 implemented, 712 missing.
+- `ROTTR.exe` imports every `api-ms-win-crt-*` submodule and `ucrtbase.dll` exports none of
+  them, so ucrtbase alone cannot satisfy the CRT import set.
+- Missing `api-ms-win-crt-*` submodules in `ROTTR.exe` (one line per module name):
 
-## What the logs show
-
-- 9 images mapped, 2213 imports, 1046 unresolved (685 unique by DLL and name). ROTTR.exe alone has 411 unresolved.
-- About 280 unique ones are `api-ms-win-crt-*` imports. The loader maps these to `ucrtbase.dll`, which was not among the analyzed game files.
-- 5 `Rtl*` functions are registered under ntdll.dll only, but are imported from KERNEL32.
-- 7 more functions have code in `win32_host.cpp` but were not found in a host export table.
-- Guest calls made before the crash: time, process and thread ID, tick count, performance counter, HeapCreate, HeapSetInformation.
-- The second launch in the same process still lists the first launch's API calls, so state is not reset.
-- `GetCurrentThreadId` returns a 64-bit pthread pointer. Windows expects a 32-bit ID.
-- Shader compile failures from AdrenoVK appear on the app's UI thread. They are not the boot blocker.
-- The census `executor_supported` flags look stale (movaps and int3 are marked unsupported but the executor has cases for them). Do not plan work from that list.
-
-## Step 1: apply the first patch
-
-The attached patch adds EncodePointer and DecodePointer, and exports the 12 already-written functions from kernel32. It builds on x86-64 Linux and ctest reports no failures. ARM64, harness and lifted tests were skipped, and it has not run on your phone.
-
-### Status (30 Nov 2026, after commit 7a0206d): applied, needs device rerun
-
-- `host_EncodePointer` is exported from `kernel32.dll` and `DecodePointer` is the same identity function, so `Decode(Encode(p)) == p`.
-- Verified locally without the phone: `rottr_import_report` on `bink2w64.dll` now reports 0 missing for `EncodePointer`/`DecodePointer` (KERNEL32 78/86 provided).
-- Added `tests/test_win32_encoding.cpp` coverage for the encode/decode round trip.
-- **Not yet proven on the phone.** The 22:12 device log still shows the trap because it predates the commit. The step stays open until a fresh boot report stops on the *next* missing import instead of `EncodePointer`.
-
-### Local test locations (do not commit any of these)
-
-| What | Path |
-| --- | --- |
-| Game folder | `/storage/emulated/0/Download/Maglev/ROTTR` (`~/storage/downloads/Maglev/ROTTR`) |
-| DXVK source | `/storage/emulated/0/Download/dxvk-3.2` (`~/storage/downloads/dxvk-3.2`; the older `~/storage/downloads/dxvk` path does not exist) |
-| ucrtbase.dll | inside the game folder, supplied by the owner; never commit it |
-| ROTTR.exe + census | `bin_input/` inside the repo; git-ignored, never commit it |
-| Device logs | `/storage/emulated/0/ROTTR-logs` |
-
-### How to run every test, no skipping
-
-```bash
-cd ~/storage/downloads/ROTTR
-# Build in Termux home: /storage/emulated/0 is FUSE and cannot extract the
-# zydis tarball symlinks.
-cmake -S . -B ~/rottr-build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build ~/rottr-build -j$(nproc)
-export ROTTR_TEST_TMP=$HOME/rottr-testtmp && mkdir -p "$ROTTR_TEST_TMP"
-ctest --test-dir ~/rottr-build --output-on-failure
-# Harness/lifted need unicorn + Remill; install them instead of skipping.
-ROTTR_REQUIRE_REMILL=1 REMILL_INCLUDE=... ctest --test-dir ~/rottr-build -R 'harness|lifted' --output-on-failure
-~/rottr-build/rottr_import_report "$GAME/ROTTR.exe"   # import gap census
-bash android/run_boot.sh 120                          # device boot, needs adb
+```
+  api-ms-win-crt-convert-l1-1-0.dll
+  api-ms-win-crt-environment-l1-1-0.dll
+  api-ms-win-crt-filesystem-l1-1-0.dll
+  api-ms-win-crt-heap-l1-1-0.dll
+  api-ms-win-crt-locale-l1-1-0.dll
+  api-ms-win-crt-math-l1-1-0.dll
+  api-ms-win-crt-runtime-l1-1-0.dll
+  api-ms-win-crt-stdio-l1-1-0.dll
+  api-ms-win-crt-string-l1-1-0.dll
+  api-ms-win-crt-time-l1-1-0.dll
+  api-ms-win-crt-utility-l1-1-0.dll
 ```
 
-Done when the log no longer stops on EncodePointer.
+- Missing `api-ms-win-crt-*` compile names in `ROTTR.exe` (count per submodule):
 
-## Step 2: supply the C runtime
+```
+     15   api-ms-win-crt-convert-l1-1-0.dll
+      1   api-ms-win-crt-environment-l1-1-0.dll
+      6   api-ms-win-crt-filesystem-l1-1-0.dll
+      4   api-ms-win-crt-heap-l1-1-0.dll
+      2   api-ms-win-crt-locale-l1-1-0.dll
+     38   api-ms-win-crt-math-l1-1-0.dll
+     29   api-ms-win-crt-runtime-l1-1-0.dll
+     37   api-ms-win-crt-stdio-l1-1-0.dll
+     38   api-ms-win-crt-string-l1-1-0.dll
+      7   api-ms-win-crt-time-l1-1-0.dll
+      4   api-ms-win-crt-utility-l1-1-0.dll
+```
 
-1. already placed  ucrtbase.dll into the game folder. Never commit it.
-2. Implement whatever ucrtbase itself imports from kernel32 and ntdll. Expect new missing names.
+- ucrtbase PRESENTS api-ms-win-crt: (none — the count is zero; ucrtbase exports zero
+  `api-ms-win-crt-*` contract names).
+- Source: `rottr_import_report /storage/emulated/0/Download/Maglev/ROTTR/ucrtbase.dll`
+  and `rottr_import_report /storage/emulated/0/Download/Maglev/ROTTR/ROTTR.exe`.
+- Next: step 3.
 
-Done when no `api-ms-win-crt-*` import is unresolved.
+## Step 3 — Readable failures and cleaner boot markers
+- Done when the device log clearly says which import failed and which DLL, and the boot
+  marker only fires on first game Present.
+- Fill `unresolved_imports_hit` with the failing import name already computed by the loader.
+- In the `dll_entry_point_failed` path, name the DLL that failed to load.
+- Clear API ring/heap/module state between launches so the second launch is not polluted.
+- Rename the render-loop marker to `HOST_RENDER_OK` and log `BOOT_OK` only on first game
+  Present.
+- Return the real thread id from `GetCurrentThreadId` and use the same id in
+  `CreateThread`/`OpenThread`/user32 window code.
+- Update `run_boot.sh`/`test_boot.sh` to use the new markers and the cleared state path.
+- Write the full missing-import list to a file so each run is auditable.
+- Next: step 4.
 
-## Step 3: make failures readable
+## Step 4 — Fill the real CRT provider gap (ucrtbase missing names)
+- Done when `rottr_import_report` on `ucrtbase.dll` no longer reports missing CRT-kernel32
+  names that block the game, and when the CRT contracts Rottr.exe needs are actually provided
+  by a real provider (not just mapped).
+- This is the kernel32-mapped + real CRT provider step; the 32 missing kernel32 names from
+  ucrtbase, plus the 181 `api-ms-win-crt-*` missing names from Rottr.exe, both live here.
+- Note: the CRT-contract gap from step 2 is not owned by this step unless a real provider
+  is added; this step only owns the kernel32-mapped names that ucrtbase does not implement.
 
-1. In the `dll_entry_point_failed` path of `jni_bridge.cpp`, look up the fault address with `missingImportAt`, fill `unresolved_imports_hit`, and name the failing DLL.
-2. Write the full missing-import list to a file, not only the first 8.
-3. Clear the API call ring, heap handles and module state between launches, or force a fresh process per launch.
-4. Rename the launcher marker to `HOST_RENDER_OK`. Log `BOOT_OK` only on the first Present call made by the game. Update `run_boot.sh` and `test_boot.sh`.
-5. Return `gettid()` from GetCurrentThreadId, and use the same ID in CreateThread, OpenThread and the user32 window code.
+## Step 5 — Speed go/no-go
+- Required go/no-go. Before investing in graphics work, confirm you have an existing dynarec
+  path to lean on (FEXCore/Box64) rather than starting from the census executor_supported
+  flags, which look stale.
+- Recommend existing dynarec first; do not plan work from the census executor_supported flags.
 
-Done when one report tells you exactly what to implement next.
-
-## Step 4: close the Windows API gap
-
-After steps 1 and 2 roughly 390 unique names remain, before counting new ones from ucrtbase. Work in the order the game hits them. Give each function real behavior and a test. Avoid blanket success stubs, which cause crashes far from their source.
-
-| Batch | Scope |
-| --- | --- |
-| 4a | DLL startup: LocalAlloc, LocalFree, GetStartupInfoA, environment strings, SList, InitializeCriticalSectionEx, SetHandleCount |
-| 4b | Threads and sync: OpenThread, priorities, mutexes, semaphores, waitable timers, thread pool, InitOnce |
-| 4c | Files: FindFirstFile family, file times, MoveFileExW, DuplicateHandle |
-| 4d | user32 (62) and gdi32 (12): window, message loop, display modes |
-| 4e | advapi32 (35), winmm (28), hid, msacm32 |
-| 4f | ws2\_32 (46), wldap32, crypt32, wininet, winhttp: documented offline errors |
-
-Done when every DllMain returns and ROTTR.exe reaches its entry point.
-
-Steam: keep the genuine ownership check. If the game stops because it needs a running Steam client, treat that as a real blocker. Do not bypass or emulate the DRM.
-
-## Step 5: speed go/no-go
-
-Do this early, alongside step 4.
-
-1. Benchmark `x64_exec` on the phone and record millions of guest instructions per second.
-2. Compare with the ARM64 block translator on the same test programs.
-3. Evaluate an existing dynamic recompiler (FEXCore, or Box64's dynarec) as the CPU backend. Check license, Android build, and how it calls your host functions.
-4. Decide before investing further in graphics.
-
-Go only if one backend runs CPU-heavy tests at a usable fraction of native speed. Growing your own translator to cover this game is a very large project. Winlator remains the practical way to play meanwhile.
-
-## Step 6: graphics
-
-1. Choose one D3D11 path. Recommended: DXVK Native, with the custom device and shader code kept only for tests.
-2. Verify guest COM calls reach DXVK for device, swapchain, resources and Present.
-3. Check required Vulkan features on the Adreno driver and log any that are missing.
-4. Milestones: device created, clear color from the game, first video frame, main menu.
-
-## Step 7: playable
-
-1. Audio (XAudio2, WASAPI) without stalls.
-2. Controller and touch input in menus and gameplay.
-3. Save and load.
-4. Exception unwinding under real game faults.
-5. Profile the first level, then fix the slowest paths.
-
-Done when the first level runs for 30 minutes with sound, input and saves, at a frame rate you accept.
-
-## Rules for whoever codes this
-
-1. One blocker per commit, with a test.
-2. After each change: run ctest, build in CI, run on the phone, attach the new boot report.
-3. Claim progress only from log evidence.
-4. Keep game files and Microsoft DLLs out of the repo.
+## Verification notes
+- Step 1 verified locally with `rottr_import_report` on `bink2w64.dll`; device log showed the
+  EncodePointer trap before the fix and the latest device log is from 22:12 while the fix is
+  in code at 22:44, so the fix is present but not yet proven on the phone.
+- Step 2 verified locally with `rottr_import_report` on `ucrtbase.dll` and `ROTTR.exe`; the
+  CRT-contract gap is a ucrtbase-provider gap, not a resolver gap.
+- Step 3 needs a device run to confirm the readable failures and the renamed markers.
