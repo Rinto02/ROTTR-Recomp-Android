@@ -800,6 +800,10 @@ bool stop_guest_execution() {
     std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
     if (!g_guestExecutionStarted) {
         rottr::requestX64ExecutionStop();
+        if (!rottr::joinGuestThreads()) {
+            LOGE("Could not join one or more guest-created threads");
+            return false;
+        }
         return true;
     }
     rottr::requestX64ExecutionStop();
@@ -809,6 +813,10 @@ bool stop_guest_execution() {
         return false;
     }
     g_guestExecutionStarted = false;
+    if (!rottr::joinGuestThreads()) {
+        LOGE("Could not join one or more guest-created threads");
+        return false;
+    }
     rottr::setX64HeartbeatCallback({});
     // One Play path: stop host subsystems after the guest stops.
     video_shutdown();
