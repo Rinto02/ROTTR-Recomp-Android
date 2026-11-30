@@ -5251,7 +5251,7 @@ extern "C" uint64_t host_GetLargePageMinimum(uint64_t, uint64_t, uint64_t,
 ;
 // K4.1: process-wide environment block, mirrored as wide strings.
 namespace {
-std::map<std::wstring, std::wstring> g_envBlock;
+std::map<std::string, std::string> g_envBlock;
 std::mutex g_envBlockMutex;
 
 // Build a wide environment block: "NAME=VALUE\0" entries, double-null terminated.
