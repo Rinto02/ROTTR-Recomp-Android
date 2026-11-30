@@ -121,6 +121,11 @@ new boot report, update this plan, and push.
   idempotently (`fbcb1d0`..HEAD). No device log yet.
 - Next: install the APK from the pushed build and paste the new device log; the first
   `BOOT_OK` or `BOOT_FAIL` line decides step 3 and points at step 4 work.
+- CI: run 140 (`b6d9d86`) was cancelled 5m46s into the Gradle step with no error text and
+  no annotations, so it is not a compile verdict. Host configure, host build and ctest
+  (steps 6-7) passed in that run, which covers every non-Android file changed here; only
+  `runtime/src/jni_bridge.cpp` and the DXVK configure patch are first compiled in the
+  Android APK step, which the cancelled run never finished.
 
 ## Step 4 — Fill the real CRT provider gap (ucrtbase missing names)
 - Done when `rottr_import_report` on `ucrtbase.dll` no longer reports missing CRT-kernel32
