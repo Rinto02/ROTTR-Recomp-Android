@@ -6140,6 +6140,18 @@ extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, nBufferLength, ui
 extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
     // ANSI version: delegate to wide version
     return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
+extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // ANSI version: convert to wide and call W version
+    const char* path = reinterpret_cast<const char*>(lpPathName);
+    if (path == nullptr || path[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // Simple: just use the path as-is for Android
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return rmdir(path) == 0 ? 1 : 0;
+}
 }
         return 0;
     }
