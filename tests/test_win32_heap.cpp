@@ -107,7 +107,7 @@ int main() {
     uint64_t guestHeap = host_HeapCreate(0, 0, 0, 0, 0, 0, 0, 0);
     rottr_cpu guestCpu{};
     rottr_cpu_reset(&guestCpu, guestBase, guestBase + 0x4000);
-    guestCpu.gpr[4] = reinterpret_cast<uintptr_t>(guestStack) + 0x3ff0;
+    guestCpu.gpr[4] = reinterpret_cast<uintptr_t>(guestStack) + 0x3000;
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
     guestCpu.gpr[9] = 96;
