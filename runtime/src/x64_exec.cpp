@@ -2700,8 +2700,6 @@ X64RunResult Executor::run(uint64_t budget) {
     if (ips_start == 0) ips_start = now;
     ips_count += executed;
     if (now - ips_start >= 1000000000) {  // 1 second
-        uint64_t ips = ips_count / 1;
-        // Could log or expose IPS somewhere
         ips_start = now;
         ips_count = 0;
     }
@@ -2769,9 +2767,6 @@ X64RunResult Executor::run(uint64_t budget) {
         lastMemoryFaultCode_ = 0xC0000005U;
         lastMemoryFaultParameterCount_ = 2;
 
-        // K5.3: invalidate decode cache when guest code pages are modified.
-        // This ensures re-fetched instructions get re-decoded with correct permissions.
-        cache.invalidate();
 
         const Flow flow = execute();
         if (flow == Flow::Fail) {

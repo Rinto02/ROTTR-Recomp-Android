@@ -397,19 +397,11 @@ extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uin
 extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
                                    uint64_t length, uint64_t flags,
                                    uint64_t, uint64_t, uint64_t, uint64_t) {
-    if (socketHandle == kInvalidSocket) {
-        g_wsaError = kWsaEnotsock;
-        return kSocketError;
-    }
     const ssize_t received = ::recv(static_cast<int>(socketHandle),
                                     reinterpret_cast<void*>(buffer),
                                     static_cast<size_t>(length),
                                     static_cast<int>(flags));
-    if (received < 0) {
-        g_wsaError = wsaFromErrno(errno);
-        return kSocketError;
-    }
-    g_wsaError = 0;
+    if (received < 0) return ~0ULL;
     return static_cast<uint64_t>(received);
 }
 extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
