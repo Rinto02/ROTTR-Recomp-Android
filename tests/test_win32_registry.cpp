@@ -250,9 +250,11 @@ int main(int argc, char** argv) {
         return child(argv[2], true, argv[3]);
     }
 
+    // /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+    const char* tmpDir = std::getenv("ROTTR_TEST_TMP");
     char path[512] = {};
-    std::snprintf(path, sizeof(path), "/tmp/rottr_step41_%ld.bin",
-                  static_cast<long>(getpid()));
+    std::snprintf(path, sizeof(path), "%s/rottr_step41_%ld.bin",
+                  tmpDir ? tmpDir : "/tmp", static_cast<long>(getpid()));
     std::remove(path);
     setenv("ROTTR_REGISTRY_FILE", path, 1);
 

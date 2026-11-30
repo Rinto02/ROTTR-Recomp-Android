@@ -7,6 +7,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 
+# Termux' clang reports an Android target, so CMake selects the Android platform
+# even though there is no NDK sysroot and nothing can be packaged. In that case
+# build the portable core plus the host unit tests, not the JNI/DXVK targets.
+if(ANDROID AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_ANDROID_NDK)
+    set(ROTTR_TERMUX_HOST ON CACHE BOOL "Build portable core + host tests on Termux" FORCE)
+endif()
+
 # F1: DXVK Native is fetched at configure time and enabled by default on Android.
 if(ANDROID)
     set(_ROTTR_BUILD_DXVK_DEFAULT ON)
@@ -61,21 +68,33 @@ set(ZYDIS_BUILD_MAN OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
 set(ZYDIS_FEATURE_ENCODER OFF CACHE BOOL "" FORCE)
 set(ZYDIS_FEATURE_FORMATTER OFF CACHE BOOL "" FORCE)
+# Tarballs instead of git clones: git refuses to operate on a checkout under
+# /storage/emulated/0 (FUSE "dubious ownership") and the pinned hashes make the
+# dependency immutable.
 FetchContent_Declare(
     zydis
-    GIT_REPOSITORY https://github.com/zyantific/zydis.git
-    GIT_TAG v4.1.1
-    GIT_SHALLOW TRUE
-    GIT_SUBMODULES_RECURSE TRUE
+    URL https://github.com/zyantific/zydis/archive/refs/tags/v4.1.1.tar.gz
+    URL_HASH SHA256=45c6d4d499a1cc80780f7834747c637509777c01dca1e98c5e7c0bfaccdb1514
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
+# Zydis' tarball has no submodule for zycore, so fetch the exact zycore
+# commit its v4.1.1 tag points at and hand it over explicitly.
+FetchContent_Declare(
+    zycore
+    URL https://github.com/zyantific/zycore-c/archive/0b2432ced0884fd152b471d97ecf0258ff4d859f.tar.gz
+    URL_HASH SHA256=698e4623e661db312eb9da327519f53f0a9dd7fbbfacf02159687bca62369467
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(zycore)
+set(ZYAN_ZYCORE_PATH "${zycore_SOURCE_DIR}" CACHE PATH "" FORCE)
 FetchContent_MakeAvailable(zydis)
 
 # B6: Berkeley SoftFloat for x87 80-bit (extF80) arithmetic.
 FetchContent_Declare(
     softfloat
-    GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
-    GIT_TAG afdc157e71f0d97508301ac0965defead49c679b
-    GIT_SHALLOW TRUE
+    URL https://github.com/ucb-bar/berkeley-softfloat-3/archive/afdc157e71f0d97508301ac0965defead49c679b.tar.gz
+    URL_HASH SHA256=fe5b8f89b44a706c16d1b780dbc8ea119f6e341c3b8d3b3e0952e0e98ba5a829
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(softfloat)
 if(NOT TARGET softfloat)
@@ -173,6 +192,11 @@ target_include_directories(rottr_core PUBLIC
     ${softfloat_SOURCE_DIR}/source/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(rottr_core PUBLIC Zydis softfloat)
+if(ROTTR_TERMUX_HOST)
+    # Termux clang defines __ANDROID__, but liblog and the Android host modules
+    # only exist in the NDK/APK build. Use the portable fallbacks instead.
+    target_compile_definitions(rottr_core PUBLIC ROTTR_HOST_BUILD=1)
+endif()
 # B2: run guest code through the Zydis-driven executor by default. Configure
 # with -DROTTR_X64_EXEC=OFF to fall back to the old interpreter/translator.
 option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
@@ -181,7 +205,7 @@ if(ROTTR_X64_EXEC)
 endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-if(ANDROID)
+if(ANDROID AND NOT ROTTR_TERMUX_HOST)
     set(COM_AAPCS_SRC "")
     if(COM_GEN_SRC)
         if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
@@ -254,6 +278,11 @@ if(ANDROID)
 endif()
 
 enable_testing()
+# Tests verify with assert(); -DNDEBUG from CMAKE_CXX_FLAGS_RELEASE would turn
+# every check into a no-op. -UNDEBUG comes later on the command line and keeps
+# assertions live for the test binaries only.
+add_compile_options(-UNDEBUG)
+
 add_executable(test_guest tests/test_guest.c)
 target_link_libraries(test_guest PRIVATE rottr_core)
 add_test(NAME guest COMMAND test_guest)

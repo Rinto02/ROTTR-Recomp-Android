@@ -2,7 +2,9 @@
 // Pass: multiple views show correct data.
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern "C" {
@@ -35,7 +37,11 @@ constexpr uint64_t kFileMapAllAccess = 0x000F001FULL;
 
 int main() {
     constexpr size_t kSize = 8192;
-    const char* path = "/tmp/rottr_step35_map.bin";
+    // /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+    const char* tmp = std::getenv("ROTTR_TEST_TMP");
+    const std::string pathStr =
+        std::string(tmp ? tmp : "/tmp") + "/rottr_step35_map.bin";
+    const char* path = pathStr.c_str();
     {
         std::vector<uint8_t> pattern(kSize);
         for (size_t i = 0; i < kSize; ++i) pattern[i] = static_cast<uint8_t>(i & 0xff);

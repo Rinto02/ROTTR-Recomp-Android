@@ -23,8 +23,7 @@ class Builder {
 public:
     explicit Builder(uint64_t imageBase = 0x140000000ULL, uint32_t imageSize = 0x5000,
                      size_t fileSize = 0x4000)
-        : file(fileSize, 0), imageBase_(imageBase), imageSize_(imageSize),
-          fileAlignment_(0x200) {
+        : file(fileSize, 0), fileAlignment_(0x200) {
         put<uint16_t>(file, 0, 0x5a4dU);
         put<uint32_t>(file, 0x3c, 0x80U);
         std::memcpy(file.data() + 0x80, "PE\0\0", 4);
@@ -84,8 +83,6 @@ public:
     std::vector<uint8_t> file;
 
 private:
-    uint64_t imageBase_ = 0;
-    uint32_t imageSize_ = 0;
     uint32_t fileAlignment_ = 0x200;
     uint32_t sectionCount_ = 0;
 };

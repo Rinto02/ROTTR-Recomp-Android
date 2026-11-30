@@ -20,3 +20,7 @@ android/.cxx/
 android/.gradle/
 android/local.properties
 android/gradlew.bat
+
+# build output
+android/out/
+build-termux/

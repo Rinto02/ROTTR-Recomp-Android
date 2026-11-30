@@ -23,6 +23,7 @@ uint32_t branchImmediate(int64_t byteOffset, uint32_t base, unsigned bits) {
     const int64_t words = byteOffset / 4;
     const int64_t limit = static_cast<int64_t>(1) << (bits - 1);
     assert(words >= -limit && words < limit);
+    (void)limit;  // only used by assert(), which vanishes in NDEBUG builds
     const uint32_t mask = (1U << bits) - 1U;
     return base | (static_cast<uint32_t>(words) & mask);
 }
@@ -30,6 +31,7 @@ uint32_t branchImmediate(int64_t byteOffset, uint32_t base, unsigned bits) {
 uint32_t loadStore(uint32_t base, uint32_t rt, uint32_t rn, unsigned scaled,
                    unsigned maximum) {
     assert(scaled <= maximum);
+    (void)maximum;  // only used by assert(), which vanishes in NDEBUG builds
     return base | ((scaled & 0xfffU) << 10) | (reg(rn) << 5) | reg(rt);
 }
 

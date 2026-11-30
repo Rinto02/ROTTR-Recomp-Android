@@ -142,11 +142,19 @@ void render_loop(rottr::VulkanRenderer* renderer) {
     const auto start = clock::now();
     auto lastReport = start;
     LOGI("Vulkan render thread started");
+    bool bootOkLogged = false;
     while (g_running.load()) {
         const auto now = clock::now();
         if (!renderer->drawFrame(std::chrono::duration<float>(now - start).count())) {
             LOGE("rendering stopped after an unrecoverable Vulkan error");
+            LOGE("BOOT_FAIL vulkan_render_error after %llu presented frames",
+                 static_cast<unsigned long long>(renderer->presentedFrames()));
             break;
+        }
+        if (!bootOkLogged && renderer->presentedFrames() > 0) {
+            bootOkLogged = true;
+            LOGI("BOOT_OK first frame presented (frames=%llu)",
+                 static_cast<unsigned long long>(renderer->presentedFrames()));
         }
         if (now - lastReport >= std::chrono::seconds(5)) {
             const uint64_t presented = renderer->presentedFrames();
@@ -1150,6 +1158,7 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
     bootReportData.vulkanState = vulkanReportState();
     const auto failLoad = [&](const std::string& reason,
                               const std::string& detail) -> jstring {
+        LOGE("BOOT_FAIL %s: %s", reason.c_str(), detail.c_str());
         bootReportData.stopReason = reason;
         bootReportData.detail = detail;
         bootReportData.vulkanState = vulkanReportState();

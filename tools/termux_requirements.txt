@@ -1,0 +1,24 @@
+# Termux native requirements for ROTTR-Recomp-Android.
+# Format: <tool> | <how installed> | <version> | <date>
+# Replay everything with: bash tools/bootstrap_termux.sh
+git | pkg install git | 2.56.1 | 2026-11-30
+cmake | pkg install cmake | 4.5.1 | 2026-11-30
+ninja | pkg install ninja | 1.13.2 | 2026-11-30
+clang | pkg install clang lld | 21.1.8 | 2026-11-30
+make | pkg install make | 4.4.1 | 2026-11-30
+python3 | pkg install python | 3.14.10 | 2026-11-30
+pkg-config | pkg install pkg-config | 0.29.2 | 2026-11-30
+curl | pkg install curl | 8.23.0 | 2026-11-30
+wget | pkg install wget | 1.25.0 | 2026-11-30
+unzip | pkg install unzip | 6.0 | 2026-11-30
+zip | pkg install zip | 3.0 | 2026-11-30
+jq | pkg install jq | 1.8.2 | 2026-11-30
+binutils | pkg install binutils | 2.47 | 2026-11-30
+openjdk-17 | pkg install openjdk-17 | 17.0.21.1 | 2026-11-30
+shellcheck | pkg install shellcheck | 0.11.0 | 2026-11-30
+android-tools | pkg install android-tools | 37.0.0p1 | 2026-11-30
+termux-x11-nightly | pkg install x11-repo termux-x11-nightly (needed for x11-repo) | 1.03.01 | 2026-11-30
+pulseaudio | pkg install pulseaudio | 17.0 | 2026-11-30
+vulkan-tools | pkg install vulkan-tools | 1.4.369 | 2026-11-30
+vulkan-loader-android | pkg install vulkan-loader-android | 30 | 2026-11-30
+glibc-runner | pkg install glibc-repo glibc-runner | 2.0 | 2026-11-30

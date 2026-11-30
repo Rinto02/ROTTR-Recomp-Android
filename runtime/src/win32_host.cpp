@@ -4909,7 +4909,7 @@ void registerSystemHostModule();
 // rottr_runtime (a static library). A weak reference alone may not pull them
 // out of the archive, so call one explicit Android registration function
 // instead of relying on weak symbol resolution.
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
 extern void registerAndroidHostModules();
 #endif
 extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
@@ -7094,7 +7094,7 @@ void registerHostModules() {
     registerUserHostModules();
     registerExtraHostModules();
     registerLocaleHostModule();
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
     registerAndroidHostModules();
 #endif
     registerComHostModule();

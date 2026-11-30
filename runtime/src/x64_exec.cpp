@@ -25,7 +25,7 @@ extern "C" {
 #include <mutex>
 #include <string>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
 #include <android/log.h>
 #endif
 
@@ -2698,7 +2698,7 @@ X64RunResult Executor::run(uint64_t budget) {
         const std::string unimplemented =
                 describeUnimplementedImportTrap(start_, cpu_, mem_);
         if (!unimplemented.empty()) result.detail += "\n" + unimplemented;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
         __android_log_print(ANDROID_LOG_ERROR, "ROTTR-X64", "%s", result.detail.c_str());
 #else
         std::fprintf(stderr, "%s\n", result.detail.c_str());
@@ -2795,7 +2795,7 @@ X64RunResult Executor::run(uint64_t budget) {
         const uint64_t instructions_per_second = static_cast<uint64_t>(
             (static_cast<long double>(ips_count) * 1000000000.0L) /
             static_cast<long double>(ips_elapsed_ns));
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
         __android_log_print(ANDROID_LOG_INFO, "ROTTR-X64",
                             "Guest execution rate: %llu instructions/s",
                             static_cast<unsigned long long>(instructions_per_second));

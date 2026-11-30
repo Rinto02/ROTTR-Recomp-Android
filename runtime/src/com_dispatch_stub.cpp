@@ -7,7 +7,7 @@
 // definition that overrides this one.
 #include <cstdint>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
 #include <android/log.h>
 #define ROTTR_COM_LOG(msg) \
   __android_log_print(ANDROID_LOG_WARN, "rottr.com", "%s", msg)

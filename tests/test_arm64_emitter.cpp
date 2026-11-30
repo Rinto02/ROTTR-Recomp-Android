@@ -18,8 +18,12 @@ using namespace rottr::arm64;
 
 namespace {
 
-const std::string kTempFile =
-    "/tmp/rottr-arm64-emitter-" + std::to_string(static_cast<long>(getpid())) + ".s";
+// /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+const std::string kTempFile = [] {
+    const char* env = std::getenv("ROTTR_TEST_TMP");
+    return std::string(env ? env : "/tmp") + "/rottr-arm64-emitter-" +
+           std::to_string(static_cast<long>(getpid())) + ".s";
+}();
 
 bool llvmEncode(const std::string& instruction, uint32_t& word) {
     {

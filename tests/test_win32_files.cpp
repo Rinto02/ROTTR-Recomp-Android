@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -68,10 +69,22 @@ namespace {
 
 static const size_t kFindDataSize = 310;
 
+// /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+static std::string testRoot() {
+    const char* env = std::getenv("ROTTR_TEST_TMP");
+    return std::string(env ? env : "/tmp") + "/rottr_step34_test";
+}
+
+static std::u16string widen(const std::string& ascii) {
+    return std::u16string(ascii.begin(), ascii.end());
+}
+
 int main() {
-    const char* testFile = "/tmp/rottr_step34_test/HelloWorld.txt";
+    const std::string testDirPath = testRoot();
+    const std::string testFileStr = testDirPath + "/HelloWorld.txt";
+    const char* testFile = testFileStr.c_str();
     std::error_code directoryError;
-    std::filesystem::create_directories("/tmp/rottr_step34_test", directoryError);
+    std::filesystem::create_directories(testDirPath, directoryError);
     if (directoryError) {
         std::fprintf(stderr, "cannot create test directory: %s\n",
                      directoryError.message().c_str());
@@ -87,7 +100,8 @@ int main() {
     }
 
     // ---- Test 1: case-insensitive open ----
-    const char* wrongCase = "/tmp/rottr_step34_test/helloworld.TXT";
+    const std::string wrongCaseStr = testDirPath + "/helloworld.TXT";
+    const char* wrongCase = wrongCaseStr.c_str();
     uint64_t h = rottr::host_CreateFileA(reinterpret_cast<uint64_t>(wrongCase),
                                          0, 0, 0, 0, 0, 0, 0);
     if (!expect(h != static_cast<uint64_t>(-1) && h != 0,
@@ -134,7 +148,7 @@ int main() {
     rottr::host_CloseHandle(h2, 0, 0, 0, 0, 0, 0, 0);
 
     // ---- Test 3: directory listing ----
-    const char* testDir = "/tmp/rottr_step34_test";
+    const char* testDir = testDirPath.c_str();
     uint8_t findData[kFindDataSize] = {};
     uint64_t findHandle = rottr::host_FindFirstFileA(
         reinterpret_cast<uint64_t>(testDir),
@@ -171,7 +185,8 @@ int main() {
     rottr::host_CloseHandle(h3, 0, 0, 0, 0, 0, 0, 0);
 
     // ---- Test 5: writable handle can truncate at its current position ----
-    const char* truncateFile = "/tmp/rottr_step34_test/Truncate.txt";
+    const std::string truncateFileStr = testDirPath + "/Truncate.txt";
+    const char* truncateFile = truncateFileStr.c_str();
     {
         FILE* f = std::fopen(truncateFile, "wb");
         if (!f) { std::fprintf(stderr, "cannot create truncate test file\n"); return 1; }
@@ -330,9 +345,9 @@ int main() {
     };
 
     const std::string unicodeUtf8Path =
-        "/tmp/rottr_step34_test/\xCE\xA9Wide.txt";
+        testDirPath + "/\xCE\xA9Wide.txt";
     const std::u16string unicodeWidePath =
-        u"/tmp/rottr_step34_test/\u03A9Wide.txt";
+        widen(testDirPath) + u"/\u03A9Wide.txt";
     {
         FILE* f = std::fopen(unicodeUtf8Path.c_str(), "wb");
         if (!f) { std::fprintf(stderr, "cannot create Unicode test file\n"); return 1; }
@@ -353,9 +368,9 @@ int main() {
         return 1;
 
     const std::u16string unicodeDirPath =
-        u"/tmp/rottr_step34_test/\u03A9Dir";
+        widen(testDirPath) + u"/\u03A9Dir";
     const std::string unicodeUtf8Dir =
-        "/tmp/rottr_step34_test/\xCE\xA9" "Dir";
+        testDirPath + "/\xCE\xA9" "Dir";
     if (!expect(invokeWidePath("CreateDirectoryW", unicodeDirPath) == 1 &&
                     std::filesystem::is_directory(unicodeUtf8Dir),
                 "CreateDirectoryW must create a UTF-16 path"))
@@ -365,7 +380,8 @@ int main() {
                 "RemoveDirectoryW must remove an empty UTF-16 directory"))
         return 1;
 
-    const char* deleteFile = "/tmp/rottr_step34_test/DeleteA.txt";
+    const std::string deleteFileStr = testDirPath + "/DeleteA.txt";
+    const char* deleteFile = deleteFileStr.c_str();
     {
         FILE* f = std::fopen(deleteFile, "wb");
         if (!f) { std::fprintf(stderr, "cannot create DeleteFileA test file\n"); return 1; }

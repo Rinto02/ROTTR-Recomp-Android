@@ -15,7 +15,7 @@
 #include <mutex>
 #include <sstream>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
 #include <android/log.h>
 #endif
 
@@ -1444,7 +1444,7 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
                         describeUnimplementedImportTrap(instStart, cpu, memory);
                 if (!unimplemented.empty())
                     result.detail += "\n" + unimplemented;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
                 __android_log_print(ANDROID_LOG_ERROR, "ROTTR-X64", "%s",
                                     result.detail.c_str());
 #else
