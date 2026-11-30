@@ -6373,6 +6373,9 @@ extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t
 
 extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // Return current thread ID
+    return 1;
+}
+
 extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t lpFreeBytesAvailable, uint64_t lpTotalNumberOfBytes, uint64_t lpTotalNumberOfFreeBytes) {
     // Android: get filesystem stats using statvfs
     const char* dir = reinterpret_cast<const char*>(lpDirectoryName);
