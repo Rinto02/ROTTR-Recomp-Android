@@ -5,6 +5,11 @@ import android.net.Uri;
 import android.util.Log;
 import android.view.Surface;
 
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
 /** JNI bridge to the native Vulkan renderer. Call from the UI thread. */
 public final class NativeBridge {
     private static final String TAG = "ROTTR-NativeBridge";
@@ -126,4 +131,80 @@ public final class NativeBridge {
     private static native void nativeTouchUp(int pointerId, int x, int y);
     private static native void nativeSetStagesDone(int count);
     private static native void nativeTrimMemory(int level);
+
+    // K4.4: WinHTTP through JNI HttpURLConnection bridge.
+    public static long httpOpen(String userAgent, int accessType, String proxy,
+                                String proxyBypass, int flags) {
+        if (!sNativeAvailable) return 0;
+        return nativeHttpOpen(userAgent, accessType, proxy, proxyBypass, flags);
+    }
+
+    public static int httpConnect(long hSession, String serverName, int port) {
+        if (!sNativeAvailable) return 0;
+        return nativeHttpConnect(hSession, serverName, port);
+    }
+
+    public static long httpOpenRequest(long hConnect, String verb, String objectName,
+                                       String version, String referrer,
+                                       String[] acceptTypes, int flags) {
+        if (!sNativeAvailable) return 0;
+        return nativeHttpOpenRequest(hConnect, verb, objectName, version, referrer,
+                acceptTypes, flags);
+    }
+
+    public static boolean httpSendRequest(long hRequest, String headers, byte[] optional,
+                                          int optionalLength, int totalLength) {
+        if (!sNativeAvailable) return false;
+        return nativeHttpSendRequest(hRequest, headers, optional, optionalLength,
+                totalLength);
+    }
+
+    public static boolean httpReceiveResponse(long hRequest) {
+        if (!sNativeAvailable) return false;
+        return nativeHttpReceiveResponse(hRequest);
+    }
+
+    public static int httpQueryDataAvailable(long hRequest) {
+        if (!sNativeAvailable) return 0;
+        return nativeHttpQueryDataAvailable(hRequest);
+    }
+
+    public static int httpReadData(long hRequest, byte[] buffer, int length) {
+        if (!sNativeAvailable) return 0;
+        return nativeHttpReadData(hRequest, buffer, length);
+    }
+
+    public static boolean httpQueryHeaders(long hRequest, int infoLevel,
+                                           String headerName, byte[] buffer,
+                                           int[] bufferLength) {
+        if (!sNativeAvailable) return false;
+        return nativeHttpQueryHeaders(hRequest, infoLevel, headerName, buffer,
+                bufferLength);
+    }
+
+    public static boolean httpCloseHandle(long hInternet) {
+        if (!sNativeAvailable) return false;
+        return nativeHttpCloseHandle(hInternet);
+    }
+
+    private static native long nativeHttpOpen(String userAgent, int accessType,
+                                              String proxy, String proxyBypass,
+                                              int flags);
+    private static native int nativeHttpConnect(long hSession, String serverName,
+                                                int port);
+    private static native long nativeHttpOpenRequest(long hConnect, String verb,
+                                                     String objectName, String version,
+                                                     String referrer, String[] acceptTypes,
+                                                     int flags);
+    private static native boolean nativeHttpSendRequest(long hRequest, String headers,
+                                                        byte[] optional, int optionalLength,
+                                                        int totalLength);
+    private static native boolean nativeHttpReceiveResponse(long hRequest);
+    private static native int nativeHttpQueryDataAvailable(long hRequest);
+    private static native int nativeHttpReadData(long hRequest, byte[] buffer,
+                                                 int length);
+    private static native boolean nativeHttpQueryHeaders(long hRequest, int infoLevel,
+                                                         String headerName, byte[] buffer,
+                                                         int[] bufferLength);
+    private static native boolean nativeHttpCloseHandle(long hInternet);
 }

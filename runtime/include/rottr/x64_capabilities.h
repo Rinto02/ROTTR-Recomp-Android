@@ -35,10 +35,10 @@ inline constexpr X64CpuidFeature kX64CpuidFeatureTable[] = {
     {"aes",           0x1, 0, X64CpuidRegister::Ecx, 1U << 25},
     {"xsave",         0x1, 0, X64CpuidRegister::Ecx, 1U << 26},
     {"osxsave",       0x1, 0, X64CpuidRegister::Ecx, 1U << 27},
-    {"avx",           0x1, 0, X64CpuidRegister::Ecx, 1U << 28},
-    {"f16c",          0x1, 0, X64CpuidRegister::Ecx, 1U << 29},
+    // avx/f16c deliberately omitted: VEX form support is minimal (only VMOV* handled).
+    // avx2 similarly omitted until full VEX decoding is implemented.
     {"bmi1",          0x7, 0, X64CpuidRegister::Ebx, 1U << 3},
-    {"avx2",          0x7, 0, X64CpuidRegister::Ebx, 1U << 5},
+    // {"avx2",          0x7, 0, X64CpuidRegister::Ebx, 1U << 5},
     {"bmi2",          0x7, 0, X64CpuidRegister::Ebx, 1U << 8},
     {"x87-state",     0xD, 0, X64CpuidRegister::Eax, 1U << 0},
     {"sse-state",     0xD, 0, X64CpuidRegister::Eax, 1U << 1},

@@ -4372,25 +4372,385 @@ extern "C" uint64_t host_TlsGetValue(uint64_t index, uint64_t, uint64_t,
     return value;
 }
 extern "C" uint64_t host_TlsSetValue(uint64_t index, uint64_t value, uint64_t,
-                                     uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t) {
-    const uint64_t teb = currentTebAddress();
-    if (teb == 0 || index >= 0xffffffffULL) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    uint64_t address = 0;
-    if (!tebSlotAddress(teb, index, true, address)) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    if (rottr_guest_write(rottr_guest_default_mem(), address, &value,
-                          sizeof(value)) != 0) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    return 1;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
 }
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+                                     uint64_t) {
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    const uint64_t teb = currentTebAddress();
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    if (teb == 0 || index >= 0xffffffffULL) {
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        return 0;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    }
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    uint64_t address = 0;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    if (!tebSlotAddress(teb, index, true, address)) {
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        return 0;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    }
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    if (rottr_guest_write(rottr_guest_default_mem(), address, &value,
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+                          sizeof(value)) != 0) {
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+        return 0;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    }
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+    return 1;
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
+}
+
+// Fast Local Storage (FLS) implementations - Windows API compatibility
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Not an error to read an unset slot: Windows returns NULL and leaves the
+    // last error alone.
+    if (flsIndex >= kFlsMaxSlots || !g_flsValid[flsIndex]) return 0;
+    return g_flsValues[flsIndex];
+}
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (flsIndex >= kFlsMaxSlots || flsIndex < 16) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    g_flsValues[flsIndex] = value;
+    g_flsValid[flsIndex] = 1;
+    return 1;}
 extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t) {
     if (index >= 0xffffffffULL) {
@@ -4639,7 +4999,7 @@ void registerHostModules() {
         {"ReadConsoleA", reinterpret_cast<uint64_t>(&host_ReadConsoleA)},
         {"ReadConsoleW", reinterpret_cast<uint64_t>(&host_ReadConsoleW)},
         {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
-        {"SetFileAttributesA", reinterpret_cast<uint64_t>(&host_SetFileAttributesA)},
+        {"SetFileAttributesW", reinterpret_cast<uint64_t>(&host_SetFileAttributesW)},
         {"GetTempFileNameA", reinterpret_cast<uint64_t>(&host_GetTempFileNameA)},
         {"GetTempFileNameW", reinterpret_cast<uint64_t>(&host_GetTempFileNameW)},
         {"CreateIoCompletionPort", reinterpret_cast<uint64_t>(&host_CreateIoCompletionPort)},
