@@ -498,6 +498,11 @@ target_link_libraries(test_win32_dllmain PRIVATE rottr_core)
 target_compile_options(test_win32_dllmain PRIVATE -Wall -Wextra -Werror)
 add_test(NAME win32_dllmain COMMAND test_win32_dllmain)
 
+add_executable(test_win32_crt_provider tests/test_win32_crt_provider.cpp)
+target_link_libraries(test_win32_crt_provider PRIVATE rottr_core)
+target_compile_options(test_win32_crt_provider PRIVATE -Wall -Wextra -Werror)
+add_test(NAME win32_crt_provider COMMAND test_win32_crt_provider)
+
 add_executable(test_x64_runtime tests/test_x64_runtime.cpp)
 target_link_libraries(test_x64_runtime PRIVATE rottr_core)
 target_compile_options(test_x64_runtime PRIVATE -Wall -Wextra -Werror)

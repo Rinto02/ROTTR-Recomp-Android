@@ -25,6 +25,7 @@
 #include <semaphore.h>
 #include <sstream>
 #include <string>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
@@ -818,6 +819,9 @@ thread_local uint64_t g_currentThreadHandle = 0;
 // Thread handles whose pthread was already joined by a multi-wait probe; they
 // stay signaled until the guest closes the handle.
 std::set<uint64_t> g_joinedThreads;
+// Handles returned by OpenThread for a thread this process already knows.
+// They name a running thread (STILL_ACTIVE) but cannot be joined by handle.
+std::set<uint64_t> g_openThreadHandles;
 // Per-thread static TLS block allocations, released when the thread exits.
 thread_local std::vector<uint64_t> g_threadTlsAllocations;
 // K3.4: publish the final exit code of a thread. Called from the thread
@@ -1491,7 +1495,8 @@ static bool lookupThreadExitCode(uint64_t handle, uint32_t& code) {
         return true;
     }
     // Tracked and still running, or joined (tombstone until CloseHandle).
-    if (g_threads.count(handle) != 0 || g_joinedThreads.count(handle) != 0) {
+    if (g_threads.count(handle) != 0 || g_joinedThreads.count(handle) != 0 ||
+        g_openThreadHandles.count(handle) != 0) {
         code = kStillActiveExitCode;
         return true;
     }
@@ -2761,6 +2766,9 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
     } else if (type == 4) {
         std::lock_guard<std::mutex> lock(g_semaphoresMutex);
         if (g_semaphores.erase(handle) == 0) return 0;
+    } else if (type == 5) {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        g_openThreadHandles.erase(handle);
     }
     // Closing a Windows thread handle does not terminate the thread.
     // Keep its pthread joinable and tracked until it is waited or the process exits.
@@ -6921,12 +6929,1160 @@ extern "C" uint64_t host_EncodePointer(uint64_t pointer, uint64_t, uint64_t, uin
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
     return pointer;
 }
+// =====================================================================
+// Step 4: real CRT provider exports
+//
+// ucrtbase.dll and the game's static-CRT DLLs (bink2w64.dll) import these
+// kernel32 entry points from their _CRT_INIT/_DllMainCRTStartup path. Each
+// function is implemented against the emulated Windows state (guest heap,
+// handle table, environment block, thread table). Anything that cannot be
+// honestly emulated fails with the documented Windows error instead of
+// returning a fake success.
+// =====================================================================
+namespace {
+constexpr uint32_t kCrtErrorFileNotFound = 2;
+constexpr uint32_t kCrtErrorInvalidHandle = 6;
+constexpr uint32_t kCrtErrorInvalidParameter = 87;
+constexpr uint32_t kCrtErrorCallNotImplemented = 120;
+constexpr uint32_t kCrtErrorAlreadyExists = 183;
+constexpr uint32_t kCrtErrorPrivilegeNotHeld = 1314;
+constexpr uint64_t kWindowsEpochSeconds = 11644473600ULL;  // 1601-01-01 UTC
+
+uint64_t crtFail(uint32_t code) {
+    host_SetLastError(code, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+bool crtWrite(uint64_t address, const void* data, size_t size) {
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(address, size, true, destination)) return false;
+    std::memcpy(destination, data, size);
+    return true;
+}
+
+bool crtRead(uint64_t address, void* data, size_t size) {
+    uint8_t* source = nullptr;
+    if (!callbackMemoryRange(address, size, false, source)) return false;
+    std::memcpy(data, source, size);
+    return true;
+}
+
+// UTF-8 -> UTF-16 code units into a fixed Windows field (always terminated).
+void writeUtf16Field(uint8_t* destination, size_t capacityInUnits,
+                     const std::string& utf8) {
+    const std::vector<uint8_t> bytes(utf8.begin(), utf8.end());
+    std::vector<uint32_t> points;
+    decodeUtf8(bytes, points, false);
+    size_t written = 0;
+    for (uint32_t point : points) {
+        std::vector<uint16_t> units;
+        appendUtf16(point, units);
+        for (uint16_t unit : units) {
+            if (written + 1U >= capacityInUnits) break;
+            destination[written * 2U] = static_cast<uint8_t>(unit & 0xffU);
+            destination[written * 2U + 1U] = static_cast<uint8_t>(unit >> 8U);
+            ++written;
+        }
+        if (written + 1U >= capacityInUnits) break;
+    }
+    destination[written * 2U] = 0;
+    destination[written * 2U + 1U] = 0;
+}
+
+// ---- civil calendar <-> unix seconds (no timegm dependency on bionic) ----
+int64_t daysFromCivil(int64_t year, unsigned month, unsigned day) {
+    year -= month <= 2U ? 1 : 0;
+    const int64_t era = (year >= 0 ? year : year - 399) / 400;
+    const unsigned yearOfEra = static_cast<unsigned>(year - era * 400);
+    const unsigned dayOfYear =
+            (153U * (month + (month > 2U ? -3 : 9)) + 2U) / 5U + day - 1U;
+    const unsigned dayOfEra = yearOfEra * 365U + yearOfEra / 4U -
+                              yearOfEra / 100U + dayOfYear;
+    return era * 146097 + static_cast<int64_t>(dayOfEra) - 719468;
+}
+void civilFromDays(int64_t days, int& year, unsigned& month, unsigned& day) {
+    days += 719468;
+    const int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+    const unsigned dayOfEra = static_cast<unsigned>(days - era * 146097);
+    const unsigned yearOfEra =
+            (dayOfEra - dayOfEra / 1460U + dayOfEra / 36524U -
+             dayOfEra / 146096U) / 365U;
+    const int64_t computedYear = static_cast<int64_t>(yearOfEra) + era * 400;
+    const unsigned dayOfYear =
+            dayOfEra - (365U * yearOfEra + yearOfEra / 4U - yearOfEra / 100U);
+    const unsigned monthPrime = (5U * dayOfYear + 2U) / 153U;
+    day = dayOfYear - (153U * monthPrime + 2U) / 5U + 1U;
+    month = monthPrime + (monthPrime < 10U ? 3U : static_cast<unsigned>(-9));
+    year = static_cast<int>(computedYear + (month <= 2U ? 1 : 0));
+}
+
+struct CrtSystemTime {
+    int year = 0;
+    unsigned month = 0;
+    unsigned dayOfWeek = 0;
+    unsigned day = 0;
+    unsigned hour = 0;
+    unsigned minute = 0;
+    unsigned second = 0;
+    unsigned milliseconds = 0;
+};
+
+bool readSystemTime(uint64_t address, CrtSystemTime& value) {
+    uint16_t fields[8] = {};
+    if (address == 0 || !crtRead(address, fields, sizeof(fields))) return false;
+    value.year = fields[0];
+    value.month = fields[1];
+    value.dayOfWeek = fields[2];
+    value.day = fields[3];
+    value.hour = fields[4];
+    value.minute = fields[5];
+    value.second = fields[6];
+    value.milliseconds = fields[7];
+    return true;
+}
+
+uint64_t systemTimeToUnixSeconds(const CrtSystemTime& value) {
+    const int64_t days = daysFromCivil(value.year, value.month, value.day);
+    return static_cast<uint64_t>(days * 86400 + static_cast<int64_t>(value.hour) * 3600 +
+                                 static_cast<int64_t>(value.minute) * 60 +
+                                 static_cast<int64_t>(value.second));
+}
+
+CrtSystemTime systemTimeFromUnix(int64_t seconds, unsigned milliseconds) {
+    int64_t days = seconds / 86400;
+    int64_t remainder = seconds % 86400;
+    if (remainder < 0) {
+        remainder += 86400;
+        --days;
+    }
+    CrtSystemTime value;
+    civilFromDays(days, value.year, value.month, value.day);
+    value.dayOfWeek = static_cast<unsigned>(((days % 7) + 11) % 7);
+    value.hour = static_cast<unsigned>(remainder / 3600);
+    value.minute = static_cast<unsigned>((remainder % 3600) / 60);
+    value.second = static_cast<unsigned>(remainder % 60);
+    value.milliseconds = milliseconds;
+    return value;
+}
+
+bool writeSystemTime(uint64_t address, const CrtSystemTime& value) {
+    uint16_t fields[8] = {
+            static_cast<uint16_t>(value.year), static_cast<uint16_t>(value.month),
+            static_cast<uint16_t>(value.dayOfWeek), static_cast<uint16_t>(value.day),
+            static_cast<uint16_t>(value.hour), static_cast<uint16_t>(value.minute),
+            static_cast<uint16_t>(value.second),
+            static_cast<uint16_t>(value.milliseconds)};
+    return crtWrite(address, fields, sizeof(fields));
+}
+
+uint64_t fileTimeFromUnix(int64_t seconds, uint32_t nanoseconds) {
+    return static_cast<uint64_t>(seconds + static_cast<int64_t>(kWindowsEpochSeconds)) *
+                   10000000ULL +
+           nanoseconds / 100U;
+}
+
+timespec timespecFromFileTime(uint64_t fileTime) {
+    int64_t hundredNanoseconds = static_cast<int64_t>(fileTime);
+    int64_t seconds = hundredNanoseconds / 10000000LL;
+    int64_t remainder = hundredNanoseconds % 10000000LL;
+    if (remainder < 0) {
+        remainder += 10000000LL;
+        --seconds;
+    }
+    timespec result{};
+    result.tv_sec = static_cast<time_t>(seconds -
+                                        static_cast<int64_t>(kWindowsEpochSeconds));
+    result.tv_nsec = static_cast<long>(remainder * 100LL);
+    return result;
+}
+
+// POSIX fd behind a guest file/pipe handle, or -1.
+int handlePosixFd(HandleEntry& entry) {
+    if (entry.safFd >= 0) return entry.safFd;
+    if (entry.file != nullptr) return fileno(entry.file);
+    return -1;
+}
+
+std::string buildEnvBlockAnsi() {
+    std::string block;
+    std::lock_guard<std::mutex> lock(g_envBlockMutex);
+    for (const auto& entry : g_envBlock) {
+        block += entry.first;
+        block.push_back('=');
+        block += entry.second;
+        block.push_back('\0');
+    }
+    block.push_back('\0');
+    return block;
+}
+}  // namespace
+
+// ---- LocalAlloc family (CRT block allocator) ----
+extern "C" uint64_t host_LocalAlloc(uint64_t flags, uint64_t bytes, uint64_t,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    constexpr uint64_t kLmemMoveable = 0x0002;
+    constexpr uint64_t kLmemZeroInit = 0x0040;
+    if ((flags & kLmemMoveable) != 0) {
+        // Moveable blocks hand out a handle that Lock/Unlock dereference; the
+        // CRT never uses them, so fail honestly instead of returning a pointer
+        // that LockLocal would not understand.
+        return crtFail(kCrtErrorInvalidParameter);
+    }
+    auto heap = findHeapEntry(processHeapHandle());
+    if (!heap) return crtFail(kCrtErrorInvalidHandle);
+    std::lock_guard<std::mutex> lock(heap->mutex);
+    return allocateHeapBlock(*heap, bytes,
+                             (flags & kLmemZeroInit) != 0 ? 0x8ULL : 0ULL);
+}
+extern "C" uint64_t host_LocalFree(uint64_t block, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t) {
+    if (block == 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto heap = findHeapEntry(processHeapHandle());
+    if (!heap) return crtFail(kCrtErrorInvalidHandle);
+    std::lock_guard<std::mutex> lock(heap->mutex);
+    if (!freeHeapBlock(*heap, block)) return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_LocalReAlloc(uint64_t block, uint64_t bytes, uint64_t flags,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    return host_HeapReAlloc(processHeapHandle(), flags, block, bytes, 0, 0, 0, 0);
+}
+
+// ---- Startup / environment / character typing ----
+extern "C" uint64_t host_GetStartupInfoA(uint64_t startupInfo, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    if (startupInfo == 0) return crtFail(kCrtErrorInvalidParameter);
+    // STARTUPINFOA is 104 bytes on x64, same field offsets as STARTUPINFOW.
+    uint8_t info[104] = {};
+    const uint32_t cb = sizeof(info);
+    const uint32_t flags = 0x1;      // STARTF_USESHOWWINDOW
+    const uint16_t showWindow = 0xa;  // SW_SHOWDEFAULT
+    std::memcpy(info + 0, &cb, sizeof(cb));
+    std::memcpy(info + 60, &flags, sizeof(flags));
+    std::memcpy(info + 64, &showWindow, sizeof(showWindow));
+    if (!crtWrite(startupInfo, info, sizeof(info)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetEnvironmentStringsA(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    const std::string block = buildEnvBlockAnsi();
+    void* memory = rottr_VirtualAlloc(nullptr, block.size(),
+                                      ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                      ROTTR_PAGE_READWRITE);
+    if (memory == nullptr) return crtFail(8);  // ERROR_NOT_ENOUGH_MEMORY
+    rottr_guest_mem* guest = rottr_guest_default_mem();
+    if (guest != nullptr &&
+        rottr_guest_write(guest, reinterpret_cast<uint64_t>(memory), block.data(),
+                          block.size()) != 0) {
+        rottr_VirtualFree(memory, 0, ROTTR_MEM_RELEASE);
+        return crtFail(kCrtErrorInvalidParameter);
+    }
+    if (guest == nullptr)
+        std::memcpy(memory, block.data(), block.size());
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return reinterpret_cast<uint64_t>(memory);
+}
+extern "C" uint64_t host_GetEnvironmentStrings(uint64_t a, uint64_t b, uint64_t c,
+                                             uint64_t d, uint64_t e,
+                                             uint64_t f, uint64_t g,
+                                             uint64_t h) {
+    return host_GetEnvironmentStringsA(a, b, c, d, e, f, g, h);
+}
+extern "C" uint64_t host_FreeEnvironmentStringsA(uint64_t block, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    if (block == 0) return crtFail(kCrtErrorInvalidParameter);
+    rottr_VirtualFree(reinterpret_cast<void*>(block), 0, ROTTR_MEM_RELEASE);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetStringTypeA(uint64_t, uint64_t infoType, uint64_t source,
+                                       uint64_t count, uint64_t charTypePtr,
+                                       uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kCtype1 = 1;
+    if (infoType != kCtype1) {
+        // Only CT_CTYPE1 is modelled; the linguistic CT_CTYPE2/3 tables are not.
+        return crtFail(1004);  // ERROR_INVALID_FLAGS
+    }
+    if (source == 0 || charTypePtr == 0) return crtFail(kCrtErrorInvalidParameter);
+    const char* text = reinterpret_cast<const char*>(source);
+    const int32_t signedCount = static_cast<int32_t>(count);
+    const size_t length = signedCount < 0 ? std::strlen(text)
+                                          : static_cast<size_t>(signedCount);
+    std::vector<uint16_t> types(length, 0);
+    for (size_t i = 0; i < length; ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        uint16_t type = 0;
+        if (c < 0x80U) {
+            if (std::isupper(c)) type |= 0x0001;   // C1_UPPER
+            if (std::islower(c)) type |= 0x0002;   // C1_LOWER
+            if (std::isdigit(c)) type |= 0x0004;   // C1_DIGIT
+            if (std::isspace(c)) type |= 0x0008;   // C1_SPACE
+            if (c == ' ' || c == '\t') type |= 0x0040;  // C1_BLANK
+            if (std::ispunct(c)) type |= 0x0010;   // C1_PUNCT
+            if (std::iscntrl(c)) type |= 0x0020;   // C1_CNTRL
+            if (std::isxdigit(c)) type |= 0x0080;  // C1_XDIGIT
+            if (std::isalpha(c)) type |= 0x0100;   // C1_ALPHA
+        } else {
+            // ANSI bytes outside ASCII are treated as alphabetic, matching the
+            // single-byte code page behaviour the CRT assumes for CP_ACP text.
+            type = 0x0100;
+        }
+        types[i] = type;
+    }
+    if (length != 0 && !crtWrite(charTypePtr, types.data(), length * sizeof(uint16_t)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_SetHandleCount(uint64_t count, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    // Windows returns the handle count the process can use. The emulated handle
+    // table is unbounded, so report the requested count back.
+    const uint64_t available = count == 0 ? 20 : count;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return available;
+}
+
+// ---- Thread lookup (CRT / Bink call OpenThread+GetThreadPriority) ----
+extern "C" uint64_t host_OpenThread(uint64_t access, uint64_t inherit, uint64_t threadId,
+                                   uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    (void)access;
+    (void)inherit;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(g_threadIdMutex);
+        for (const auto& entry : g_threadIds) {
+            if (entry.second == static_cast<uint32_t>(threadId)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && threadId == guestThreadId()) found = true;
+    }
+    if (!found) return crtFail(kCrtErrorInvalidParameter);
+    const uint64_t handle = allocHandle(5);  // thread handle
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        g_openThreadHandles.insert(handle);
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return handle;
+}
+extern "C" uint64_t host_GetThreadPriority(uint64_t handle, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    if (handle == static_cast<uint64_t>(-2) || handle == g_currentThreadHandle) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;  // THREAD_PRIORITY_NORMAL
+    }
+    bool known = false;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        known = g_threads.count(handle) != 0 || g_joinedThreads.count(handle) != 0 ||
+                g_openThreadHandles.count(handle) != 0;
+    }
+    if (!known) return crtFail(kCrtErrorInvalidHandle);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;  // THREAD_PRIORITY_NORMAL
+}
+
+// ---- Wide directory search (ucrtbase imports FindFirstFileExW) ----
+namespace {
+constexpr size_t kWideFindDataSize = 592;  // sizeof(WIN32_FIND_DATAW) on x64
+
+void fillFindDataWide(uint8_t* destination, const std::string& name, bool isDir,
+                      const std::string& childPath) {
+    std::memset(destination, 0, kWideFindDataSize);
+    const uint32_t attributes = isDir ? 0x10u : 0x20u;
+    std::memcpy(destination + 0, &attributes, sizeof(attributes));
+    uint64_t size = 0;
+    struct stat status {};
+    if (::stat(childPath.c_str(), &status) == 0) {
+        if (!isDir) size = static_cast<uint64_t>(status.st_size);
+        const uint64_t written =
+                fileTimeFromUnix(status.st_mtim.tv_sec,
+                                 static_cast<uint32_t>(status.st_mtim.tv_nsec));
+        const uint64_t accessed =
+                fileTimeFromUnix(status.st_atim.tv_sec,
+                                 static_cast<uint32_t>(status.st_atim.tv_nsec));
+        // Creation time is not available on Android (ctime is inode change
+        // time), so it stays zero rather than reporting a wrong time.
+        std::memcpy(destination + 12, &accessed, sizeof(accessed));
+        std::memcpy(destination + 20, &written, sizeof(written));
+    }
+    const uint32_t high = static_cast<uint32_t>(size >> 32U);
+    const uint32_t low = static_cast<uint32_t>(size & 0xffffffffULL);
+    std::memcpy(destination + 28, &high, sizeof(high));
+    std::memcpy(destination + 32, &low, sizeof(low));
+    writeUtf16Field(destination + 44, 260, name);
+}
+
+std::string joinFindPath(const std::string& directory, const std::string& name) {
+    if (!directory.empty() &&
+        (directory.back() == '/' || directory.back() == '\\'))
+        return directory + name;
+    return directory + "/" + name;
+}
+}  // namespace
+
+extern "C" uint64_t host_FindFirstFileW(uint64_t pathPtr, uint64_t findDataPtr,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyWidePath(pathPtr, path)) return static_cast<uint64_t>(-1);
+    bool useSaf = false;
+    std::vector<std::string> safNames;
+    if (rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(path, size, isDir) && isDir) {
+            useSaf = true;
+            safNames = rottr::saf_listdir(path);
+        }
+    }
+    DIR* dir = nullptr;
+    if (!useSaf) {
+        dir = opendir(path.c_str());
+        if (dir == nullptr) {
+            host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+            return static_cast<uint64_t>(-1);
+        }
+    }
+    FindEntry entry{};
+    entry.dir = dir;
+    entry.isSaf = useSaf;
+    entry.safEntries = std::move(safNames);
+    entry.parentPath = path;
+    std::string firstName;
+    if (useSaf) {
+        if (!entry.safEntries.empty()) firstName = entry.safEntries[entry.safIndex++];
+    } else {
+        struct dirent* current = readdir(dir);
+        while (current != nullptr && (std::strcmp(current->d_name, ".") == 0 ||
+                                      std::strcmp(current->d_name, "..") == 0))
+            current = readdir(dir);
+        if (current != nullptr) firstName = current->d_name;
+    }
+    if (firstName.empty()) {
+        if (dir != nullptr) closedir(dir);
+        // Windows reports an empty match set with INVALID_HANDLE_VALUE.
+        host_SetLastError(kCrtErrorFileNotFound, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    entry.currentName = firstName;
+    uint64_t handle = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_findMutex);
+        handle = g_nextFindHandle += 4;
+        g_findHandles.emplace(handle, std::move(entry));
+    }
+    if (findDataPtr != 0) {
+        uint8_t* data = nullptr;
+        if (!callbackMemoryRange(findDataPtr, kWideFindDataSize, true, data)) {
+            host_FindClose(handle, 0, 0, 0, 0, 0, 0, 0);
+            return static_cast<uint64_t>(-1);
+        }
+        bool isDir = false;
+        uint64_t size = 0;
+        if (rottr::saf_stat(joinFindPath(path, firstName), size, isDir)) {
+        } else {
+            struct stat status {};
+            isDir = ::stat(joinFindPath(path, firstName).c_str(), &status) == 0 &&
+                    S_ISDIR(status.st_mode);
+        }
+        fillFindDataWide(data, firstName, isDir, joinFindPath(path, firstName));
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return handle;
+}
+extern "C" uint64_t host_FindNextFileW(uint64_t handle, uint64_t findDataPtr,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t) {
+    std::string nextName;
+    std::string parentPath;
+    bool isDir = false;
+    {
+        std::lock_guard<std::mutex> lock(g_findMutex);
+        auto it = g_findHandles.find(handle);
+        if (it == g_findHandles.end()) return crtFail(kCrtErrorInvalidHandle);
+        FindEntry& entry = it->second;
+        parentPath = entry.parentPath;
+        if (entry.isSaf) {
+            if (entry.safIndex >= entry.safEntries.size()) {
+                host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NO_MORE_FILES
+                return 0;
+            }
+            nextName = entry.safEntries[entry.safIndex++];
+        } else {
+            struct dirent* current = readdir(entry.dir);
+            while (current != nullptr &&
+                   (std::strcmp(current->d_name, ".") == 0 ||
+                    std::strcmp(current->d_name, "..") == 0))
+                current = readdir(entry.dir);
+            if (current == nullptr) {
+                host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            nextName = current->d_name;
+        }
+        entry.currentName = nextName;
+    }
+    const std::string childPath = joinFindPath(parentPath, nextName);
+    uint64_t ignoredSize = 0;
+    if (!rottr::saf_stat(childPath, ignoredSize, isDir)) {
+        struct stat status {};
+        isDir = ::stat(childPath.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
+    }
+    if (findDataPtr != 0) {
+        uint8_t* data = nullptr;
+        if (!callbackMemoryRange(findDataPtr, kWideFindDataSize, true, data))
+            return crtFail(kCrtErrorInvalidParameter);
+        fillFindDataWide(data, nextName, isDir, childPath);
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_FindFirstFileExW(uint64_t pathPtr, uint64_t infoLevel,
+                                         uint64_t findDataPtr, uint64_t searchOp,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (infoLevel > 1 || searchOp != 0) {
+        // FindExInfoStandard/FindExInfoBasic and FindExSearchNameMatch only.
+        return crtFail(kCrtErrorInvalidParameter);
+    }
+    return host_FindFirstFileW(pathPtr, findDataPtr, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_FindFirstFileExA(uint64_t pathPtr, uint64_t infoLevel,
+                                         uint64_t findDataPtr, uint64_t searchOp,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (infoLevel > 1 || searchOp != 0) return crtFail(kCrtErrorInvalidParameter);
+    return host_FindFirstFileA(pathPtr, findDataPtr, 0, 0, 0, 0, 0, 0);
+}
+
+// ---- File times and region locks ----
+extern "C" uint64_t host_SetFileTime(uint64_t handle, uint64_t creation,
+                                    uint64_t accessPtr, uint64_t writePtr,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    (void)creation;  // creation time has no Android equivalent; ignored
+    if (accessPtr == 0 && writePtr == 0) return crtFail(kCrtErrorInvalidParameter);
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        fd = handlePosixFd(it->second);
+    }
+    if (fd < 0) return crtFail(kCrtErrorInvalidHandle);
+    struct stat status {};
+    if (fstat(fd, &status) != 0) return crtFail(win32FileError(errno));
+    timespec times[2] = {status.st_atim, status.st_mtim};
+    uint64_t fileTime = 0;
+    if (accessPtr != 0) {
+        if (!crtRead(accessPtr, &fileTime, sizeof(fileTime)))
+            return crtFail(kCrtErrorInvalidParameter);
+        times[0] = timespecFromFileTime(fileTime);
+    }
+    if (writePtr != 0) {
+        if (!crtRead(writePtr, &fileTime, sizeof(fileTime)))
+            return crtFail(kCrtErrorInvalidParameter);
+        times[1] = timespecFromFileTime(fileTime);
+    }
+    if (futimens(fd, times) != 0) return crtFail(win32FileError(errno));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetFileTime(uint64_t handle, uint64_t creationPtr,
+                                    uint64_t accessPtr, uint64_t writePtr,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        fd = handlePosixFd(it->second);
+    }
+    if (fd < 0) return crtFail(kCrtErrorInvalidHandle);
+    struct stat status {};
+    if (fstat(fd, &status) != 0) return crtFail(win32FileError(errno));
+    const uint64_t created = 0;  // unavailable on Android
+    const uint64_t accessed = fileTimeFromUnix(status.st_atim.tv_sec,
+                                               static_cast<uint32_t>(status.st_atim.tv_nsec));
+    const uint64_t written = fileTimeFromUnix(status.st_mtim.tv_sec,
+                                              static_cast<uint32_t>(status.st_mtim.tv_nsec));
+    if ((creationPtr != 0 && !crtWrite(creationPtr, &created, sizeof(created))) ||
+        (accessPtr != 0 && !crtWrite(accessPtr, &accessed, sizeof(accessed))) ||
+        (writePtr != 0 && !crtWrite(writePtr, &written, sizeof(written))))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_LockFileEx(uint64_t handle, uint64_t flags, uint64_t,
+                                   uint64_t bytesLow, uint64_t bytesHigh,
+                                   uint64_t overlapped, uint64_t, uint64_t) {
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        fd = handlePosixFd(it->second);
+    }
+    if (fd < 0) return crtFail(kCrtErrorInvalidHandle);
+    struct flock lock {};
+    lock.l_type = (flags & 0x2U) != 0 ? F_WRLCK : F_RDLCK;  // EXCLUSIVE_LOCK
+    if (overlapped != 0) {
+        uint32_t offsetLow = 0;
+        uint32_t offsetHigh = 0;
+        if (!crtRead(overlapped + 16, &offsetLow, sizeof(offsetLow)) ||
+            !crtRead(overlapped + 20, &offsetHigh, sizeof(offsetHigh)))
+            return crtFail(kCrtErrorInvalidParameter);
+        lock.l_start = static_cast<off_t>(
+                (static_cast<uint64_t>(offsetHigh) << 32U) | offsetLow);
+    }
+    lock.l_whence = SEEK_SET;
+    lock.l_len = static_cast<off_t>((bytesHigh << 32U) | bytesLow);
+    const int command = (flags & 0x1U) != 0 ? F_SETLK : F_SETLKW;  // FAIL_IMMEDIATELY
+    if (fcntl(fd, command, &lock) != 0) return crtFail(win32FileError(errno));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_UnlockFileEx(uint64_t handle, uint64_t, uint64_t,
+                                     uint64_t bytesLow, uint64_t bytesHigh,
+                                     uint64_t overlapped, uint64_t,
+                                     uint64_t) {
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        fd = handlePosixFd(it->second);
+    }
+    if (fd < 0) return crtFail(kCrtErrorInvalidHandle);
+    struct flock lock {};
+    lock.l_type = F_UNLCK;
+    lock.l_whence = SEEK_SET;
+    if (overlapped != 0) {
+        uint32_t offsetLow = 0;
+        uint32_t offsetHigh = 0;
+        if (!crtRead(overlapped + 16, &offsetLow, sizeof(offsetLow)) ||
+            !crtRead(overlapped + 20, &offsetHigh, sizeof(offsetHigh)))
+            return crtFail(kCrtErrorInvalidParameter);
+        lock.l_start = static_cast<off_t>(
+                (static_cast<uint64_t>(offsetHigh) << 32U) | offsetLow);
+    }
+    lock.l_len = static_cast<off_t>((bytesHigh << 32U) | bytesLow);
+    if (fcntl(fd, F_SETLK, &lock) != 0) return crtFail(win32FileError(errno));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- Volumes and time ----
+extern "C" uint64_t host_GetDiskFreeSpaceW(uint64_t directoryPtr, uint64_t sectorsPtr,
+                                          uint64_t bytesPtr, uint64_t freePtr,
+                                          uint64_t totalPtr, uint64_t, uint64_t,
+                                          uint64_t) {
+    std::string path;
+    if (!copyWidePath(directoryPtr, path)) return 0;
+    struct statvfs stats {};
+    if (statvfs(path.c_str(), &stats) != 0) return crtFail(win32FileError(errno));
+    const uint64_t fragment = stats.f_frsize != 0 ? stats.f_frsize : stats.f_bsize;
+    const uint64_t sectorsPerCluster = std::max<uint64_t>(1, fragment / 512U);
+    const uint64_t bytesPerSector = 512;
+    const uint64_t freeClusters = stats.f_bavail * sectorsPerCluster;
+    const uint64_t totalClusters = stats.f_blocks * sectorsPerCluster;
+    const uint32_t sectors = static_cast<uint32_t>(sectorsPerCluster);
+    const uint32_t bytes = static_cast<uint32_t>(bytesPerSector);
+    const uint32_t freeValue = static_cast<uint32_t>(freeClusters);
+    const uint32_t totalValue = static_cast<uint32_t>(totalClusters);
+    if ((sectorsPtr != 0 && !crtWrite(sectorsPtr, &sectors, sizeof(sectors))) ||
+        (bytesPtr != 0 && !crtWrite(bytesPtr, &bytes, sizeof(bytes))) ||
+        (freePtr != 0 && !crtWrite(freePtr, &freeValue, sizeof(freeValue))) ||
+        (totalPtr != 0 && !crtWrite(totalPtr, &totalValue, sizeof(totalValue))))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_SetLocalTime(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    // Changing the device clock needs a privileged Android API; refuse like a
+    // Windows process without SeSystemtimePrivilege.
+    return crtFail(kCrtErrorPrivilegeNotHeld);
+}
+extern "C" uint64_t host_SystemTimeToFileTime(uint64_t systemTimePtr,
+                                             uint64_t fileTimePtr, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    CrtSystemTime value;
+    if (!readSystemTime(systemTimePtr, value))
+        return crtFail(kCrtErrorInvalidParameter);
+    const uint64_t fileTime =
+            fileTimeFromUnix(static_cast<int64_t>(systemTimeToUnixSeconds(value)),
+                             value.milliseconds * 1000000U);
+    if (!crtWrite(fileTimePtr, &fileTime, sizeof(fileTime)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_FileTimeToSystemTime(uint64_t fileTimePtr,
+                                             uint64_t systemTimePtr, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    uint64_t fileTime = 0;
+    if (!crtRead(fileTimePtr, &fileTime, sizeof(fileTime)))
+        return crtFail(kCrtErrorInvalidParameter);
+    const timespec value = timespecFromFileTime(fileTime);
+    const CrtSystemTime result = systemTimeFromUnix(
+            value.tv_sec, static_cast<unsigned>(value.tv_nsec / 1000000L));
+    if (!writeSystemTime(systemTimePtr, result))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_SystemTimeToTzSpecificLocalTime(uint64_t timeZone,
+                                                        uint64_t universalPtr,
+                                                        uint64_t localPtr, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t) {
+    (void)timeZone;  // Windows TIME_ZONE_INFORMATION is not modelled; the
+                     // device timezone is the process timezone.
+    CrtSystemTime universal;
+    if (!readSystemTime(universalPtr, universal))
+        return crtFail(kCrtErrorInvalidParameter);
+    const time_t seconds =
+            static_cast<time_t>(systemTimeToUnixSeconds(universal));
+    struct tm local {};
+    if (localtime_r(&seconds, &local) == nullptr)
+        return crtFail(kCrtErrorInvalidParameter);
+    CrtSystemTime result;
+    result.year = local.tm_year + 1900;
+    result.month = static_cast<unsigned>(local.tm_mon + 1);
+    result.dayOfWeek = static_cast<unsigned>(local.tm_wday);
+    result.day = static_cast<unsigned>(local.tm_mday);
+    result.hour = static_cast<unsigned>(local.tm_hour);
+    result.minute = static_cast<unsigned>(local.tm_min);
+    result.second = static_cast<unsigned>(local.tm_sec);
+    result.milliseconds = universal.milliseconds;
+    if (!writeSystemTime(localPtr, result))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_TzSpecificLocalTimeToSystemTime(uint64_t timeZone,
+                                                        uint64_t localPtr,
+                                                        uint64_t universalPtr,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t, uint64_t,
+                                                        uint64_t) {
+    (void)timeZone;
+    CrtSystemTime local;
+    if (!readSystemTime(localPtr, local)) return crtFail(kCrtErrorInvalidParameter);
+    struct tm fields {};
+    fields.tm_year = local.year - 1900;
+    fields.tm_mon = static_cast<int>(local.month) - 1;
+    fields.tm_mday = static_cast<int>(local.day);
+    fields.tm_hour = static_cast<int>(local.hour);
+    fields.tm_min = static_cast<int>(local.minute);
+    fields.tm_sec = static_cast<int>(local.second);
+    fields.tm_isdst = -1;
+    const time_t seconds = mktime(&fields);
+    if (seconds == static_cast<time_t>(-1))
+        return crtFail(kCrtErrorInvalidParameter);
+    struct tm universal {};
+    if (gmtime_r(&seconds, &universal) == nullptr)
+        return crtFail(kCrtErrorInvalidParameter);
+    CrtSystemTime result;
+    result.year = universal.tm_year + 1900;
+    result.month = static_cast<unsigned>(universal.tm_mon + 1);
+    result.dayOfWeek = static_cast<unsigned>(universal.tm_wday);
+    result.day = static_cast<unsigned>(universal.tm_mday);
+    result.hour = static_cast<unsigned>(universal.tm_hour);
+    result.minute = static_cast<unsigned>(universal.tm_min);
+    result.second = static_cast<unsigned>(universal.tm_sec);
+    result.milliseconds = local.milliseconds;
+    if (!writeSystemTime(universalPtr, result))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_Beep(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                             uint64_t, uint64_t, uint64_t) {
+    // No PC speaker on Android. Windows itself treats Beep as best effort and
+    // callers never branch on it, so this is a cosmetic success.
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- MoveFileExW ----
+extern "C" uint64_t host_MoveFileExW(uint64_t existingPtr, uint64_t newPathPtr,
+                                    uint64_t flags, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kReplaceExisting = 0x1;
+    constexpr uint64_t kDelayUntilReboot = 0x4;
+    if ((flags & kDelayUntilReboot) != 0) return crtFail(kCrtErrorCallNotImplemented);
+    std::string existing;
+    std::string newPath;
+    if (!copyWidePath(existingPtr, existing) || !copyWidePath(newPathPtr, newPath))
+        return 0;
+    if ((flags & kReplaceExisting) != 0) {
+        (void)unlink(newPath.c_str());
+    } else if (access(newPath.c_str(), F_OK) == 0) {
+        return crtFail(kCrtErrorAlreadyExists);
+    }
+    if (std::rename(existing.c_str(), newPath.c_str()) != 0)
+        return crtFail(win32FileError(errno));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- Heap introspection ----
+extern "C" uint64_t host_HeapValidate(uint64_t heap, uint64_t, uint64_t block,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    auto entry = findHeapEntry(heap == 0 ? processHeapHandle() : heap);
+    if (!entry) return crtFail(kCrtErrorInvalidHandle);
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->destroyed) return crtFail(kCrtErrorInvalidHandle);
+    if (block == 0) return 1;
+    if (entry->allocations.find(block) == entry->allocations.end())
+        return crtFail(kCrtErrorInvalidParameter);
+    return 1;
+}
+extern "C" uint64_t host_HeapWalk(uint64_t heap, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    auto entry = findHeapEntry(heap == 0 ? processHeapHandle() : heap);
+    if (!entry) return crtFail(kCrtErrorInvalidHandle);
+    // The emulated heap is a map, not a walkable block list; report that
+    // instead of inventing heap entries.
+    return crtFail(kCrtErrorCallNotImplemented);
+}
+extern "C" uint64_t host_HeapQueryInformation(uint64_t heap, uint64_t infoClass,
+                                            uint64_t info, uint64_t infoLength,
+                                            uint64_t returnLengthPtr, uint64_t,
+                                            uint64_t, uint64_t) {
+    auto entry = findHeapEntry(heap == 0 ? processHeapHandle() : heap);
+    if (!entry) return crtFail(kCrtErrorInvalidHandle);
+    if (returnLengthPtr != 0) {
+        const uint32_t returnedBytes = sizeof(uint32_t);
+        if (!crtWrite(returnLengthPtr, &returnedBytes, sizeof(returnedBytes)))
+            return crtFail(kCrtErrorInvalidParameter);
+    }
+    if (infoClass != 0 || info == 0 || infoLength < sizeof(uint32_t))
+        return crtFail(kCrtErrorInvalidParameter);
+    const uint32_t compatibility = 0;  // HeapCompatibilityInformation: standard
+    if (!crtWrite(info, &compatibility, sizeof(compatibility)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_HeapCompact(uint64_t heap, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    auto entry = findHeapEntry(heap == 0 ? processHeapHandle() : heap);
+    if (!entry) return crtFail(kCrtErrorInvalidHandle);
+    return crtFail(kCrtErrorCallNotImplemented);
+}
+extern "C" uint64_t host_FreeLibraryAndExitThread(uint64_t module, uint64_t exitCode,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    host_FreeLibrary(module, 0, 0, 0, 0, 0, 0, 0);
+    host_ExitThread(exitCode, 0, 0, 0, 0, 0, 0, 0);
+    return 0;  // unreachable: ExitThread ends this thread
+}
+
+// ---- Handles ----
+extern "C" uint64_t host_DuplicateHandle(uint64_t sourceProcess, uint64_t sourceHandle,
+                                        uint64_t targetProcess, uint64_t targetPtr,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    (void)sourceProcess;
+    (void)targetProcess;
+    if (targetPtr == 0) return crtFail(kCrtErrorInvalidParameter);
+    uint64_t duplicate = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(sourceHandle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        HandleEntry copy = it->second;
+        if (copy.file != nullptr) {
+            // dup() keeps the same open file description (shared file pointer)
+            // while giving the duplicate its own descriptor to close.
+            const int duplicatedFd = dup(fileno(copy.file));
+            if (duplicatedFd < 0) return crtFail(win32FileError(errno));
+            const char* mode = copy.seekable ? (copy.writable ? "r+b" : "rb")
+                                             : (copy.writable ? "wb" : "rb");
+            FILE* stream = fdopen(duplicatedFd, mode);
+            if (stream == nullptr) {
+                close(duplicatedFd);
+                return crtFail(win32FileError(errno));
+            }
+            copy.file = stream;
+        } else if (copy.safFd >= 0) {
+            const int duplicatedFd = dup(copy.safFd);
+            if (duplicatedFd < 0) return crtFail(win32FileError(errno));
+            copy.safFd = duplicatedFd;
+        }
+        duplicate = g_nextHandle += 4;
+        g_handles.emplace(duplicate, std::move(copy));
+    }
+    if (!crtWrite(targetPtr, &duplicate, sizeof(duplicate)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_PeekNamedPipe(uint64_t handle, uint64_t buffer,
+                                      uint64_t bufferSize, uint64_t bytesReadPtr,
+                                      uint64_t availablePtr, uint64_t leftPtr,
+                                      uint64_t, uint64_t) {
+    int fd = -1;
+    bool pipeLike = false;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        fd = handlePosixFd(it->second);
+        pipeLike = !it->second.seekable;
+    }
+    if (fd < 0 || !pipeLike) return crtFail(kCrtErrorInvalidHandle);
+    if (buffer != 0 && bufferSize != 0) {
+        // Reading without consuming needs a peekable stream; anonymous pipes are
+        // not seekable, so the data copy cannot be honoured.
+        return crtFail(kCrtErrorCallNotImplemented);
+    }
+    int available = 0;
+    if (ioctl(fd, FIONREAD, &available) != 0) return crtFail(win32FileError(errno));
+    const uint32_t availableValue = static_cast<uint32_t>(std::max(0, available));
+    const uint32_t zero = 0;
+    if ((bytesReadPtr != 0 && !crtWrite(bytesReadPtr, &zero, sizeof(zero))) ||
+        (availablePtr != 0 &&
+         !crtWrite(availablePtr, &availableValue, sizeof(availableValue))) ||
+        (leftPtr != 0 && !crtWrite(leftPtr, &zero, sizeof(zero))))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- Console: no interactive console exists in the Android app ----
+extern "C" uint64_t host_GetConsoleMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    return crtFail(kCrtErrorInvalidHandle);
+}
+extern "C" uint64_t host_SetConsoleMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    return crtFail(kCrtErrorInvalidHandle);
+}
+extern "C" uint64_t host_GetConsoleCP(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    // The runtime decodes ANSI text as UTF-8 (CP_UTF8).
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 65001;
+}
+extern "C" uint64_t host_SetConsoleCtrlHandler(uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    // No console control events are generated, but registration is accepted so
+    // CRT cleanup installs its handler without failing.
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_GetNumberOfConsoleInputEvents(uint64_t, uint64_t,
+                                                       uint64_t, uint64_t,
+                                                       uint64_t, uint64_t,
+                                                       uint64_t, uint64_t) {
+    return crtFail(kCrtErrorInvalidHandle);
+}
+extern "C" uint64_t host_ReadConsoleInputW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    return crtFail(kCrtErrorInvalidHandle);
+}
+extern "C" uint64_t host_PeekConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    return crtFail(kCrtErrorInvalidHandle);
+}
+
+// ---- Rtl helpers ----
+extern "C" uint64_t host_RtlUnwind(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t,
+                                  uint64_t) {
+    // x64 has no legacy frame-based unwind records, so there is nothing this
+    // process can unwind without a CONTEXT. Guest code must use RtlUnwindEx.
+    // Report once so a guest relying on it is visible in the log.
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true))
+        std::fprintf(stderr,
+                     "ROTTR: RtlUnwind has no legacy frame table; guest code must use RtlUnwindEx\n");
+    return 0;
+}
+extern "C" uint64_t host_RtlPcToFileHeader(uint64_t pc, uint64_t basePtr,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    uint64_t base = 0;
+    if (registry != nullptr) {
+        for (PeImage* image : registry->initializationOrder()) {
+            if (image == nullptr || !image->loaded()) continue;
+            if (pc >= image->base() && pc - image->base() < image->imageSize()) {
+                base = image->base();
+                break;
+            }
+        }
+    }
+    if (base == 0) return crtFail(kCrtErrorInvalidHandle);
+    if (basePtr != 0 && !crtWrite(basePtr, &base, sizeof(base)))
+        return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return base;
+}
+
+// ---- Interlocked singly-linked lists ----
+// The 16-byte SLIST_HEADER is modelled as: [0..7] head entry, [8..9] depth.
+// Only these exports read the header, so the private layout is consistent.
+namespace {
+std::mutex g_slistMutex;
+}
+extern "C" uint64_t host_InitializeSListHead(uint64_t headPtr, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    if (headPtr == 0) return crtFail(kCrtErrorInvalidParameter);
+    const uint64_t empty[2] = {0, 0};
+    if (!crtWrite(headPtr, empty, sizeof(empty)))
+        return crtFail(kCrtErrorInvalidParameter);
+    return 0;
+}
+extern "C" uint64_t host_InterlockedPushEntrySList(uint64_t headPtr, uint64_t entryPtr,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t) {
+    if (headPtr == 0 || entryPtr == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_slistMutex);
+    uint64_t head = 0;
+    if (!crtRead(headPtr, &head, sizeof(head))) return 0;
+    if (!crtWrite(entryPtr, &head, sizeof(head))) return 0;  // entry->Next
+    const uint64_t newHead = entryPtr;
+    if (!crtWrite(headPtr, &newHead, sizeof(newHead))) return 0;
+    uint16_t depth = 0;
+    (void)crtRead(headPtr + 8, &depth, sizeof(depth));
+    ++depth;
+    (void)crtWrite(headPtr + 8, &depth, sizeof(depth));
+    return head;
+}
+extern "C" uint64_t host_InterlockedPopEntrySList(uint64_t headPtr, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t) {
+    if (headPtr == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_slistMutex);
+    uint64_t head = 0;
+    if (!crtRead(headPtr, &head, sizeof(head)) || head == 0) return 0;
+    uint64_t next = 0;
+    if (!crtRead(head, &next, sizeof(next))) return 0;
+    if (!crtWrite(headPtr, &next, sizeof(next))) return 0;
+    uint16_t depth = 0;
+    (void)crtRead(headPtr + 8, &depth, sizeof(depth));
+    if (depth != 0) --depth;
+    (void)crtWrite(headPtr + 8, &depth, sizeof(depth));
+    return head;
+}
+extern "C" uint64_t host_InterlockedFlushSList(uint64_t headPtr, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    if (headPtr == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_slistMutex);
+    uint64_t head = 0;
+    if (!crtRead(headPtr, &head, sizeof(head))) return 0;
+    const uint64_t empty[2] = {0, 0};
+    if (!crtWrite(headPtr, empty, sizeof(empty))) return 0;
+    return head;
+}
+extern "C" uint64_t host_QueryDepthSList(uint64_t headPtr, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    if (headPtr == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_slistMutex);
+    uint16_t depth = 0;
+    if (!crtRead(headPtr + 8, &depth, sizeof(depth))) return 0;
+    // Windows reports depth + 1 (the list head itself).
+    return static_cast<uint64_t>(depth) + 1ULL;
+}
+
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
     k32.exportsByName = {
         {"EncodePointer", reinterpret_cast<uint64_t>(&host_EncodePointer)},
         {"DecodePointer", reinterpret_cast<uint64_t>(&host_EncodePointer)},
+        // Step 4: CRT provider exports (ucrtbase / static-CRT DLL startup).
+        {"LocalAlloc", reinterpret_cast<uint64_t>(&host_LocalAlloc)},
+        {"LocalFree", reinterpret_cast<uint64_t>(&host_LocalFree)},
+        {"LocalReAlloc", reinterpret_cast<uint64_t>(&host_LocalReAlloc)},
+        {"GetStartupInfoA", reinterpret_cast<uint64_t>(&host_GetStartupInfoA)},
+        {"GetEnvironmentStrings", reinterpret_cast<uint64_t>(&host_GetEnvironmentStrings)},
+        {"GetEnvironmentStringsA", reinterpret_cast<uint64_t>(&host_GetEnvironmentStringsA)},
+        {"FreeEnvironmentStringsA", reinterpret_cast<uint64_t>(&host_FreeEnvironmentStringsA)},
+        {"GetStringTypeA", reinterpret_cast<uint64_t>(&host_GetStringTypeA)},
+        {"SetHandleCount", reinterpret_cast<uint64_t>(&host_SetHandleCount)},
+        {"OpenThread", reinterpret_cast<uint64_t>(&host_OpenThread)},
+        {"GetThreadPriority", reinterpret_cast<uint64_t>(&host_GetThreadPriority)},
+        {"FindFirstFileW", reinterpret_cast<uint64_t>(&host_FindFirstFileW)},
+        {"FindNextFileW", reinterpret_cast<uint64_t>(&host_FindNextFileW)},
+        {"FindFirstFileExW", reinterpret_cast<uint64_t>(&host_FindFirstFileExW)},
+        {"FindFirstFileExA", reinterpret_cast<uint64_t>(&host_FindFirstFileExA)},
+        {"MoveFileExW", reinterpret_cast<uint64_t>(&host_MoveFileExW)},
+        {"SetFileTime", reinterpret_cast<uint64_t>(&host_SetFileTime)},
+        {"GetFileTime", reinterpret_cast<uint64_t>(&host_GetFileTime)},
+        {"LockFileEx", reinterpret_cast<uint64_t>(&host_LockFileEx)},
+        {"UnlockFileEx", reinterpret_cast<uint64_t>(&host_UnlockFileEx)},
+        {"GetLogicalDrives", reinterpret_cast<uint64_t>(&host_GetLogicalDrives)},
+        {"GetDiskFreeSpaceW", reinterpret_cast<uint64_t>(&host_GetDiskFreeSpaceW)},
+        {"SetLocalTime", reinterpret_cast<uint64_t>(&host_SetLocalTime)},
+        {"SystemTimeToFileTime", reinterpret_cast<uint64_t>(&host_SystemTimeToFileTime)},
+        {"FileTimeToSystemTime", reinterpret_cast<uint64_t>(&host_FileTimeToSystemTime)},
+        {"SystemTimeToTzSpecificLocalTime", reinterpret_cast<uint64_t>(&host_SystemTimeToTzSpecificLocalTime)},
+        {"TzSpecificLocalTimeToSystemTime", reinterpret_cast<uint64_t>(&host_TzSpecificLocalTimeToSystemTime)},
+        {"Beep", reinterpret_cast<uint64_t>(&host_Beep)},
+        {"HeapValidate", reinterpret_cast<uint64_t>(&host_HeapValidate)},
+        {"HeapWalk", reinterpret_cast<uint64_t>(&host_HeapWalk)},
+        {"HeapQueryInformation", reinterpret_cast<uint64_t>(&host_HeapQueryInformation)},
+        {"HeapCompact", reinterpret_cast<uint64_t>(&host_HeapCompact)},
+        {"FreeLibraryAndExitThread", reinterpret_cast<uint64_t>(&host_FreeLibraryAndExitThread)},
+        {"DuplicateHandle", reinterpret_cast<uint64_t>(&host_DuplicateHandle)},
+        {"PeekNamedPipe", reinterpret_cast<uint64_t>(&host_PeekNamedPipe)},
+        {"GetConsoleMode", reinterpret_cast<uint64_t>(&host_GetConsoleMode)},
+        {"SetConsoleMode", reinterpret_cast<uint64_t>(&host_SetConsoleMode)},
+        {"GetConsoleCP", reinterpret_cast<uint64_t>(&host_GetConsoleCP)},
+        {"SetConsoleCtrlHandler", reinterpret_cast<uint64_t>(&host_SetConsoleCtrlHandler)},
+        {"GetNumberOfConsoleInputEvents", reinterpret_cast<uint64_t>(&host_GetNumberOfConsoleInputEvents)},
+        {"ReadConsoleInputW", reinterpret_cast<uint64_t>(&host_ReadConsoleInputW)},
+        {"PeekConsoleInputA", reinterpret_cast<uint64_t>(&host_PeekConsoleInputA)},
+        {"RtlUnwind", reinterpret_cast<uint64_t>(&host_RtlUnwind)},
+        {"RtlPcToFileHeader", reinterpret_cast<uint64_t>(&host_RtlPcToFileHeader)},
+        {"InitializeSListHead", reinterpret_cast<uint64_t>(&host_InitializeSListHead)},
+        {"InterlockedPushEntrySList", reinterpret_cast<uint64_t>(&host_InterlockedPushEntrySList)},
+        {"InterlockedPopEntrySList", reinterpret_cast<uint64_t>(&host_InterlockedPopEntrySList)},
+        {"InterlockedFlushSList", reinterpret_cast<uint64_t>(&host_InterlockedFlushSList)},
+        {"QueryDepthSList", reinterpret_cast<uint64_t>(&host_QueryDepthSList)},
         {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
         {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
         {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},

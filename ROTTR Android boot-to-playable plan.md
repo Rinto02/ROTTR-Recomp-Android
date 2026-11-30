@@ -127,14 +127,56 @@ new boot report, update this plan, and push.
   `runtime/src/jni_bridge.cpp` and the DXVK configure patch are first compiled in the
   Android APK step, which the cancelled run never finished.
 
-## Step 4 — Fill the real CRT provider gap (ucrtbase missing names)
+## Step 4 — Fill the real CRT provider gap (ucrtbase missing names) (CODE DONE, device run pending)
 - Done when `rottr_import_report` on `ucrtbase.dll` no longer reports missing CRT-kernel32
   names that block the game, and when the CRT contracts Rottr.exe needs are actually provided
   by a real provider (not just mapped).
-- This is the kernel32-mapped + real CRT provider step; the 32 missing kernel32 names from
-  ucrtbase, plus the 181 `api-ms-win-crt-*` missing names from Rottr.exe, both live here.
-- Note: the CRT-contract gap from step 2 is not owned by this step unless a real provider
-  is added; this step only owns the kernel32-mapped names that ucrtbase does not implement.
+- Device log `ROTTR_20261201_001604.log` (Xiaomi 25053RT47C, Android 17) shows the screen is
+  still unchanged for one reason: `Guest PE images mapped=10 imports=2347 unresolved=564`, then
+  `BOOT_FAIL dll_entry_point_failed: bink2w64.dll: dependency TLS callback or DllMain could not
+  complete.` bink2w64.dll is Bink's static-CRT DLL, so the game never starts. The CRT API-set
+  gap from step 2 is gone on device (`missing_imports.txt` has no `api-ms-win-crt-*` entries);
+  what remains is real missing kernel32 entry points: KERNEL32 180, WS2_32 108, USER32 71,
+  ADVAPI32 43, WINMM 31, CRYPT32 20, WLDAP32 16, GDI32 13, HID 12, dbghelp 9.
+- `rottr_import_report` before this change: `ucrtbase.dll` 134 imports, 32 missing kernel32
+  names; `bink2w64.dll` missing `LocalAlloc`, `GetStartupInfoA`, `GetEnvironmentStrings`,
+  `FreeEnvironmentStringsA`, `GetStringTypeA`, `SetHandleCount`, `OpenThread`,
+  `GetThreadPriority`.
+- Implemented as real providers in `runtime/src/win32_host.cpp` (not stubs):
+  LocalAlloc/LocalFree/LocalReAlloc on the emulated heap (LMEM_FIXED only, moveable blocks fail
+  with 87), GetStartupInfoA (104-byte struct, `STARTF_USESHOWWINDOW`/`SW_SHOWDEFAULT`),
+  GetEnvironmentStrings(A)/FreeEnvironmentStringsA keyed on the process env block,
+  GetStringTypeA (CT_CTYPE1; CT_CTYPE2/3 fail with 1004), SetHandleCount, OpenThread +
+  GetThreadPriority (threads this process owns report `STILL_ACTIVE` through
+  `GetExitCodeThread`), FindFirstFileW/FindNextFileW/FindFirstFileEx(A/W) with the real
+  592-byte `WIN32_FIND_DATAW`, MoveFileExW, Set/GetFileTime (`futimens`/`fstat`),
+  LockFileEx/UnlockFileEx (fcntl over the `OVERLAPPED` offset), GetLogicalDrives,
+  GetDiskFreeSpaceW (statvfs), SetLocalTime, SystemTimeToFileTime/FileTimeToSystemTime/
+  SystemTimeToTzSpecificLocalTime/TzSpecificLocalTimeToSystemTime (self-contained civil-date
+  math, no `timegm` on bionic), Beep, HeapValidate/HeapWalk/HeapQueryInformation/HeapCompact,
+  FreeLibraryAndExitThread, DuplicateHandle (dup of the POSIX fd, so the copy survives
+  `CloseHandle` of the original), PeekNamedPipe, the console group, RtlUnwind,
+  RtlPcToFileHeader, and the SLIST family.
+- Honest failures instead of fake success: HeapWalk/HeapCompact and a data-copying
+  PeekNamedPipe return `ERROR_CALL_NOT_IMPLEMENTED` (120), MoveFileExW with
+  `MOVEFILE_DELAY_UNTIL_REBOOT` returns 120, SetLocalTime returns 1314
+  (ERROR_PRIVILEGE_NOT_HELD), console input APIs return `ERROR_INVALID_HANDLE` (6), GetConsoleCP
+  reports 65001 to match the runtime's UTF-8 ANSI decoding, and RtlUnwind is a no-op with a
+  one-time diagnostic (x64 guest code must use RtlUnwindEx).
+- After the change: `ucrtbase.dll` 134 imports, **0 missing**; `bink2w64.dll` KERNEL32
+  **86/86 provided** (only its 9 `waveOut*` audio imports remain, which Bink only touches when
+  it opens an audio device).
+- Test: `tests/test_win32_crt_provider.cpp` resolves every new name, then exercises the CRT
+  startup contracts (LocalAlloc/ReAlloc zeroing, STARTUPINFOA, environment block round trip,
+  GetStringTypeA classification, OpenThread/GetThreadPriority, heap introspection, FILETIME
+  math incl. 2000-02-29, Set/GetFileTime, byte-range locks, DuplicateHandle surviving the
+  original close, SLIST push/pop/flush, console behaviour, wide FindFirstFileW listing with the
+  592-byte layout, FindFirstFileExW validation, MoveFileExW, GetDiskFreeSpaceW).
+- Local verification: build OK, `ctest` 51/51 (2 long tests skipped as before),
+  `tools/check_repo.sh` 21/21.
+- Next: install the new APK and paste the log; success is `bink2w64.dll` DllMain completing and
+  the boot report moving past `dll_entry_point_failed` (the next blocker should be one of the
+  WS2_32/USER32/ADVAPI32 groups above).
 
 ## Step 5 — Speed go/no-go
 - Required go/no-go. Before investing in graphics work, confirm you have an existing dynarec
@@ -148,4 +190,10 @@ new boot report, update this plan, and push.
   in code at 22:44, so the fix is present but not yet proven on the phone.
 - Step 2 verified locally with `rottr_import_report` on `ucrtbase.dll` and `ROTTR.exe`; the
   CRT-contract gap is a ucrtbase-provider gap, not a resolver gap.
-- Step 3 needs a device run to confirm the readable failures and the renamed markers.
+- Step 3 confirmed on device by `ROTTR_20261201_001604.log`: the failing module is named
+  (`BOOT_FAIL dll_entry_point_failed: bink2w64.dll`) and `HOST_RENDER_OK` fires for the
+  diagnostic frame, so the readable-failure part of step 3 holds; `BOOT_OK` is still
+  unreachable until step 4's CRT gap is closed, which is what the device log showed.
+- Step 4 verified locally with `rottr_import_report` (`ucrtbase.dll` 0 missing,
+  `bink2w64.dll` KERNEL32 86/86) and `test_win32_crt_provider`; a device run is still needed
+  to prove bink2w64's DllMain completes.
