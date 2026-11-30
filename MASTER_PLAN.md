@@ -306,14 +306,26 @@ Open the Actions tab: `checks` and `apk` green, artifact `rottr-debug-apk` prese
 
 | Area | Path | Notes |
 |---|---|---|
-| Root build | `CMakeLists.txt` | |
-| Android app | `android/` | |
-| Native game code | | |
-| DXVK / Vulkan layer | | |
-| Boot script | `android/run_boot.sh` | |
-| Checks | `tools/` | |
-| Termux requirements | `tools/termux_requirements.txt` | |
-| CI | `.github/workflows/android.yml` | |
+| Root build | `CMakeLists.txt` | One CMake project: host test targets (`ctest`) plus `rottr_android` shared lib for arm64-v8a; fetches Zydis v4.1.1 and Berkeley SoftFloat |
+| CMake presets | `CMakePresets.json` | `linux-debug` (host tests) and `android-arm64` (needs `ANDROID_NDK_HOME`) |
+| Android app | `android/` | Gradle module, applicationId `com.rottr.recomp`, minSdk 31, arm64-v8a only; native source hook `android/src/main/cpp/CMakeLists.txt` includes the root CMakeLists |
+| Android UI | `android/src/main/java/com/rottr/recomp/` | `MainActivity`, `LauncherScreen`, `BootScreen`, `GameFolder` (SAF folder picker), `NativeBridge` (JNI + `System.loadLibrary("rottr_android")`), `LogUtils` |
+| Manifest | `android/src/main/AndroidManifest.xml` | Single launcher `MainActivity`, landscape, storage/log permission |
+| Native runtime | `runtime/src/` | x64 interpret/translate runtime, Win32 host APIs, COM proxy, PE loader, D3D11 dispatch, Vulkan/audio/video/input |
+| Native headers | `runtime/include/rottr/` | Public headers for every runtime module |
+| Android WSI | `runtime/dxvk_android/wsi/android/` | Android window/monitor platform for DXVK Native |
+| DXVK build | `cmake/DxvkNative.cmake`, `cmake/patch_dxvk.cmake`, `cmake/android-arm64.meson.cross.in` | Fetches and Meson-builds pinned DXVK v3.2 for Android inside CI |
+| Headers input | `bin_input/` | mingw-w64 D3D11/DXGI headers used by `tools/gen_com_thunks.py`; game files here are gitignored |
+| COM generator | `tools/gen_com_thunks.py` | Generates `com_thunks_gen.cpp` at configure time |
+| Other tools | `tools/arm64_bench.cpp`, `tools/import_report.cpp` | Benchmark and PE import-coverage tools built by CMake |
+| Tests | `tests/` | One C++ test binary per subsystem; `tests/windows/` holds mingw-built PE fixtures |
+| Helper scripts | `scripts/` | Termux/box64 setup, log capture, device checks, D3D/ReMil lifting helpers |
+| Config | `config/` | `box64.env`, `dxvk.conf`, `wine.reg` presets for the reference stack |
+| Harness | `harness/shim.cpp` | Host shim used by the harness |
+| Checks | `tools/*.sh` | `bootstrap_termux.sh`, `check_env.sh`, `check_repo.sh`, `test_native.sh`, `test_vulkan.sh`, `test_dxvk.sh`, `test_boot.sh`, `test_all.sh` |
+| Termux requirements | `tools/termux_requirements.txt` | One line per tool: name, install source, version, date; replayed by `tools/bootstrap_termux.sh` |
+| Boot script | `android/run_boot.sh` | adb install/launch + logcat capture, asserts `BOOT_OK` |
+| CI | `.github/workflows/build-android.yml` | Host ctest, mingw PE fixture, DXVK, Gradle `assembleDebug`, APK artifact |
 
 ## 12. Status tracker (agent ticks as it goes)
 
