@@ -5,6 +5,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <cstring>
+#include "rottr/guest_mem.h"
+#include "rottr/x64_bridge.h"
+#include "rottr/x64_runtime.h"
 
 extern "C" {
 uint64_t host_HeapCreate(uint64_t options, uint64_t initialSize, uint64_t maximumSize,
@@ -76,6 +80,87 @@ int main() {
         !expect(host_HeapAlloc(customHeap, 0, 16, 0, 0, 0, 0, 0) == 0,
                 "destroyed heap handles must be rejected"))
         return 1;
+
+    // Exercise HeapAlloc through the real guest-to-host bridge so the
+    // allocation must come from the guest address space, not host malloc.
+    rottr_guest_mem* guestMemory = rottr_guest_reserve(0x40000);
+    if (!expect(guestMemory != nullptr, "guest heap address space must reserve"))
+        return 1;
+    const uint64_t guestBase =
+            reinterpret_cast<uintptr_t>(rottr_guest_base(guestMemory));
+    void* guestStack = rottr_guest_reserve_region(guestMemory, nullptr, 0x4000);
+    if (!expect(guestStack != nullptr, "guest heap test stack must reserve") ||
+        !expect(rottr_guest_commit_pages(
+                    guestMemory, reinterpret_cast<uintptr_t>(guestStack),
+                    0x4000) == 0, "guest heap test stack must commit"))
+        return 1;
+    rottr::X64GuestMemory guest{
+            guestBase, static_cast<uint8_t*>(rottr_guest_base(guestMemory)),
+            0x40000, true, true, guestMemory};
+    rottr::ensureHostModulesRegistered();
+    const uint64_t heapAllocProc = rottr::resolveHostExport(
+            "kernel32.dll", "HeapAlloc", 0, false);
+    const uint64_t heapFreeProc = rottr::resolveHostExport(
+            "kernel32.dll", "HeapFree", 0, false);
+    const uint64_t heapDestroyProc = rottr::resolveHostExport(
+            "kernel32.dll", "HeapDestroy", 0, false);
+    uint64_t guestHeap = host_HeapCreate(0, 0, 0, 0, 0, 0, 0, 0);
+    rottr_cpu guestCpu{};
+    rottr_cpu_reset(&guestCpu, guestBase, guestBase + 0x4000);
+    guestCpu.gpr[4] = reinterpret_cast<uintptr_t>(guestStack) + 0x3ff0;
+    guestCpu.gpr[1] = guestHeap;
+    guestCpu.gpr[2] = 0;
+    guestCpu.gpr[9] = 96;
+    uint64_t guestBlock = 0;
+    if (!expect(heapAllocProc != 0 && heapFreeProc != 0 &&
+                heapDestroyProc != 0 && guestHeap != 0 &&
+                rottr::callHostProc(heapAllocProc, guestCpu, guest, guestBlock),
+                "guest HeapAlloc must be callable through the host bridge") ||
+        !expect(guestBlock >= guestBase && guestBlock < guestBase + 0x40000,
+                "guest HeapAlloc must return an address in guest memory"))
+        return 1;
+    rottr_mem_result guestRange{};
+    if (!expect(rottr_guest_check(
+                    guestMemory, guestBlock, 96,
+                    ROTTR_MEM_READ | ROTTR_MEM_WRITE, &guestRange) != 0,
+                "guest heap allocation must be committed and writable"))
+        return 1;
+    std::memset(guestRange.host, 0x6b, 96);
+    guestCpu.gpr[1] = guestHeap;
+    guestCpu.gpr[2] = 0;
+    guestCpu.gpr[9] = guestBlock;
+    uint64_t freeResult = 0;
+    if (!expect(rottr::callHostProc(
+                    heapFreeProc, guestCpu, guest, freeResult) && freeResult != 0,
+                "guest HeapFree must release a guest allocation"))
+        return 1;
+    rottr_mem_region_info guestRegion{};
+    if (!expect(rottr_guest_query_region(
+                    guestMemory, guestBlock, &guestRegion) == 0,
+                "guest HeapFree must release the guest address region"))
+        return 1;
+
+    // HeapDestroy must also release allocations that the guest did not free.
+    guestCpu.gpr[1] = guestHeap;
+    guestCpu.gpr[2] = 0;
+    guestCpu.gpr[9] = 128;
+    uint64_t pendingGuestBlock = 0;
+    if (!expect(rottr::callHostProc(
+                    heapAllocProc, guestCpu, guest, pendingGuestBlock) &&
+                pendingGuestBlock != 0,
+                "guest heap second allocation must succeed"))
+        return 1;
+    guestCpu.gpr[1] = guestHeap;
+    uint64_t destroyResult = 0;
+    if (!expect(rottr::callHostProc(
+                    heapDestroyProc, guestCpu, guest, destroyResult) &&
+                destroyResult != 0,
+                "guest HeapDestroy must be callable through the bridge") ||
+        !expect(rottr_guest_query_region(
+                    guestMemory, pendingGuestBlock, &guestRegion) == 0,
+                "HeapDestroy must release outstanding guest allocations"))
+        return 1;
+    rottr_guest_release(guestMemory);
 
     const int kMaxAllocs = 4096;
     const int kOps = 1000000;
