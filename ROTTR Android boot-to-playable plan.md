@@ -94,19 +94,33 @@ new boot report, update this plan, and push.
   and `rottr_import_report /storage/emulated/0/Download/Maglev/ROTTR/ROTTR.exe`.
 - Next: step 3.
 
-## Step 3 — Readable failures and cleaner boot markers
+## Step 3 — Readable failures and cleaner boot markers (CODE DONE, device run pending)
 - Done when the device log clearly says which import failed and which DLL, and the boot
   marker only fires on first game Present.
-- Fill `unresolved_imports_hit` with the failing import name already computed by the loader.
-- In the `dll_entry_point_failed` path, name the DLL that failed to load.
-- Clear API ring/heap/module state between launches so the second launch is not polluted.
-- Rename the render-loop marker to `HOST_RENDER_OK` and log `BOOT_OK` only on first game
-  Present.
-- Return the real thread id from `GetCurrentThreadId` and use the same id in
-  `CreateThread`/`OpenThread`/user32 window code.
-- Update `run_boot.sh`/`test_boot.sh` to use the new markers and the cleared state path.
-- Write the full missing-import list to a file so each run is auditable.
-- Next: step 4.
+- Done when a new APK is installed and `android/run_boot.sh` is run on the phone.
+- `unresolved_imports_hit`: the trap path now falls back to the executor's
+  `UNIMPL <dll>!<name>` description when the fault address is not an IAT slot (`a05776d`,
+  `b385c7e`). Both paths also log `BOOT_FAIL unresolved import trap: <name>`.
+- `dll_entry_point_failed`: the registry records the innermost failing module via
+  `failedModuleName()`, so the report and `BOOT_FAIL` name the DLL (`b385c7e`, test in
+  `tests/test_win32_dllmain.cpp` with a DllMain that returns FALSE).
+- Launch state: `resetApiCallRing()` runs at the start of every launch, and the heap,
+  command line, process environment and module registry are already reset in
+  `GuestImageState::~GuestImageState` (`fbcb1d0`, test in `tests/test_x64_bridge.cpp`).
+- Markers: the diagnostic renderer logs `HOST_RENDER_OK`; `BOOT_OK` is logged only from
+  `rottr_wsi_android_frame_presented()`, which the DXVK patch calls from
+  `Presenter::presentImage` on the first guest swapchain Present (`2847675`,
+  `cmake/patch_dxvk.cmake`, checks in `tools/test_boot.sh`).
+- Thread ids: `GetCurrentThreadId` returns the kernel tid, `CreateThread` publishes the
+  same id through `lpThreadId`, and `GetWindowThreadProcessId` reports the recorded main
+  guest thread (`c4440d1`, test in `tests/test_win32_threads.cpp`).
+- Full missing-import list: written to `<log dir>/missing_imports.txt` at load time, next
+  to the boot report (`fbcb1d0`).
+- Local verification: build OK, `test_win32_dllmain` / `test_x64_bridge` /
+  `test_win32_threads` / `test_pe_modules` pass, patch_dxvk applies the Present hook
+  idempotently (`fbcb1d0`..HEAD). No device log yet.
+- Next: install the APK from the pushed build and paste the new device log; the first
+  `BOOT_OK` or `BOOT_FAIL` line decides step 3 and points at step 4 work.
 
 ## Step 4 — Fill the real CRT provider gap (ucrtbase missing names)
 - Done when `rottr_import_report` on `ucrtbase.dll` no longer reports missing CRT-kernel32
