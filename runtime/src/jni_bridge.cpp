@@ -82,6 +82,7 @@ struct GuestImageState {
     std::vector<void*> processRegions;
 
     ~GuestImageState() {
+        rottr::resetGuestHeaps();
         rottr::setGuestProcessCommandLine(0, 0);
         rottr::setGuestProcessEnvironment(0, 0);
         if (modules && !tlsBlocks.empty())

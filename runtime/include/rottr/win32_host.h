@@ -21,6 +21,7 @@ bool joinGuestThreads();
 void setGuestProcessEnvironment(uint64_t pebAddress, uint64_t mainTebAddress);
 uint64_t guestProcessPebAddress();
 uint64_t guestProcessHeapHandle();
+void resetGuestHeaps();
 void setGuestProcessCommandLine(uint64_t ansiAddress, uint64_t wideAddress);
 extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);

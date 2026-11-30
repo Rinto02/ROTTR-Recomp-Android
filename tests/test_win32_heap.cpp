@@ -39,6 +39,17 @@ int main() {
                                           0, 0, 0, 0, 0);
     if (!expect(customHeap != 0, "HeapCreate must return an opaque heap handle"))
         return 1;
+    uint64_t zeroBlock = host_HeapAlloc(customHeap, 0x8, 32, 0, 0, 0, 0, 0);
+    if (!expect(zeroBlock != 0, "HEAP_ZERO_MEMORY allocation must succeed"))
+        return 1;
+    for (size_t i = 0; i < 32; ++i) {
+        if (!expect(reinterpret_cast<uint8_t*>(zeroBlock)[i] == 0,
+                    "HEAP_ZERO_MEMORY must clear allocated bytes"))
+            return 1;
+    }
+    if (!expect(host_HeapFree(customHeap, 0, zeroBlock, 0, 0, 0, 0, 0) != 0,
+                "zeroed allocation must be freeable"))
+        return 1;
     uint64_t customBlock = host_HeapAlloc(customHeap, 0, 128, 0, 0, 0, 0, 0);
     if (!expect(customBlock != 0, "custom HeapAlloc must succeed") ||
         !expect(host_HeapSize(customHeap, 0, customBlock, 0, 0, 0, 0, 0) == 128,
@@ -54,6 +65,10 @@ int main() {
                     "HeapReAlloc must preserve existing bytes"))
             return 1;
     }
+    uint64_t pendingBlock = host_HeapAlloc(customHeap, 0, 64,
+                                           0, 0, 0, 0, 0);
+    if (!expect(pendingBlock != 0, "HeapDestroy test allocation must succeed"))
+        return 1;
     if (!expect(host_HeapFree(customHeap, 0, resized, 0, 0, 0, 0, 0) != 0,
                 "HeapFree must release custom heap allocations") ||
         !expect(host_HeapDestroy(customHeap, 0, 0, 0, 0, 0, 0, 0) != 0,

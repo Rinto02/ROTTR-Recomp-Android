@@ -3593,6 +3593,28 @@ extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
 uint64_t guestProcessHeapHandle() {
     return host_GetProcessHeap(0, 0, 0, 0, 0, 0, 0, 0);
 }
+void resetGuestHeaps() {
+    std::vector<std::shared_ptr<HeapEntry>> entries;
+    {
+        std::lock_guard<std::mutex> lock(g_heapsMutex);
+        for (auto it = g_heaps.begin(); it != g_heaps.end();) {
+            entries.push_back(it->second);
+            if (it->second->processHeap) {
+                ++it;
+            } else {
+                it = g_heaps.erase(it);
+            }
+        }
+    }
+    for (const auto& entry : entries) {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        for (const auto& allocation : entry->allocations)
+            releaseHeapAllocation(allocation.first, allocation.second);
+        entry->allocations.clear();
+        entry->allocatedBytes = 0;
+        if (!entry->processHeap) entry->destroyed = true;
+    }
+}
 // ---- Synchronization ----
 extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
