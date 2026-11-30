@@ -84,11 +84,17 @@ int main() {
 
     std::vector<uint8_t> bDll = buildB(markerAddress);
     std::vector<uint8_t> aDll = buildA(markerAddress);
+    Builder noEntryBuilder(0x140030000ULL, 0x5000, 0x4000);
+    noEntryBuilder.dll(true);
+    noEntryBuilder.entry(0);
+    noEntryBuilder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    std::vector<uint8_t> noEntryDll = noEntryBuilder.build();
     rottr::PeModuleRegistry registry(memory);
     registry.setFileOpener([&](const std::string& name,
                                std::vector<uint8_t>& bytes) -> bool {
         if (name == "b.dll") { bytes = bDll; return true; }
         if (name == "a.dll") { bytes = aDll; return true; }
+        if (name == "noentry.dll") { bytes = noEntryDll; return true; }
         return false;
     });
 
@@ -146,6 +152,17 @@ int main() {
     if (!expect(rottr_guest_read(memory, markerAddress, &marker, 1) == 0 &&
                 marker == 2,
                 "dependent DllMain must observe and advance its dependency's marker"))
+        return 1;
+
+    // A DLL with AddressOfEntryPoint == 0 has no DllMain. It must still
+    // initialize successfully instead of trying to call address zero.
+    rottr::PeLoadOptions noEntryOptions;
+    noEntryOptions.loadBase = base + 0x1000000U;
+    rottr::PeImage* noEntry = registry.loadModule(
+            "noentry.dll", &error, noEntryOptions);
+    if (!expect(noEntry != nullptr, "DLL without an entry point must load") ||
+        !expect(registry.callEntryPoints(cpu, guest),
+                "DLL without DllMain must not trigger a null guest call"))
         return 1;
 
     std::printf("OK (order=b->a, marker=%u)\n", marker);

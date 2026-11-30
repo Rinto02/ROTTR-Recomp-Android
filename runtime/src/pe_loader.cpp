@@ -1518,6 +1518,12 @@ bool PeImage::runTlsCallbacksWithReason(rottr_cpu& cpu,
 bool PeImage::callDllMain(rottr_cpu& cpu, const X64GuestMemory& guest,
                           uint32_t reason, uint64_t& outResult) const {
     if (!loaded() || !isDll()) return false;
+    // PE DLLs may have no entry point. Windows skips DllMain in that case;
+    // TLS callbacks (if present) are still dispatched separately.
+    if (entryPoint() == 0) {
+        outResult = 1;
+        return true;
+    }
     uint64_t result = 0;
     if (!rottr::callGuestProc(rottr::registerGuestCallback(entryPoint()), cpu,
                               guest, base_, reason, 0, 0, result)) {

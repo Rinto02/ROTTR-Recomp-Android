@@ -107,9 +107,9 @@ uint64_t registerGuestCallback(uint64_t guestAddr);
 // Look up a guest function address by host call handle.
 uint64_t resolveGuestCallback(uint64_t handle);
 
-// Call a guest function from host context. Writes return value into guest RAX
-// and restores guest RIP to the return address. Returns false if the guest
-// faults or does not return cleanly.
+// Call a guest function from host context. On success, writes the return value
+// and restores the saved CPU state. On failure, preserves the faulting guest
+// CPU state so startup reports can identify the actual callback failure.
 bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
                    const X64GuestMemory& memory,
                    uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9,

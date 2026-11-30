@@ -651,8 +651,13 @@ std::string attempt_guest_startup(GuestImageState& state,
                 sizeof(exitProcessAddress));
     const uint64_t threadStartAddress =
             reinterpret_cast<uintptr_t>(threadStartStub);
-    if (guestEntryPoint == 0 || exitProcessAddress == 0 ||
-        rottr_guest_write(state.memory.get(), threadStartAddress,
+    if (guestEntryPoint == 0 || exitProcessAddress == 0) {
+        reportData.stopReason = "guest_process_setup_failed";
+        reportData.detail =
+                "The EXE entry point or kernel32!ExitProcess export is null.";
+        return "Guest process startup failed: null EXE entry point or ExitProcess export.\n";
+    }
+    if (rottr_guest_write(state.memory.get(), threadStartAddress,
                           threadStartCode, sizeof(threadStartCode)) != 0 ||
         rottr_guest_protect_pages(state.memory.get(),
                                   static_cast<uintptr_t>(threadStartAddress),
