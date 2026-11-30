@@ -75,7 +75,6 @@ FetchContent_Declare(
     zydis
     URL https://github.com/zyantific/zydis/archive/refs/tags/v4.1.1.tar.gz
     URL_HASH SHA256=45c6d4d499a1cc80780f7834747c637509777c01dca1e98c5e7c0bfaccdb1514
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 # Zydis' tarball has no submodule for zycore, so fetch the exact zycore
 # commit its v4.1.1 tag points at and hand it over explicitly.
@@ -83,7 +82,6 @@ FetchContent_Declare(
     zycore
     URL https://github.com/zyantific/zycore-c/archive/0b2432ced0884fd152b471d97ecf0258ff4d859f.tar.gz
     URL_HASH SHA256=698e4623e661db312eb9da327519f53f0a9dd7fbbfacf02159687bca62369467
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(zycore)
 set(ZYAN_ZYCORE_PATH "${zycore_SOURCE_DIR}" CACHE PATH "" FORCE)
@@ -94,7 +92,6 @@ FetchContent_Declare(
     softfloat
     URL https://github.com/ucb-bar/berkeley-softfloat-3/archive/afdc157e71f0d97508301ac0965defead49c679b.tar.gz
     URL_HASH SHA256=fe5b8f89b44a706c16d1b780dbc8ea119f6e341c3b8d3b3e0952e0e98ba5a829
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(softfloat)
 if(NOT TARGET softfloat)
