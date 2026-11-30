@@ -110,6 +110,15 @@ Always:
 
 **Do not commit game files including ROTTR.exe.**
 
+
+
+### Cross-check findings (from bin_input/census_crosscheck.md, owner-supplied)
+- `executor_supported=false` in census.json is NOT proof of a gap: 161 of the 460 flagged mnemonics appear in `x64_exec.cpp`; only 299 are absent and are candidates, not confirmed gaps. Check each against the executor before adding code.
+- `census.cpp`'s static `supported*` lists disagree with the executor; update them to reflect what the executor actually implements (best-effort, both evolving). Add this as a plan task.
+- Imports: separate Windows imports (kernel32/user32/...) from imports provided by game/runtime DLLs (steam_api64, EOSSDK, etc.). An import resolved by a supplied DLL only means that DLL lists the export; it does not show the DLL loads or its own imports work. Project-registered imports may be placeholders.
+- Do NOT create fake Steam or EOS functions; those DLLs are loaded unmodified (K2.1). Census shows steam_api64.dll (161 imports, 179 decode failures) and EOSSDK-Win64-Shipping.dll (528 imports, 12108 decode failures) - optional hardware DLLs.
+- Census is PARTIAL: only ROTTR.exe (plus 15 helper DLLs/EXEs) scanned; not the full game. `pipe_cache.bin` not scanned.
+- Build note: latest code did not compile; SoftFloat `v3e` (tag not found) was changed to `master` in a temporary copy. census.cpp, pe_inspect.cpp, x64_decode.cpp compiled without source edits. Census is not app output; import results may differ in a working build. No game file was run.
 ## K5. Finish the CPU executor
 - [x] **K5.1 (B6)** Audit x87 instructions, including remaining transcendental behavior, precision, rounding, exceptions and environment save/restore.
 - [x] **K5.2 (B7)** Audit every VEX form against the CPUID bits reported. Add missing ones or stop advertising them.
