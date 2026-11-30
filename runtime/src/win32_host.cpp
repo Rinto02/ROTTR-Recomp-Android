@@ -6137,6 +6137,10 @@ extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, nBufferLength, ui
     const char* fileName = reinterpret_cast<const char*>(lpFileName);
     if (fileName == nullptr || fileName[0] == '\\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
+    // ANSI version: delegate to wide version
+    return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
+}
         return 0;
     }
     // On Android, just return the path as-is (already native)
