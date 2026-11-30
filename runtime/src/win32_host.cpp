@@ -5314,12 +5314,12 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
                                                   uint64_t, uint64_t,
                                                   uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
-    std::wstring name;
+    std::string name;
     if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    std::wstring value;
+    std::string value;
     if (valuePtr != 0 && !copyGuestWideString(valuePtr, value)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
@@ -5570,6 +5570,13 @@ extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
                                               uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
 extern "C" uint64_t host_GetLogicalDrives(uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t) {
     // Android: return drive bitmask with drive A available
