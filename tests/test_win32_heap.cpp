@@ -137,7 +137,8 @@ int main() {
         return 1;
     std::memset(guestRange.host, 0x6b, 96);
     const uint32_t compatibilityMode = 2;
-    const uint64_t compatibilityAddress = guestBase + 0x2000;
+    const uint64_t compatibilityAddress =
+            reinterpret_cast<uintptr_t>(guestStack) + 0x200;
     if (!expect(rottr_guest_write(guestMemory, compatibilityAddress,
                                   &compatibilityMode,
                                   sizeof(compatibilityMode)) == 0,

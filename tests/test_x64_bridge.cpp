@@ -154,6 +154,12 @@ int main() {
             "kernel32.dll", "GetProcAddress", 0, false);
     const uint64_t getTickCount = rottr::resolveHostExport(
             "KERNEL32.DLL", "GetTickCount", 0, false);
+    const uint64_t setErrorMode = rottr::resolveHostExport(
+            "kernel32.dll", "SetErrorMode", 0, false);
+    const uint64_t outputDebugStringA = rottr::resolveHostExport(
+            "kernel32.dll", "OutputDebugStringA", 0, false);
+    const uint64_t setThreadPriority = rottr::resolveHostExport(
+            "kernel32.dll", "SetThreadPriority", 0, false);
     const uint64_t getTickCountKernelbase = rottr::resolveHostExport(
             "kernelbase.dll", "GetTickCount", 0, false);
     const uint64_t getTopWindow = rottr::resolveHostExport(
@@ -168,6 +174,9 @@ int main() {
             "user32.dll", "GetWindow", 0, false);
     if (!expect(getTickCountKernelbase == getTickCount,
                 "kernelbase exports must forward to kernel32") ||
+        !expect(setErrorMode != 0 && outputDebugStringA != 0 &&
+                setThreadPriority != 0,
+                "observed KERNEL32 startup imports must be registered") ||
         !expect(getTopWindow != 0 && getWindowLongA != 0 &&
                 getActiveWindow != 0 && getWindowThreadProcessId != 0 &&
                 getWindow != 0,
@@ -206,6 +215,34 @@ int main() {
                 "LoadLibraryA must fail explicitly for an unregistered module")) {
         return 1;
     }
+    rottr_cpu_reset(&cpu, base, base + 4096);
+    cpu.gpr[1] = 0x1234;
+    uint64_t errorModeResult = 0;
+    if (!expect(rottr::callHostProc(setErrorMode, cpu, guest,
+                                   errorModeResult) && errorModeResult == 0,
+                "SetErrorMode must return the previous process error mode"))
+        return 1;
+    cpu.gpr[1] = 0;
+    if (!expect(rottr::callHostProc(setErrorMode, cpu, guest,
+                                   errorModeResult) && errorModeResult == 0x1234,
+                "SetErrorMode must preserve and update its process mode"))
+        return 1;
+    const char debugText[] = "host API regression";
+    rottr_guest_write(mem, base + 0x1100, debugText, sizeof(debugText));
+    cpu.gpr[1] = base + 0x1100;
+    uint64_t debugResult = 1;
+    if (!expect(rottr::callHostProc(outputDebugStringA, cpu, guest, debugResult) &&
+                debugResult == 0,
+                "OutputDebugStringA must safely consume a guest string"))
+        return 1;
+    cpu.gpr[1] = static_cast<uint64_t>(-2LL);
+    cpu.gpr[2] = 0;
+    uint64_t priorityResult = 0;
+    if (!expect(rottr::callHostProc(setThreadPriority, cpu, guest, priorityResult) &&
+                priorityResult != 0,
+                "SetThreadPriority must resolve for guest threads"))
+        return 1;
+
     rottr_cpu_reset(&cpu, base, base + 4096);
     cpu.gpr[1] = 0;
     uint64_t windowResult = 0;

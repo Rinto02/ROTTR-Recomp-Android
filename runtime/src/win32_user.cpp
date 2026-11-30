@@ -23,7 +23,22 @@ extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
 namespace {
 
 bool gWrite(uint64_t address, const void* src, size_t size) {
-    return rottr_guest_write(rottr_guest_default_mem(),
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory != nullptr && memory->data != nullptr &&
+        address >= memory->base &&
+        address - memory->base <= memory->size &&
+        size <= memory->size - static_cast<size_t>(address - memory->base)) {
+        if (memory->allocator != nullptr)
+            return rottr_guest_write(
+                    memory->allocator, static_cast<uintptr_t>(address),
+                    src, size) == 0;
+        std::memcpy(memory->data + static_cast<size_t>(
+                            address - memory->base), src, size);
+        return true;
+    }
+    rottr_guest_mem* defaultMemory = rottr_guest_default_mem();
+    return defaultMemory != nullptr &&
+           rottr_guest_write(defaultMemory,
                              static_cast<uintptr_t>(address), src, size) == 0;
 }
 

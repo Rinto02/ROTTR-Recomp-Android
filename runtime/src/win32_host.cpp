@@ -931,11 +931,11 @@ std::string normalizeHostModuleName(const std::string& name) {
     return result;
 }
 bool hasRegisteredHostModule(const std::string& name) {
-    std::lock_guard<std::mutex> lock(hostModulesMutex());
-    for (const HostModule& module : hostModules()) {
-        if (normalizeHostModuleName(module.name) == name) return true;
-    }
-    return false;
+    if (isHostModuleRegistered(name)) return true;
+    // Windows supplies these system DLLs on PC. They are not expected beside
+    // the game; APIs not yet ported still fail GetProcAddress explicitly.
+    return name == "iphlpapi.dll" || name == "hid.dll" ||
+           name == "msacm32.dll";
 }
 uint64_t hostModuleHandle(const std::string& name) {
     std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
