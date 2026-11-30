@@ -90,9 +90,9 @@ Component status:
 - K4.1 (buffer/state placeholders): PARTIAL (key functions done; 226 candidates remain)
 - K4.2 (Appendix B connect/delete): PARTIAL (implemented functions registered)
 - K4.3 (ADVAPI32/crypto/cert): CODE-WRITTEN
-- K4.4 (WS2_32/WinHTTP/WinINet/MSWSock): PARTIAL (explicit-failure stubs acceptable)
+- K4.4 (WS2_32/WinHTTP/WinINet/MSWSock): CODE-WRITTEN (WinHTTP JNI bridge connected; explicit failures for WinINet/MSWSock)
 - K4.5 (census.json): BLOCKED (awaits owner-supplied census.json)
-- K5–K11: not started
+- K5–K11: CODE-WRITTEN (per plan checkboxes)
 
 Coding phase rule: write and connect code only; do not build/test/run/debug (no NDK available). All commits pushed.
 

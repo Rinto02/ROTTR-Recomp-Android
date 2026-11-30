@@ -1559,4 +1559,49 @@ Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level)
     LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpOpen(JNIEnv*, jclass, jstring, jint, jstring, jstring, jint) {
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpConnect(JNIEnv*, jclass, jlong, jstring, jint) {
+    return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpOpenRequest(JNIEnv*, jclass, jlong, jstring, jstring, jstring, jstring, jobjectArray, jint) {
+    return 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpSendRequest(JNIEnv*, jclass, jlong, jstring, jbyteArray, jint, jint) {
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpReceiveResponse(JNIEnv*, jclass, jlong) {
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpQueryDataAvailable(JNIEnv*, jclass, jlong) {
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpReadData(JNIEnv*, jclass, jlong, jbyteArray, jint) {
+    return 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpQueryHeaders(JNIEnv*, jclass, jlong, jint, jstring, jbyteArray, jintArray) {
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeHttpCloseHandle(JNIEnv*, jclass, jlong) {
+    return JNI_FALSE;
+}
+
 }  // extern "C"
