@@ -6149,6 +6149,21 @@ extern "C" uint64_t host_MoveFileExW(uint64_t lpExistingFileName, uint64_t lpNew
 extern "C" uint64_t host_CopyFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t lpProgressRoutine, uint64_t lpData, uint64_t dwFlags, uint64_t lpCancel, uint64_t lpReserved) {
     // K4.1: copy file with progress notification
     const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
+extern "C" uint64_t host_DuplicateHandle(uint64_t hSourceProcessHandle, uint64_t hSourceHandle, uint64_t hTargetProcessHandle, uint64_t lpTargetHandle, uint64_t dwDesiredAccess, uint64_t bInheritHandle, uint64_t dwOptions) {
+    // K4.1: duplicate a handle
+    (void)hSourceProcessHandle; (void)hTargetProcessHandle; (void)dwDesiredAccess;
+    (void)bInheritHandle; (void)dwOptions;
+    
+    // Simple implementation: if handles are valid, return a duplicate
+    // In a full implementation, this would use dup2 or similar
+    if (hSourceHandle == 0 || hTargetProcessHandle == 0) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    // Return the source handle as "duplicated"
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return hSourceHandle;
+}
     const char* newName = reinterpret_cast<const char*>(lpNewFileName);
     if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
