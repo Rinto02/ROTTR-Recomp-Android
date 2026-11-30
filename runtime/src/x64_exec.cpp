@@ -9,6 +9,7 @@
 #include "rottr/win32_host.h"
 #include "rottr/x64_decode.h"
 
+extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" {
 #include <softfloat.h>
 }
