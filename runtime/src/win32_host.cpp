@@ -27,6 +27,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <vector>
@@ -5617,6 +5618,7 @@ extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInf
 }
 
 extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
+    (void)fInfoLevelId; (void)lpFileInformation;
     const char* path = reinterpret_cast<const char*>(lpFileName);
     if (path == nullptr || path[0] == '\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
@@ -5929,7 +5931,7 @@ extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
                                          uint64_t lpString2, uint64_t cchString2,
                                          uint64_t retFlags, uint64_t,
                                          uint64_t) {
-    (void)locale;
+    (void)locale; (void)retFlags;
 
     constexpr uint64_t NORM_IGNORECASE = 0x1;
     constexpr uint64_t CSTR_LESS_THAN = 1;
@@ -6022,10 +6024,7 @@ extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x0009;  // MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 }
-                                                 uint64_t, uint64_t) {
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0x0009;
-}
+
 extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t flags,
                                               uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
@@ -6093,6 +6092,7 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
     // K4.1: synthesize a system error message instead of returning 0.
     // Only FORMAT_MESSAGE_FROM_SYSTEM (0x1000) and FORMAT_MESSAGE_ARGUMENT_ARRAY
     // (0x2000) are meaningfully handled; others just produce a placeholder.
+    (void)dwFlags;
     bool fromSystem = (dwFlags & 0x1000) != 0;
     std::wstring msg;
     if (fromSystem) {
@@ -6115,6 +6115,7 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
                                           uint64_t vaList, uint64_t) {
     (void)lpSource; (void)dwLanguageId; (void)vaList;
 
+    (void)dwFlags;
     bool fromSystem = (dwFlags & 0x1000) != 0;
     char tmp[64];
     std::snprintf(tmp, sizeof(tmp), "System error 0x%08lx", dwMessageId);
