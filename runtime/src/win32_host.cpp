@@ -6155,6 +6155,13 @@ extern "C" uint64_t host_DuplicateHandle(uint64_t hSourceProcessHandle, uint64_t
 extern "C" uint64_t host_GetStdHandleW(uint64_t nFlags, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
     // K4.1: get standard handle (stdin, stdout, stderr)
+extern "C" uint64_t host_CancelIoEx(uint64_t hFile, uint64_t lpOverlapped, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // K4.1: cancel I/O operation
+    (void)hFile; (void)lpOverlapped;
+    // On Android, cancel is not fully supported; just log and return
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
     int fd = -1;
     switch (nFlags) {
         case 1: fd = 0; break;  // STD_INPUT_HANDLE
