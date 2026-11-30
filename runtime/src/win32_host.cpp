@@ -6122,6 +6122,11 @@ extern "C" uint64_t host_GetDriveTypeW(uint64_t lpRootPathName, uint64_t, uint64
     // Android: determine drive type based on path
     const char* path = reinterpret_cast<const char*>(lpRootPathName);
     if (path == nullptr || path[0] == '\\0') {
+extern "C" uint64_t host_GetDriveTypeA(uint64_t lpRootPathName, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    // ANSI version: just delegate to the wide version
+    return host_GetDriveTypeW(lpRootPathName, 0, 0, 0, 0);
+}
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return 0;
     }
