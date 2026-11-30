@@ -6112,6 +6112,16 @@ extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
                                               uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) {
+extern "C" uint64_t host_GetLogicalDrives(uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    // Android: return drive bitmask based on available SD card / internal storage
+    // Return drives A-Z that have accessible storage
+    // On Android, we consider external storage (emulated/0) as drive A
+    uint64_t drives = 1;  // Drive A (external storage)
+    // Add more drives as available - for now just return drive A
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return drives;
+}
         host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
