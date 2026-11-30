@@ -207,6 +207,7 @@ extern "C" uint64_t ctx_DrawIndexed(uint64_t self, uint64_t count, uint64_t star
                    : kE_FAIL;
 }
 
+#if defined(ROTTR_HAVE_DXVK)
 uint64_t buildVtable(const std::vector<uint64_t>& entries) {
     void* memory = rottr_VirtualAlloc(
             nullptr, entries.size() * sizeof(uint64_t),
@@ -240,6 +241,7 @@ void ensureVtables() {
     });
     g_factoryVtable = rottr_dxgi_factory_vtable();
 }
+#endif
 
 uint64_t createDxgiFactory(uint32_t kind, uint64_t flags,
                            uint64_t iidAddress, uint64_t outAddress) {
