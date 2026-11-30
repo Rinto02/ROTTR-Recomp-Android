@@ -33,7 +33,6 @@ namespace {
 constexpr uint32_t kS_OK = 0;
 constexpr uint32_t kE_FAIL = 0x80004005;
 constexpr uint32_t kE_NOTIMPL = 0x80004001;
-constexpr uint32_t kAUDCLNT_E_NOT_INITIALIZED = 0x88890001;
 constexpr uint32_t kAUDCLNT_E_DEVICE_INVALIDATED = 0x88890004;
 
 bool gWrite(uint64_t address, const void* src, size_t size) {
