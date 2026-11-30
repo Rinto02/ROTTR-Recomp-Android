@@ -1,3 +1,5 @@
+extern "C" uint64_t host_GetFileAttributesExW(uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetLongPathNameW(uint64_t, uint64_t, uint64_t);
 // Host implementations of Windows API functions callable from guest code
 // via the x64 call bridge. These run on the host and follow the HostProc
 // signature: (rcx, rdx, r8, r9, a5, a6, a7, a8) -> rax.
