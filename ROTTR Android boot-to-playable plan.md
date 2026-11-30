@@ -178,11 +178,71 @@ new boot report, update this plan, and push.
   the boot report moving past `dll_entry_point_failed` (the next blocker should be one of the
   WS2_32/USER32/ADVAPI32 groups above).
 
-## Step 5 — Speed go/no-go
+## Step 5 — Speed go/no-go (DONE: NO-GO for the in-repo dynarec, GO with FEXCore)
 - Required go/no-go. Before investing in graphics work, confirm you have an existing dynarec
   path to lean on (FEXCore/Box64) rather than starting from the census executor_supported
   flags, which look stale.
 - Recommend existing dynarec first; do not plan work from the census executor_supported flags.
+
+### Measured on the target device (Xiaomi 25053RT47C, Termux aarch64)
+A straight-line block of 1024 instructions, 2000 rounds, best-of two paths via the runtime
+(`$HOME/arm64_speed_probe.cpp`, throwaway probe outside the repo):
+
+| guest code | `runX64Interpreter` | arm64 DBT + `BlockCache` | arm64 DBT, shipping path (`arm64_translator_runtime.cpp`) |
+| --- | --- | --- | --- |
+| `add rax, imm8` (translator-supported) | 20.4 MIPS | 100.9 MIPS (4.9x), 63968 block hits | **0.7 MIPS (0.03x)** |
+| `add eax, imm8` (32-bit form, translator rejects) | 19.8 MIPS | 6.6 MIPS (0.33x), 0 hits | **6.6 MIPS (0.34x)** |
+
+- The shipped path translates and `mmap`s/`mprotect`s a fresh executable buffer per
+  basic block, every time: it is **30x slower than the interpreter** even on code the
+  translator fully supports, because nothing is reused.
+- `BlockCache` (`runtime/src/arm64_block_cache.cpp`) does reuse blocks and is 4.9x faster on
+  supported code, but it is only used by `tools/arm64_bench.cpp` and the arm64 tests; the
+  runtime entry point (`runtime/src/x64_runtime.cpp:199`) calls the uncached overload.
+- Even the best case is ~100 MIPS of register-only guest code, and the translator rejects
+  every memory operand, `RET`, `CALL`, 32-bit form, SSE/SSE2, x87 and lock prefix. ROTTR is a
+  ~2020 AAA title: it needs low thousands of MIPS of SSE-heavy guest code per frame to reach
+  30 fps, and its code is full of memory operands. The register-only ceiling is two orders of
+  magnitude short.
+
+### What exists in-repo and why extending it is not the plan
+- `runtime/src/arm64_block_translator.cpp` (544 lines): `MOV r64,imm64`, reg-reg
+  `MOV/ADD/SUB/AND/OR/XOR/CMP/TEST`, `ADD/SUB r64,imm8`, `INC/DEC`, short `Jcc`; no memory
+  operands, no `RET` (`"RET requires interpreter stack semantics"`), no calls, no SSE.
+- Making it cover ROTTR means writing a real x86-64 SSE decoder plus cache invalidation for
+  self-modifying code plus a correct call/return model: that is a multi-year emulator project,
+  not a step in this plan. `executor_supported` census flags are stale; do not plan from them.
+- Correctness stays with `runX64Interpreter` (thousands of instructions covered, softfloat x87,
+  used by every existing test as the oracle).
+
+### Decision
+- **NO-GO on the in-repo arm64 DBT as ROTTR's speed path.** Do not extend it for speed.
+- **GO with FEXCore as the CPU core** (MIT licensed, `FEXCore/` builds as a library for AArch64
+  and covers MMX/SSE..AVX-VNNI plus fallbacks for x87/3DNow, explicitly designed to be embedded:
+  "portable library implementation in order to support easy integration in to applications").
+  Other Android ports already embed FEXCore-only and handle Windows APIs themselves through
+  stubs (`mov r10, rcx; syscall; ret` + callback returns), which matches this runtime's shape:
+  `win32_host.cpp` keeps implementing kernel32/user32/d3d11 and FEX replaces only the CPU.
+- **Box64 is the fallback, not the plan.** It is an ELF-level userspace emulator with wrapped
+  host libraries (the Winlator `proot` -> `box64` -> `wine` chain). Its dynarec is 5-10x its own
+  interpreter and is a good existence proof, but adopting it means shipping the game as an
+  x86-64 Linux/Wine userland instead of recompiled `ROTTR.exe` in this runtime, and dropping
+  the win32 host layer that is now mostly complete.
+- Both licenses (FEX MIT, Box64 MIT) allow shipping in this public repo.
+
+### Next actions (in order)
+1. Stop routing `aarch64` through the uncached block path in `x64_runtime.cpp` until the new core
+   lands; the interpreter is 30x faster today. (Behaviour change, so it gets its own commit and a
+   test that the boot report's instruction count still advances.)
+2. Spike: build `FEXCore` (`-DENABLE_FEXCORE_ONLY`-style, no FEX rootfs/thunk layer) for Android
+   arm64, back it with a `CpuBackend` seam next to `runX64Interpreter`, and measure ROTTR boot
+   instruction throughput with both backends. Go/no-go for FEXCore itself: **>= 300 MIPS and
+   no SSE/AVX correctness failures in the boot report's instruction trace**, otherwise revisit
+   Box64 + Wine.
+3. Only after that, resume graphics/playability work (DXVK already presents a diagnostic frame,
+   `HOST_RENDER_OK` in the device log).
+- Local verification: the two paths in the table were measured on the device CPU with the probe
+  described above; `tools/arm64_bench.cpp` also runs on-device (`cached=0ms hits=2000`).
 
 ## Verification notes
 - Step 1 verified locally with `rottr_import_report` on `bink2w64.dll`; device log showed the
@@ -197,3 +257,6 @@ new boot report, update this plan, and push.
 - Step 4 verified locally with `rottr_import_report` (`ucrtbase.dll` 0 missing,
   `bink2w64.dll` KERNEL32 86/86) and `test_win32_crt_provider`; a device run is still needed
   to prove bink2w64's DllMain completes.
+- Step 5 is a measured decision, not a guess: the numbers in the step 5 table come from this
+  device, and both alternatives were checked against their upstream documentation
+  (FEXCore Readme goals/target architecture, Box64 README dynarec claim, MIT licences).
