@@ -6650,7 +6650,7 @@ extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t 
 extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
     // K4.1: get file attributes extended info
     const char* path = reinterpret_cast<const char*>(lpFileName);
-    if (path == nullptr || path[0] == '\\0') {
+    if (path == nullptr || path[0] == '\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return 0;
     }
