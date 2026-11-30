@@ -701,20 +701,16 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
                 cpu = savedCpu;
                 return true;
             }
-            cpu = savedCpu;
             return false;
         }
         if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
-            cpu = savedCpu;
             return false;
         }
         if (result.reason != rottr::X64StopReason::InstructionBudgetExceeded ||
             result.instructionsExecuted == 0) {
-            cpu = savedCpu;
             return false;
         }
     }
-    cpu = savedCpu;
     return false;
 }
 

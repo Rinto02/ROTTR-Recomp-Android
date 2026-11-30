@@ -44,6 +44,14 @@ extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_SetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_HeapAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_HeapFree(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_HeapReAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_HeapSize(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
 // C3 exports defined at the end of this translation unit. They are referenced
 // by registerHostModules() above, so declare them here.
 extern "C" uint64_t host_VirtualLock(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -3581,6 +3589,9 @@ extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
     const uint64_t handle = processHeapHandle();
     (void)findHeapEntry(handle);
     return handle;
+}
+uint64_t guestProcessHeapHandle() {
+    return host_GetProcessHeap(0, 0, 0, 0, 0, 0, 0, 0);
 }
 // ---- Synchronization ----
 extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,

@@ -447,6 +447,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t kuserSharedDataAddress =
             reinterpret_cast<uintptr_t>(kuserSharedData);
     const uint64_t loaderDataAddress = reinterpret_cast<uintptr_t>(loaderData);
+    const uint64_t processHeapHandle = rottr::guestProcessHeapHandle();
     if (rottr_guest_write(state.memory.get(), tebAddress + 0x30U,
                           &tebAddress, sizeof(tebAddress)) != 0 ||
         rottr_guest_write(state.memory.get(), tebAddress + 0x58U,
@@ -537,7 +538,9 @@ std::string attempt_guest_startup(GuestImageState& state,
                 pebAddress, loaderDataAddress, loaderDataSize) ||
         rottr_guest_write(state.memory.get(), pebAddress + 0x20U,
                           &processParametersAddress,
-                          sizeof(processParametersAddress)) != 0) {
+                          sizeof(processParametersAddress)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0x30U,
+                          &processHeapHandle, sizeof(processHeapHandle)) != 0) {
         reportData.stopReason = "guest_process_setup_failed";
         reportData.detail = "Could not initialize guest process parameters.";
         return "Guest process startup failed: could not initialize process parameters.\n";
@@ -628,6 +631,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr::ensureHostModulesRegistered();
     const uint64_t exitProcessAddress = rottr::resolveHostExport(
             "kernel32.dll", "ExitProcess", 0, false);
+    const uint64_t guestEntryPoint = mainImage->entryPoint();
     uint8_t threadStartCode[40] = {
         0x48, 0x89, 0xC8,             // mov rax, rcx
         0x48, 0x89, 0xD1,             // mov rcx, rdx
@@ -646,7 +650,7 @@ std::string attempt_guest_startup(GuestImageState& state,
                 sizeof(exitProcessAddress));
     const uint64_t threadStartAddress =
             reinterpret_cast<uintptr_t>(threadStartStub);
-    if (exitProcessAddress == 0 ||
+    if (guestEntryPoint == 0 || exitProcessAddress == 0 ||
         rottr_guest_write(state.memory.get(), threadStartAddress,
                           threadStartCode, sizeof(threadStartCode)) != 0 ||
         rottr_guest_protect_pages(state.memory.get(),
@@ -661,7 +665,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t stackTop =
             reinterpret_cast<uintptr_t>(stack) + kStackSize - sizeof(uint64_t);
     rottr_cpu_reset(&cpu, threadStartAddress, stackTop);
-    cpu.gpr[1] = mainImage->entryPoint();
+    cpu.gpr[1] = guestEntryPoint;
     cpu.gpr[2] = pebAddress;
     cpu.gsBase = tebAddress;
 
