@@ -1194,6 +1194,7 @@ std::vector<PeImage*> PeModuleRegistry::initializationOrder() const {
 
 bool PeModuleRegistry::callEntryPoints(rottr_cpu& cpu,
                                       const X64GuestMemory& memory) {
+    failedModuleName_.clear();
     for (PeImage* image : initializationOrder()) {
         if (image == nullptr || !image->isDll()) continue;
         if (!initializeModule(image, cpu, memory, true)) return false;
@@ -1244,6 +1245,7 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
     if (entry == nullptr) return false;
     if (entry->failed) {
         entry->initializing = false;
+        noteFailedModule(entry->name);
         return false;
     }
     if (!image->isDll()) {
@@ -1294,6 +1296,7 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
     if (image->hasTls() && !tlsReady) {
         entry->initializing = false;
         entry->failed = true;
+        noteFailedModule(entry->name);
         return false;
     }
 
@@ -1309,6 +1312,7 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
         module.failed = !initialized;
         break;
     }
+    if (!initialized && entry != nullptr) noteFailedModule(entry->name);
     return initialized;
 }
 

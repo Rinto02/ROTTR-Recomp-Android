@@ -393,6 +393,21 @@ std::string utf16_to_utf8(const std::u16string& value) {
     return result;
 }
 
+// The x64 executor reports an unimplemented import as "UNIMPL <dll>!<name>
+// args=[...]". Reuse that name so the boot report lists the import that was
+// actually hit even when the ud2 trap address is outside the module's IAT.
+std::string unresolvedImportFromDetail(const std::string& detail) {
+    constexpr const char* kMarker = "UNIMPL ";
+    const size_t at = detail.find(kMarker);
+    if (at == std::string::npos) return std::string();
+    const size_t begin = at + std::strlen(kMarker);
+    size_t end = detail.find(" args=", begin);
+    if (end == std::string::npos) end = detail.find_first_of("\r\n", begin);
+    if (end == std::string::npos) end = detail.size();
+    if (end <= begin) return std::string();
+    return detail.substr(begin, end - begin);
+}
+
 std::string attempt_guest_startup(GuestImageState& state,
                                   rottr::PeImage* mainImage,
                                   const std::u16string& commandLineArguments,
@@ -688,11 +703,14 @@ std::string attempt_guest_startup(GuestImageState& state,
     if (!state.modules->callEntryPoints(cpu, guest)) {
         reportSession.endGuestExecution();
         reportData.stopReason = "dll_entry_point_failed";
-        reportData.detail =
-                "A dependency TLS callback or DllMain could not complete.";
+        const std::string failedModule = state.modules->failedModuleName();
+        reportData.detail = failedModule.empty()
+                ? "A dependency TLS callback or DllMain could not complete."
+                : failedModule + ": dependency TLS callback or DllMain could "
+                  "not complete.";
+        LOGE("BOOT_FAIL dll_entry_point_failed: %s", reportData.detail.c_str());
         rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
-        return "Guest process startup stopped: a dependency TLS callback or "
-               "DllMain could not complete.\n";
+        return "Guest process startup stopped: " + reportData.detail + "\n";
     }
 
     const rottr::X64RunResult result =
@@ -737,14 +755,19 @@ std::string attempt_guest_startup(GuestImageState& state,
                   static_cast<unsigned long long>(cpu.rip));
     report += rip;
     if (result.reason == rottr::X64StopReason::UnsupportedInstruction) {
+        std::string missing;
         for (rottr::PeImage* image : state.modules->initializationOrder()) {
-            const std::string missing = image->missingImportAt(result.faultAddress);
-            if (!missing.empty()) {
-                report += ", unresolved import " + missing;
-                reportData.stopReason = "unresolved import trap";
-                reportData.unresolvedImportsHit.push_back(missing);
-                break;
-            }
+            missing = image->missingImportAt(result.faultAddress);
+            if (!missing.empty()) break;
+        }
+        // The executor already named the import behind the ud2 trap, so fall
+        // back to its description when the trap address is not an IAT slot.
+        if (missing.empty()) missing = unresolvedImportFromDetail(result.detail);
+        if (!missing.empty()) {
+            report += ", unresolved import " + missing;
+            reportData.stopReason = "unresolved import trap";
+            reportData.unresolvedImportsHit.push_back(missing);
+            LOGE("BOOT_FAIL unresolved import trap: %s", missing.c_str());
         }
         if (!result.detail.empty()) report += "\n" + result.detail;
     } else if (result.reason == rottr::X64StopReason::StopRequested) {

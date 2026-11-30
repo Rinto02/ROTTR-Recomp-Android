@@ -274,6 +274,9 @@ public:
     // Step 17: Call each loaded DLL's DllMain with DLL_PROCESS_ATTACH in
     // dependency order. Returns false if an entry point faults or rejects load.
     bool callEntryPoints(rottr_cpu& cpu, const X64GuestMemory& memory);
+    // Name of the DLL whose TLS callback or DllMain rejected process attach in
+    // the most recent callEntryPoints() failure (empty when none failed).
+    const std::string& failedModuleName() const { return failedModuleName_; }
     // Run DLL_PROCESS_DETACH in reverse initialization order for initialized DLLs.
     bool detachEntryPoints(rottr_cpu& cpu, const X64GuestMemory& memory);
     // Initializes a DLL loaded during guest execution. Static TLS must already
@@ -284,6 +287,12 @@ public:
                           bool staticTlsReady);
     size_t moduleCount() const { return modules_.size(); }
     std::string describe() const;
+
+    // Records the innermost module that failed to initialize so the caller can
+    // name it in the boot report instead of reporting a generic failure.
+    void noteFailedModule(const std::string& name) {
+        if (failedModuleName_.empty()) failedModuleName_ = name;
+    }
 
     // E3: true for optional-hardware DLLs (OpenVR, Tobii, ...). These are
     // loaded dynamically by the game; when they cannot load or their entry
@@ -302,6 +311,8 @@ private:
         bool initialized = false;
         std::vector<std::string> dependencies;
     };
+
+    std::string failedModuleName_;
 
     static std::string normalize(const std::string& name);
     Module* findModuleEntry(const std::string& name);

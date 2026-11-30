@@ -165,7 +165,34 @@ int main() {
                 "DLL without DllMain must not trigger a null guest call"))
         return 1;
 
-    std::printf("OK (order=b->a, marker=%u)\n", marker);
+    // A DLL whose DllMain returns FALSE must fail process attach, and the
+    // registry must name it so the boot report says which DLL failed.
+    Builder rejectBuilder(0x140040000ULL, 0x5000, 0x4000);
+    rejectBuilder.dll(true);
+    rejectBuilder.entry(0x1000);
+    rejectBuilder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
+    rejectBuilder.raw(0x200, {0x31, 0xc0, 0xc3});  // xor eax, eax; ret
+    std::vector<uint8_t> rejectDll = rejectBuilder.build();
+    rottr::PeModuleRegistry rejectRegistry(memory);
+    rejectRegistry.setFileOpener([&](const std::string& name,
+                                     std::vector<uint8_t>& bytes) -> bool {
+        if (name == "reject.dll") { bytes = rejectDll; return true; }
+        return false;
+    });
+    rottr::PeLoadOptions rejectOptions;
+    rejectOptions.loadBase = base + 0x2000000U;
+    rottr::PeImage* reject = rejectRegistry.loadModule(
+            "reject.dll", &error, rejectOptions);
+    if (!expect(reject != nullptr, "reject.dll must load")) return 1;
+    if (!expect(!rejectRegistry.callEntryPoints(cpu, guest),
+                "a DllMain returning FALSE must fail process attach"))
+        return 1;
+    if (!expect(rejectRegistry.failedModuleName() == "reject.dll",
+                "the failing DLL must be named for the boot report"))
+        return 1;
+
+    std::printf("OK (order=b->a, marker=%u, failed=%s)\n", marker,
+                rejectRegistry.failedModuleName().c_str());
     rottr_guest_release(memory);
     return 0;
 }
