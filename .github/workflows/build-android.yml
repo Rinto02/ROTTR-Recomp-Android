@@ -50,6 +50,25 @@ jobs:
           ./build/host-tests/rottr_import_report tests/windows/rottr-win64-test.exe | tee /tmp/import-report.txt
           grep -q "Import coverage:" /tmp/import-report.txt
 
+      - name: Stage mingw-w64 D3D11/DXGI headers for COM generation
+        run: |
+          set -euo pipefail
+          header_dir=/usr/share/mingw-w64/include
+          mkdir -p bin_input
+          for header in \
+            d3d11.h d3d11_1.h d3d11_2.h d3d11_3.h d3d11_4.h \
+            d3d11shader.h d3d11sdklayers.h d3dcommon.h \
+            dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h; do
+            if [ ! -f "$header_dir/$header" ]; then
+              echo "Required mingw-w64 header missing: $header_dir/$header" >&2
+              exit 1
+            fi
+            cp "$header_dir/$header" bin_input/
+          done
+          test -s bin_input/d3d11.h
+          test -s bin_input/dxgi.h
+          echo "Staged $(find bin_input -maxdepth 1 -type f -name '*.h' | wc -l) D3D11/DXGI headers"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
