@@ -64,6 +64,7 @@ jobs:
           grep -q "Import coverage:" /tmp/import-report.txt
 
       - name: Stage mingw-w64 D3D11/DXGI headers for COM generation
+        shell: bash
         run: |
           set -euo pipefail
           header_dir=/usr/share/mingw-w64/include
@@ -100,6 +101,7 @@ jobs:
 
       - name: Build Android debug APK (arm64-v8a)
         working-directory: ./android
+        shell: bash
         run: |
           export ANDROID_SDK_ROOT=/opt/android-sdk
           export ANDROID_NDK_HOME=/opt/android-sdk/ndk/27.2.12479018
