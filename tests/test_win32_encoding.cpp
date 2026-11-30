@@ -118,6 +118,22 @@ int main() {
                 "short conversion buffers must set ERROR_INSUFFICIENT_BUFFER"))
         return 1;
 
+    // Boot step 1: bink2w64.dll imports EncodePointer/DecodePointer before any
+    // ROTTR.exe code runs. Both must exist and must round-trip a pointer.
+    const uint64_t encodedInput = 0x1a2b3c4d5e6f7081ULL;
+    if (!expect(invoke("EncodePointer", {encodedInput, 0, 0, 0, 0, 0, 0, 0},
+                       result),
+                "kernel32!EncodePointer must be exported"))
+        return 1;
+    const uint64_t encoded = result;
+    if (!expect(invoke("DecodePointer", {encoded, 0, 0, 0, 0, 0, 0, 0},
+                       result),
+                "kernel32!DecodePointer must be exported"))
+        return 1;
+    if (!expect(result == encodedInput,
+                "DecodePointer(EncodePointer(p)) must return p"))
+        return 1;
+
     std::puts("OK");
     return 0;
 }
