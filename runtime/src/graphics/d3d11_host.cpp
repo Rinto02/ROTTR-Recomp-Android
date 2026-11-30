@@ -173,9 +173,13 @@ extern "C" uint64_t d3d_CreateTexture2D(uint64_t self, uint64_t descPtr,
 extern "C" uint64_t d3d_GetImmediateContext(uint64_t self, uint64_t out,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t) {
-    HostObject* object = lookup(self);
-    if (object == nullptr) return kE_FAIL;
-    const uint64_t context = object->context
+    std::shared_ptr<HostObject> object;
+    {
+        std::lock_guard<std::mutex> lock(g_objectsMutex);
+        auto it = g_objects.find(self);
+        if (it != g_objects.end()) object = it->second;
+    }
+    const uint64_t context = object != nullptr && object->context
                                      ? allocObject(object, g_contextVtable)
                                      : 0;
     if (out != 0) gWrite(out, &context, sizeof(context));
@@ -239,6 +243,8 @@ void ensureVtables() {
 
 uint64_t createDxgiFactory(uint32_t kind, uint64_t flags,
                            uint64_t iidAddress, uint64_t outAddress) {
+    (void)kind;
+    (void)flags;
     const uint64_t nullFactory = 0;
     if (iidAddress == 0 || outAddress == 0) return 0x80070057u;
     if (!gWrite(outAddress, &nullFactory, sizeof(nullFactory)))
