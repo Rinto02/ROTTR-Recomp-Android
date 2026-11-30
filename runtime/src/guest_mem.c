@@ -664,7 +664,7 @@ static uint32_t map_prot_in(uint32_t prot)
     uint32_t base;
     uint32_t result;
 
-    if (prot & ~((ROTTR_PAGE_EXECUTE_WRITECOPY | ROTTR_PAGE_GUARD))) {
+    if (prot & ~(0xFFu | ROTTR_PAGE_GUARD)) {
         /* Reject bits outside the valid Windows page-protection set. */
         return 0x80000000u;
     }

@@ -4292,9 +4292,25 @@ constexpr uint64_t kTebTlsSlotsOffset = 0x1480;     // 64 * 8 bytes
 constexpr uint64_t kTebTlsExpansionOffset = 0x1800;  // TlsExpansionSlots
 constexpr uint64_t kTebTlsBaseSlotCount = 64;
 
+// Native threads that call host APIs outside guest execution (no active guest
+// CPU) get their own TEB-sized block, so TLS stays per-thread for them too.
+struct HostThreadTeb {
+    void* block = nullptr;
+    ~HostThreadTeb() {
+        if (block != nullptr) rottr_VirtualFree(block, 0, ROTTR_MEM_RELEASE);
+    }
+};
+
 uint64_t currentTebAddress() {
     rottr_cpu* cpu = activeGuestCpu();
-    return cpu == nullptr ? 0 : cpu->gsBase;
+    if (cpu != nullptr) return cpu->gsBase;
+    thread_local HostThreadTeb hostTeb;
+    if (hostTeb.block == nullptr) {
+        hostTeb.block = rottr_VirtualAlloc(
+                nullptr, ROTTR_ALLOC_GRANULARITY,
+                ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+    }
+    return reinterpret_cast<uint64_t>(hostTeb.block);
 }
 
 // Resolves the guest address of a TEB TLS slot. For indices >= 64 the

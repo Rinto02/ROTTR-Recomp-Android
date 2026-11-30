@@ -489,10 +489,8 @@ int main() {
                 "ResetEvent must clear a manual-reset event") ||
         !expect(rottr::host_WaitForSingleObjectEx(
                                 wideEvent, 0, 1, 0, 0, 0, 0, 0) ==
-                                kWaitFailed &&
-                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
-                                120,
-                "alertable waits must fail explicitly until APC delivery exists"))
+                                kWaitTimeout,
+                "alertable wait with no queued APC must time out"))
         return 1;
 
     const uint64_t eventEx =

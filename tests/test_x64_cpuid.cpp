@@ -31,7 +31,8 @@ Run runWith(uint64_t eax, uint64_t ecx, const std::vector<uint8_t>& code) {
     cpu.gpr[0] = eax;  // rax
     cpu.gpr[1] = ecx;  // rcx
     const rottr::X64GuestMemory guest{kBase, memory.data(), memory.size(), true, true};
-    auto result = runX64ForTest(cpu, guest, 16);
+    // Test the shipping backend: it is the path that reads x64_capabilities.h.
+    auto result = rottr::runX64Backend(cpu, guest, 16);
     return Run{cpu, result};
 }
 
@@ -72,7 +73,8 @@ bool cpuidLeaf1AdvertisesImplementedFeatures() {
     constexpr uint32_t expectedEcx =
         (1U << 0) | (1U << 1) | (1U << 9) | (1U << 12) | (1U << 13) |
         (1U << 19) | (1U << 20) | (1U << 23) | (1U << 25) | (1U << 26) |
-        (1U << 27) | (1U << 28) | (1U << 29);
+        (1U << 27);
+    // AVX (28) and F16C (29) must stay hidden while VEX support is incomplete.
     constexpr uint32_t expectedEdx =
         (1U << 0) | (1U << 4) | (1U << 24) | (1U << 25) | (1U << 26);
     if (!expect(ecx == expectedEcx, "CPUID leaf 1 ECX must match implemented features"))
@@ -88,11 +90,11 @@ bool cpuidLeaf1AdvertisesImplementedFeatures() {
 
 bool cpuidLeaf7BmiAndAvx2() {
     Run run = runWith(7, 0, {0x0f, 0xa2, 0xf4});
-    constexpr uint32_t expectedEbx = (1U << 3) | (1U << 5) | (1U << 8);
+    constexpr uint32_t expectedEbx = (1U << 3) | (1U << 8);  // no AVX2
     if (!expect(run.result.reason == rottr::X64StopReason::Halted,
                 "CPUID leaf 7 must execute")) return false;
     if (!expect(static_cast<uint32_t>(run.cpu.gpr[3]) == expectedEbx,
-                "CPUID leaf 7 must advertise BMI1, AVX2 and BMI2")) return false;
+                "CPUID leaf 7 must advertise BMI1 and BMI2 only")) return false;
     return true;
 }
 
