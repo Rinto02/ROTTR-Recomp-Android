@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,31 @@ struct host_window {
 };
 
 static struct host_window g_windows[ROTTR_MAX_WINDOWS];
+/* One recursive lock for the region table and page state: guest threads
+ * allocate and free concurrently, and the public calls nest. */
+static pthread_mutex_t g_table_mutex;
+static pthread_once_t g_table_once = PTHREAD_ONCE_INIT;
+
+static void table_lock_init(void)
+{
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&g_table_mutex, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+
+static void table_lock(void)
+{
+    pthread_once(&g_table_once, table_lock_init);
+    pthread_mutex_lock(&g_table_mutex);
+}
+
+static void table_unlock(void)
+{
+    pthread_mutex_unlock(&g_table_mutex);
+}
+
 static atomic_flag g_window_lock = ATOMIC_FLAG_INIT;
 static uintptr_t g_window_next = ROTTR_WINDOW_BASE;
 
@@ -284,7 +310,7 @@ static uintptr_t align_down64k(uintptr_t value)
     return value & ~(uintptr_t)(ROTTR_ALLOC_GRANULARITY - 1);
 }
 
-void *rottr_guest_reserve_region(rottr_guest_mem *mem, void *addr, size_t size)
+static void * rottr_guest_reserve_region_unlocked(rottr_guest_mem *mem, void *addr, size_t size)
 {
     size_t alloc_size;
     uintptr_t region_base;
@@ -341,7 +367,16 @@ void *rottr_guest_reserve_region(rottr_guest_mem *mem, void *addr, size_t size)
     return (void *)((uintptr_t)mem->base + region_base);
 }
 
-int rottr_guest_release_region(rottr_guest_mem *mem, void *addr, size_t size)
+void *rottr_guest_reserve_region(rottr_guest_mem *mem, void *addr, size_t size)
+{
+    void *result;
+    table_lock();
+    result = rottr_guest_reserve_region_unlocked(mem, addr, size);
+    table_unlock();
+    return result;
+}
+
+static int rottr_guest_release_region_unlocked(rottr_guest_mem *mem, void *addr, size_t size)
 {
     int idx;
     size_t i;
@@ -377,7 +412,16 @@ int rottr_guest_release_region(rottr_guest_mem *mem, void *addr, size_t size)
     return 0;
 }
 
-int rottr_guest_query_region(rottr_guest_mem *mem, uintptr_t addr,
+int rottr_guest_release_region(rottr_guest_mem *mem, void *addr, size_t size)
+{
+    int result;
+    table_lock();
+    result = rottr_guest_release_region_unlocked(mem, addr, size);
+    table_unlock();
+    return result;
+}
+
+static int rottr_guest_query_region_unlocked(rottr_guest_mem *mem, uintptr_t addr,
                              rottr_mem_region_info *info)
 {
     int idx = find_region(mem, addr);
@@ -389,7 +433,17 @@ int rottr_guest_query_region(rottr_guest_mem *mem, uintptr_t addr,
     return 1;
 }
 
-int rottr_guest_commit_pages(rottr_guest_mem *mem, uintptr_t addr, size_t size)
+int rottr_guest_query_region(rottr_guest_mem *mem, uintptr_t addr,
+                             rottr_mem_region_info *info)
+{
+    int result;
+    table_lock();
+    result = rottr_guest_query_region_unlocked(mem, addr, info);
+    table_unlock();
+    return result;
+}
+
+static int rottr_guest_commit_pages_unlocked(rottr_guest_mem *mem, uintptr_t addr, size_t size)
 {
     size_t first, last, i;
 
@@ -417,7 +471,16 @@ int rottr_guest_commit_pages(rottr_guest_mem *mem, uintptr_t addr, size_t size)
     return 0;
 }
 
-int rottr_guest_decommit_pages(rottr_guest_mem *mem, uintptr_t addr,
+int rottr_guest_commit_pages(rottr_guest_mem *mem, uintptr_t addr, size_t size)
+{
+    int result;
+    table_lock();
+    result = rottr_guest_commit_pages_unlocked(mem, addr, size);
+    table_unlock();
+    return result;
+}
+
+static int rottr_guest_decommit_pages_unlocked(rottr_guest_mem *mem, uintptr_t addr,
                                size_t size)
 {
     size_t first, last, i;
@@ -437,7 +500,17 @@ int rottr_guest_decommit_pages(rottr_guest_mem *mem, uintptr_t addr,
     return 0;
 }
 
-int rottr_guest_protect_pages(rottr_guest_mem *mem, uintptr_t addr,
+int rottr_guest_decommit_pages(rottr_guest_mem *mem, uintptr_t addr,
+                               size_t size)
+{
+    int result;
+    table_lock();
+    result = rottr_guest_decommit_pages_unlocked(mem, addr, size);
+    table_unlock();
+    return result;
+}
+
+static int rottr_guest_protect_pages_unlocked(rottr_guest_mem *mem, uintptr_t addr,
                               size_t size, uint32_t prot)
 {
     size_t first, last, i;
@@ -458,6 +531,16 @@ int rottr_guest_protect_pages(rottr_guest_mem *mem, uintptr_t addr,
     }
     apply_mprotect(mem, first, last, prot);
     return 0;
+}
+
+int rottr_guest_protect_pages(rottr_guest_mem *mem, uintptr_t addr,
+                              size_t size, uint32_t prot)
+{
+    int result;
+    table_lock();
+    result = rottr_guest_protect_pages_unlocked(mem, addr, size, prot);
+    table_unlock();
+    return result;
 }
 
 int rottr_guest_translate(rottr_guest_mem *mem, uintptr_t addr, size_t size,
@@ -638,7 +721,7 @@ int rottr_guest_write(rottr_guest_mem *mem, uintptr_t addr, const void *src,
 static rottr_guest_mem *g_default_mem;
 static uint32_t g_last_error;
 
-rottr_guest_mem *rottr_guest_default_mem(void)
+static rottr_guest_mem * rottr_guest_default_mem_unlocked(void)
 {
     if (g_default_mem == NULL) {
         g_default_mem = rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE);
@@ -647,6 +730,15 @@ rottr_guest_mem *rottr_guest_default_mem(void)
         }
     }
     return g_default_mem;
+}
+
+rottr_guest_mem *rottr_guest_default_mem(void)
+{
+    rottr_guest_mem *result;
+    table_lock();
+    result = rottr_guest_default_mem_unlocked();
+    table_unlock();
+    return result;
 }
 
 uint32_t rottr_GetLastError(void)
@@ -701,7 +793,7 @@ static uint32_t map_prot_out(uint32_t prot)
     return ROTTR_PAGE_READWRITE | guard;
 }
 
-void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
+static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAllocationType,
                          uint32_t flProt)
 {
     rottr_guest_mem *mem = rottr_guest_default_mem();
@@ -931,7 +1023,17 @@ void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
     return p;
 }
 
-int rottr_VirtualFree(void *addr, size_t size, uint32_t flFreeType)
+void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
+                         uint32_t flProt)
+{
+    void *result;
+    table_lock();
+    result = rottr_VirtualAlloc_unlocked(addr, size, flAllocationType, flProt);
+    table_unlock();
+    return result;
+}
+
+static int rottr_VirtualFree_unlocked(void *addr, size_t size, uint32_t flFreeType)
 {
     rottr_guest_mem *mem = rottr_guest_default_mem();
     int idx;
@@ -995,7 +1097,16 @@ int rottr_VirtualFree(void *addr, size_t size, uint32_t flFreeType)
     return 0;
 }
 
-int rottr_VirtualProtect(void *addr, size_t size, uint32_t flNewProt,
+int rottr_VirtualFree(void *addr, size_t size, uint32_t flFreeType)
+{
+    int result;
+    table_lock();
+    result = rottr_VirtualFree_unlocked(addr, size, flFreeType);
+    table_unlock();
+    return result;
+}
+
+static int rottr_VirtualProtect_unlocked(void *addr, size_t size, uint32_t flNewProt,
                          uint32_t *lpflOldProt)
 {
     rottr_guest_mem *mem = rottr_guest_default_mem();
@@ -1048,7 +1159,17 @@ int rottr_VirtualProtect(void *addr, size_t size, uint32_t flNewProt,
     return 1;
 }
 
-int rottr_VirtualQuery(const void *addr, rottr_mem_region_info *buffer,
+int rottr_VirtualProtect(void *addr, size_t size, uint32_t flNewProt,
+                         uint32_t *lpflOldProt)
+{
+    int result;
+    table_lock();
+    result = rottr_VirtualProtect_unlocked(addr, size, flNewProt, lpflOldProt);
+    table_unlock();
+    return result;
+}
+
+static int rottr_VirtualQuery_unlocked(const void *addr, rottr_mem_region_info *buffer,
                        size_t length)
 {
     rottr_guest_mem *mem = rottr_guest_default_mem();
@@ -1078,4 +1199,14 @@ int rottr_VirtualQuery(const void *addr, rottr_mem_region_info *buffer,
     buffer->AllocationProt = map_prot_out(mem->regions[idx].AllocationProt);
     rottr_SetLastError(ROTTR_ERROR_SUCCESS);
     return (int)sizeof(*buffer);
+}
+
+int rottr_VirtualQuery(const void *addr, rottr_mem_region_info *buffer,
+                       size_t length)
+{
+    int result;
+    table_lock();
+    result = rottr_VirtualQuery_unlocked(addr, buffer, length);
+    table_unlock();
+    return result;
 }
