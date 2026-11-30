@@ -4360,62 +4360,6 @@ Executor::Flow Executor::execX87() {
         }
     };
     if (!isX87()) return Flow::Fail;
-
-    // K5.1: x87 transcendental instructions are not fully emulated on Android.
-    // They fail explicitly with a report entry instead of silently producing
-    // undefined results.
-    if (m == ZYDIS_MNEMONIC_F2XM1) {
-        // 2^ST(0) - 1: fail explicitly since accurate computation requires
-        // a softfloat library with full IEEE 754 compliance.
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        // Log the UNIMPL condition
-        fprintf(stderr, "UNIMPL kernel32.dll!F2XM1 not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FYL2X) {
-        // YL2X: Y * log2(X): fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FYL2X not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FYL2XP1) {
-        // YL2XP1: Y * log2(X+1): fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FYL2XP1 not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FPTAN) {
-        // PTAN: tangent: fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FPTAN not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FPATAN) {
-        // PATAN: arctangent: fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FPATAN not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FPREM || m == ZYDIS_MNEMONIC_FPREM1) {
-        // FPREM/FPREM1: partial remainder: fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FPREM* not supported on Android
-");
-        return Flow::Fail;
-    }
-    if (m == ZYDIS_MNEMONIC_FSCALE) {
-        // SCALE: scale by 2: fail explicitly
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        fprintf(stderr, "UNIMPL kernel32.dll!FSCALE not supported on Android
-");
-        return Flow::Fail;
-    }
-
     if (m != ZYDIS_MNEMONIC_FXSAVE && m != ZYDIS_MNEMONIC_FXRSTOR) {
         cpu_.fip = start_;
         cpu_.fop = static_cast<uint16_t>(cur_.info.opcode);
