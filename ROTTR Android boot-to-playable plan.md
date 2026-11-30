@@ -257,6 +257,24 @@ A straight-line block of 1024 instructions, 2000 rounds, best-of two paths via t
 - Step 4 verified locally with `rottr_import_report` (`ucrtbase.dll` 0 missing,
   `bink2w64.dll` KERNEL32 86/86) and `test_win32_crt_provider`; a device run is still needed
   to prove bink2w64's DllMain completes.
+
+## Broader repo docs (evidence of work, restored)
+The 18 `.md` files removed in commit `505183c` have been restored from the pre-deletion parent
+`347f4da` as evidence of the earlier work:
+- `ROTTR_BOOT_PLAN.md` / `ROTTR_CODING_PLAN.md` / `ROTTR_REMAINING_WORK_PROMPTS.md`/
+  `AGENTS.md`/`README.md` — the boot plan (code-only), the coding task list, the remaining-work
+  prompts, agent rules and the repo readme.
+- `android/README.md`, `bin_input/README.md`, `config/README.md` — folder-level notes.
+- `docs/BOOT_STATUS.md`, `docs/BUILDING.md`, `docs/NEEDS_FROM_USER.md`, `docs/REMAINING_WORK.md`,
+  `docs/ROADMAP.md` — status ledger, build notes, user-input list, remaining-work breakdown,
+  road map.
+- `docs/phase1-report.md` — phase-1 census.
+- `docs/adr/0001-x64-execution-android-arm64.md`, `docs/adr/0002-aarch64-dbt-primary.md`,
+  `docs/adr/0003-d3d11-vulkan-via-dxvk-native.md`, `docs/native-d3d11-vulkan.md` — architecture
+  decision records and the native-D3D11/Vulkan notes.
+
+`ROTTR_BOOT_PLAN.md`'s status counts predate the work in this plan and disagree with it, so this
+boot-to-playable plan md remains the live record; the restored docs stay as-is (evidence only).
 - Step 5 is a measured decision, not a guess: the numbers in the step 5 table come from this
   device, and both alternatives were checked against their upstream documentation
   (FEXCore Readme goals/target architecture, Box64 README dynarec claim, MIT licences).
