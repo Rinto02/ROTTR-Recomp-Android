@@ -113,9 +113,11 @@ public:
     }
 };
 
-uint64_t g_deviceVtable = 0;
 uint64_t g_contextVtable = 0;
+#if defined(ROTTR_HAVE_DXVK)
+uint64_t g_deviceVtable = 0;
 uint64_t g_factoryVtable = 0;
+#endif
 
 // ---- IUnknown + ID3D11Device thunks ----
 extern "C" uint64_t d3d_QueryInterface(uint64_t self, uint64_t, uint64_t out) {
