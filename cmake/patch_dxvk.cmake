@@ -134,6 +134,39 @@ if(GUEST_SWAPCHAIN_HOOK_MARK EQUAL -1)
   endif()
   file(WRITE "${PRESENTER_CPP}" "${PRESENTER}")
 endif()
+
+# ---- first game Present hook ----------------------------------------------
+# The diagnostic renderer is not the game. Only a frame that DXVK presents for
+# the guest swapchain may report BOOT_OK, so the presenter notifies the runtime
+# on every presentImage call and the runtime logs the marker once.
+set(PRESENTER_CPP "${DXVK_SRC}/src/dxvk/dxvk_presenter.cpp")
+file(READ "${PRESENTER_CPP}" PRESENTER)
+string(FIND "${PRESENTER}" "rottr_wsi_android_frame_presented" FRAME_HOOK_MARK)
+if(FRAME_HOOK_MARK EQUAL -1)
+  string(FIND "${PRESENTER}" "    PresenterSync& currSync = m_semaphores.at(m_frameIndex);" FRAME_ANCHOR_MARK)
+  if(FRAME_ANCHOR_MARK EQUAL -1)
+    message(WARNING
+      "DXVK Android WSI: Presenter::presentImage anchor not found; "
+      "BOOT_OK will not be emitted for the game's first frame")
+  else()
+    string(REPLACE
+      "#if defined(DXVK_WSI_ANDROID)\nextern \"C\" void rottr_wsi_android_guest_swapchain_created();\n#endif"
+      "#if defined(DXVK_WSI_ANDROID)\nextern \"C\" void rottr_wsi_android_guest_swapchain_created();\nextern \"C\" void rottr_wsi_android_frame_presented();\n#endif"
+      PRESENTER "${PRESENTER}")
+    string(REPLACE
+      "    PresenterSync& currSync = m_semaphores.at(m_frameIndex);"
+      "#if defined(DXVK_WSI_ANDROID)\n    rottr_wsi_android_frame_presented();\n#endif\n\n    PresenterSync& currSync = m_semaphores.at(m_frameIndex);"
+      PRESENTER "${PRESENTER}")
+    string(FIND "${PRESENTER}" "    rottr_wsi_android_frame_presented();" FRAME_HOOK_MARK)
+    string(FIND "${PRESENTER}" "extern \"C\" void rottr_wsi_android_frame_presented();" FRAME_DECL_MARK)
+    if(FRAME_HOOK_MARK EQUAL -1 OR FRAME_DECL_MARK EQUAL -1)
+      message(WARNING
+        "DXVK Android WSI: could not add the first-frame Present hook")
+    else()
+      file(WRITE "${PRESENTER_CPP}" "${PRESENTER}")
+    endif()
+  endif()
+endif()
 # ---- src/wsi/wsi_platform.h + wsi_platform.cpp -----------------------------
 # Compiling the Android files is not enough: register Android in the WSI
 # bootstrap list so DXVK_WSI_DRIVER=Android can select it.

@@ -153,7 +153,9 @@ void render_loop(rottr::VulkanRenderer* renderer) {
         }
         if (!bootOkLogged && renderer->presentedFrames() > 0) {
             bootOkLogged = true;
-            LOGI("BOOT_OK first frame presented (frames=%llu)",
+            // This is our diagnostic renderer, not the game's swapchain: it
+            // proves the host can present, so it is never reported as BOOT_OK.
+            LOGI("HOST_RENDER_OK first diagnostic frame presented (frames=%llu)",
                  static_cast<unsigned long long>(renderer->presentedFrames()));
         }
         if (now - lastReport >= std::chrono::seconds(5)) {
@@ -992,6 +994,20 @@ extern "C" void rottr_wsi_android_guest_swapchain_created() {
     if (g_guestSwapchainActive.exchange(true)) return;
     LOGI("DXVK guest swapchain created; disabling diagnostic presentation");
     stop_diagnostic_renderer();
+}
+
+// Called by the patched DXVK presenter for every guest swapchain Present. The
+// game is only considered booted once one of its own frames reached the screen,
+// so BOOT_OK is logged here and nowhere else.
+extern "C" void rottr_wsi_android_frame_presented() {
+    static std::atomic<uint64_t> guestFrames{0};
+    static std::atomic<bool> bootOkLogged{false};
+    const uint64_t frames = guestFrames.fetch_add(1) + 1;
+    g_reportedFrames.store(frames);
+    rottr::updateBootReportVulkanState(true, frames);
+    if (bootOkLogged.exchange(true)) return;
+    LOGI("BOOT_OK first game frame presented (frames=%llu)",
+         static_cast<unsigned long long>(frames));
 }
 
 // DXVK Native Android WSI bridge. Guest HWNDs are synthetic process-local

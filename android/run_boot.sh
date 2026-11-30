@@ -47,11 +47,14 @@ kill "$LOGCAT_PID" 2>/dev/null || true
 wait "$LOGCAT_PID" 2>/dev/null || true
 
 if grep -q 'BOOT_OK' "$OUT"; then
-    echo "PASS  BOOT_OK found"
+    echo "PASS  BOOT_OK found (game frame presented)"
     grep -m1 'BOOT_OK' "$OUT"
     exit 0
 fi
 echo "FAIL  BOOT_OK not found in $OUT"
+if grep -q 'HOST_RENDER_OK' "$OUT"; then
+    echo "NOTE  HOST_RENDER_OK seen: the host renderer presented, but no game frame did"
+fi
 grep -m5 'BOOT_FAIL' "$OUT" || true
 tail -20 "$OUT"
 exit 1
