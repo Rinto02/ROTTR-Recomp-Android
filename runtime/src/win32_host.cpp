@@ -937,8 +937,109 @@ uint64_t hostModuleHandle(const std::string& name) {
     g_loadedHostModuleHandles.emplace(handle, name);
     return handle;
 }
-// ---- Dummy heap object ----
+// ---- Guest heap handles and allocation tracking ----
 uint8_t g_heap[64] = {};
+namespace {
+struct HeapAllocation {
+    size_t size = 0;
+    bool guest = false;
+    rottr_guest_mem* memory = nullptr;
+};
+struct HeapEntry {
+    bool processHeap = false;
+    bool destroyed = false;
+    uint64_t maximumSize = 0;
+    uint64_t allocatedBytes = 0;
+    std::map<uint64_t, HeapAllocation> allocations;
+    std::mutex mutex;
+};
+std::mutex g_heapsMutex;
+std::map<uint64_t, std::shared_ptr<HeapEntry>> g_heaps;
+uint64_t g_nextHeapHandle = 0x4845415000000000ULL;
+
+uint64_t processHeapHandle() {
+    return reinterpret_cast<uint64_t>(static_cast<void*>(&g_heap));
+}
+std::shared_ptr<HeapEntry> findHeapEntry(uint64_t handle) {
+    if (handle == 0) return nullptr;
+    std::lock_guard<std::mutex> lock(g_heapsMutex);
+    auto it = g_heaps.find(handle);
+    if (it != g_heaps.end()) return it->second;
+    if (handle != processHeapHandle()) return nullptr;
+    auto entry = std::make_shared<HeapEntry>();
+    entry->processHeap = true;
+    g_heaps.emplace(handle, entry);
+    return entry;
+}
+void releaseHeapAllocation(uint64_t address, const HeapAllocation& allocation) {
+    if (allocation.guest) {
+        if (allocation.memory != nullptr)
+            (void)rottr_guest_release_region(
+                    allocation.memory, reinterpret_cast<void*>(address), 0);
+    } else {
+        std::free(reinterpret_cast<void*>(address));
+    }
+}
+uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
+                           uint64_t creditBytes = 0) {
+    if (bytes > static_cast<uint64_t>(std::numeric_limits<size_t>::max()) ||
+        (heap.maximumSize != 0 &&
+         (heap.allocatedBytes < creditBytes ||
+          bytes > heap.maximumSize - (heap.allocatedBytes - creditBytes)))) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0); // ERROR_NOT_ENOUGH_MEMORY
+        return 0;
+    }
+    const size_t size = static_cast<size_t>(bytes == 0 ? 1 : bytes);
+    const X64GuestMemory* guest = activeGuestMemory();
+    void* address = nullptr;
+    HeapAllocation allocation;
+    if (guest != nullptr && guest->allocator != nullptr) {
+        address = rottr_guest_reserve_region(guest->allocator, nullptr, size);
+        if (address == nullptr) {
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const size_t committed =
+                (size + ROTTR_GUEST_PAGE_SIZE - 1U) &
+                ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
+        if (rottr_guest_commit_pages(
+                    guest->allocator, reinterpret_cast<uintptr_t>(address),
+                    committed) != 0) {
+            (void)rottr_guest_release_region(guest->allocator, address, 0);
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        allocation.guest = true;
+        allocation.memory = guest->allocator;
+    } else {
+        address = std::malloc(size);
+        if (address == nullptr) {
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    allocation.size = size;
+    if ((flags & 0x8U) != 0) std::memset(address, 0, size); // HEAP_ZERO_MEMORY
+    const uint64_t result = reinterpret_cast<uint64_t>(address);
+    try {
+        heap.allocations.emplace(result, allocation);
+    } catch (const std::bad_alloc&) {
+        releaseHeapAllocation(result, allocation);
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    heap.allocatedBytes += size;
+    return result;
+}
+bool freeHeapBlock(HeapEntry& heap, uint64_t address) {
+    auto it = heap.allocations.find(address);
+    if (it == heap.allocations.end()) return false;
+    releaseHeapAllocation(address, it->second);
+    heap.allocatedBytes -= it->second.size;
+    heap.allocations.erase(it);
+    return true;
+}
+}  // namespace
 // =====================================================================
 // kernel32.dll host exports
 // =====================================================================
@@ -3355,32 +3456,131 @@ extern "C" uint64_t host_UnmapViewOfFile(uint64_t address, uint64_t, uint64_t,
     g_views.erase(it);
     return 1;
 }
+extern "C" uint64_t host_HeapCreate(uint64_t options, uint64_t initialSize,
+                                    uint64_t maximumSize, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)options;
+    if (maximumSize != 0 && initialSize > maximumSize) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    auto entry = std::make_shared<HeapEntry>();
+    entry->maximumSize = maximumSize;
+    std::lock_guard<std::mutex> lock(g_heapsMutex);
+    const uint64_t handle = g_nextHeapHandle;
+    g_nextHeapHandle += 0x1000ULL;
+    g_heaps.emplace(handle, std::move(entry));
+    return handle;
+}
+extern "C" uint64_t host_HeapDestroy(uint64_t heap, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    if (heap == 0 || heap == processHeapHandle()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::shared_ptr<HeapEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_heapsMutex);
+        auto it = g_heaps.find(heap);
+        if (it == g_heaps.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_HANDLE
+            return 0;
+        }
+        entry = it->second;
+        g_heaps.erase(it);
+    }
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    entry->destroyed = true;
+    for (const auto& allocation : entry->allocations)
+        releaseHeapAllocation(allocation.first, allocation.second);
+    entry->allocations.clear();
+    entry->allocatedBytes = 0;
+    return 1;
+}
 extern "C" uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags,
                                    uint64_t bytes, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)heap; (void)flags;
-    void* p = std::malloc(static_cast<size_t>(bytes));
-    return reinterpret_cast<uint64_t>(p);
+    auto entry = findHeapEntry(heap);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->destroyed) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return allocateHeapBlock(*entry, bytes, flags);
 }
 extern "C" uint64_t host_HeapFree(uint64_t heap, uint64_t flags,
                                   uint64_t mem, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)heap; (void)flags;
-    if (mem) std::free(reinterpret_cast<void*>(mem));
+    (void)flags;
+    auto entry = findHeapEntry(heap);
+    if (!entry || mem == 0) {
+        host_SetLastError(entry ? 87 : 6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->destroyed || !freeHeapBlock(*entry, mem)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     return 1;
 }
 extern "C" uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags,
                                      uint64_t mem, uint64_t bytes,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)heap; (void)flags;
-    void* p = std::realloc(reinterpret_cast<void*>(mem),
-                           static_cast<size_t>(bytes));
-    return reinterpret_cast<uint64_t>(p);
+    if (mem == 0) return host_HeapAlloc(heap, flags, bytes, 0, 0, 0, 0, 0);
+    auto entry = findHeapEntry(heap);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    auto old = entry->allocations.find(mem);
+    if (entry->destroyed || old == entry->allocations.end() || bytes == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t oldSize = old->second.size;
+    const uint64_t replacement =
+            allocateHeapBlock(*entry, bytes, flags, oldSize);
+    if (replacement == 0) return 0;
+    std::memcpy(reinterpret_cast<void*>(replacement),
+                reinterpret_cast<const void*>(mem),
+                std::min<size_t>(oldSize, static_cast<size_t>(bytes)));
+    if (!freeHeapBlock(*entry, mem)) {
+        (void)freeHeapBlock(*entry, replacement);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return replacement;
+}
+extern "C" uint64_t host_HeapSize(uint64_t heap, uint64_t flags,
+                                  uint64_t mem, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)flags;
+    auto entry = findHeapEntry(heap);
+    if (!entry) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    auto it = entry->allocations.find(mem);
+    if (entry->destroyed || it == entry->allocations.end()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    return it->second.size;
 }
 extern "C" uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t) {
-    return reinterpret_cast<uint64_t>(static_cast<void*>(&g_heap));
+    const uint64_t handle = processHeapHandle();
+    (void)findHeapEntry(handle);
+    return handle;
 }
 // ---- Synchronization ----
 extern "C" uint64_t host_InitializeSRWLock(uint64_t lockPtr, uint64_t,
@@ -4854,51 +5054,31 @@ extern "C" uint64_t host_RtlInitUnicodeString(uint64_t dstPtr,
 // =====================================================================
 // More ntdll.dll / kernelbase.dll host implementations
 // =====================================================================
-extern "C" uint64_t host_RtlAllocateHeap(uint64_t, uint64_t flags,
+extern "C" uint64_t host_RtlAllocateHeap(uint64_t heap, uint64_t flags,
                                          uint64_t size, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
                                          uint64_t) {
-    if (size == 0) return 0;
-    void* p = std::malloc(static_cast<size_t>(size));
-    if (!p) {
-        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    (void)flags;
-    return reinterpret_cast<uint64_t>(p);
+    return host_HeapAlloc(heap, flags, size, 0, 0, 0, 0, 0);
 }
-extern "C" uint64_t host_RtlFreeHeap(uint64_t, uint64_t flags,
+extern "C" uint64_t host_RtlFreeHeap(uint64_t heap, uint64_t flags,
                                      uint64_t ptr, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
     if (ptr == 0) return 1;
-    std::free(reinterpret_cast<void*>(ptr));
-    (void)flags;
-    return 1;
+    return host_HeapFree(heap, flags, ptr, 0, 0, 0, 0, 0);
 }
-extern "C" uint64_t host_RtlReAllocateHeap(uint64_t, uint64_t flags,
+extern "C" uint64_t host_RtlReAllocateHeap(uint64_t heap, uint64_t flags,
                                            uint64_t ptr, uint64_t size,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t) {
-    if (ptr == 0) return host_RtlAllocateHeap(0, flags, size, 0, 0, 0, 0, 0);
-    void* p = std::realloc(reinterpret_cast<void*>(ptr),
-                           static_cast<size_t>(size));
-    if (!p && size != 0) {
-        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    (void)flags;
-    return reinterpret_cast<uint64_t>(p);
+    return host_HeapReAlloc(heap, flags, ptr, size, 0, 0, 0, 0);
 }
-extern "C" uint64_t host_RtlSizeHeap(uint64_t, uint64_t flags,
+extern "C" uint64_t host_RtlSizeHeap(uint64_t heap, uint64_t flags,
                                      uint64_t ptr, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
-    (void)flags;
-
     if (ptr == 0) return 0;
-    return static_cast<uint64_t>(
-            malloc_usable_size(reinterpret_cast<void*>(ptr)));
+    return host_HeapSize(heap, flags, ptr, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_RtlEnterCriticalSection(uint64_t address,
                                                  uint64_t, uint64_t,
@@ -6665,9 +6845,12 @@ void registerHostModules() {
         {"MapViewOfFileEx", reinterpret_cast<uint64_t>(&host_MapViewOfFileEx)},
         {"FlushViewOfFile", reinterpret_cast<uint64_t>(&host_FlushViewOfFile)},
         {"UnmapViewOfFile", reinterpret_cast<uint64_t>(&host_UnmapViewOfFile)},
+        {"HeapCreate", reinterpret_cast<uint64_t>(&host_HeapCreate)},
+        {"HeapDestroy", reinterpret_cast<uint64_t>(&host_HeapDestroy)},
         {"HeapAlloc", reinterpret_cast<uint64_t>(&host_HeapAlloc)},
         {"HeapFree", reinterpret_cast<uint64_t>(&host_HeapFree)},
         {"HeapReAlloc", reinterpret_cast<uint64_t>(&host_HeapReAlloc)},
+        {"HeapSize", reinterpret_cast<uint64_t>(&host_HeapSize)},
         {"GetProcessHeap", reinterpret_cast<uint64_t>(&host_GetProcessHeap)},
         {"InitializeSRWLock", reinterpret_cast<uint64_t>(&host_InitializeSRWLock)},
         {"AcquireSRWLockExclusive", reinterpret_cast<uint64_t>(&host_AcquireSRWLockExclusive)},

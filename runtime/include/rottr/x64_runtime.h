@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rottr/guest.h"
+#include "rottr/guest_mem.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@ struct X64GuestMemory {
     size_t size = 0;
     bool writable = false;
     bool executable = false;
+    rottr_guest_mem* allocator = nullptr;
 };
 
 struct X64RunResult {

@@ -3,13 +3,22 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 extern "C" {
+uint64_t host_HeapCreate(uint64_t options, uint64_t initialSize, uint64_t maximumSize,
+                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_HeapDestroy(uint64_t heap, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags, uint64_t bytes,
                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_HeapFree(uint64_t heap, uint64_t flags, uint64_t mem,
                        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_HeapReAlloc(uint64_t heap, uint64_t flags, uint64_t mem, uint64_t bytes,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_HeapSize(uint64_t heap, uint64_t flags, uint64_t mem, uint64_t,
+                       uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t, uint64_t, uint64_t);
 }
@@ -24,6 +33,33 @@ namespace {
 int main() {
     uint64_t heap = host_GetProcessHeap(0, 0, 0, 0, 0, 0, 0, 0);
     if (!expect(heap != 0, "GetProcessHeap must return a valid heap"))
+        return 1;
+
+    uint64_t customHeap = host_HeapCreate(0, 0x10000, 0x20000,
+                                          0, 0, 0, 0, 0);
+    if (!expect(customHeap != 0, "HeapCreate must return an opaque heap handle"))
+        return 1;
+    uint64_t customBlock = host_HeapAlloc(customHeap, 0, 128, 0, 0, 0, 0, 0);
+    if (!expect(customBlock != 0, "custom HeapAlloc must succeed") ||
+        !expect(host_HeapSize(customHeap, 0, customBlock, 0, 0, 0, 0, 0) == 128,
+                "HeapSize must report the allocation size"))
+        return 1;
+    std::memset(reinterpret_cast<void*>(customBlock), 0x5a, 128);
+    uint64_t resized = host_HeapReAlloc(customHeap, 0, customBlock, 256,
+                                        0, 0, 0, 0);
+    if (!expect(resized != 0, "HeapReAlloc must grow an allocation"))
+        return 1;
+    for (size_t i = 0; i < 128; ++i) {
+        if (!expect(reinterpret_cast<uint8_t*>(resized)[i] == 0x5a,
+                    "HeapReAlloc must preserve existing bytes"))
+            return 1;
+    }
+    if (!expect(host_HeapFree(customHeap, 0, resized, 0, 0, 0, 0, 0) != 0,
+                "HeapFree must release custom heap allocations") ||
+        !expect(host_HeapDestroy(customHeap, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "HeapDestroy must release a custom heap") ||
+        !expect(host_HeapAlloc(customHeap, 0, 16, 0, 0, 0, 0, 0) == 0,
+                "destroyed heap handles must be rejected"))
         return 1;
 
     const int kMaxAllocs = 4096;

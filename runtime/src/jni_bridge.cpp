@@ -620,7 +620,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr::X64GuestMemory guest{
             guestBase,
             static_cast<uint8_t*>(rottr_guest_base(state.memory.get())),
-            ROTTR_GUEST_DEFAULT_RANGE_SIZE, true, true};
+            ROTTR_GUEST_DEFAULT_RANGE_SIZE, true, true, state.memory.get()};
 
     // RtlUserThreadStart receives (entry point, PEB) in RCX/RDX. This small
     // guest stub invokes the EXE entry, then routes its return value to
