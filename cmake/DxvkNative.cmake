@@ -67,6 +67,8 @@ function(rottr_add_dxvk_native)
   set(DXVK_WSI_SRC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../runtime/dxvk_android/wsi/android")
 
   # Generate the meson cross file from the template using the active toolchain.
+  set(C_COMPILER "${CMAKE_C_COMPILER}")
+  set(CXX_COMPILER "${CMAKE_CXX_COMPILER}")
   set(C_ARGS "'-march=armv8-a'")
   set(CXX_ARGS "'-march=armv8-a'")
   set(LINK_ARGS "'-llog'")
