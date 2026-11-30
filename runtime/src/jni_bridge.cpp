@@ -406,7 +406,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* imagePathWide = allocate_guest_region(state, kPageSize);
     void* currentDirectoryWide = allocate_guest_region(state, kPageSize);
     void* commandLineWide = allocate_guest_region(state, kPageSize);
-    void* commandLineAnsi = allocate_guest_region(state, kPageSize);
+    void* commandLineAnsiBuffer = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
     void* threadStartStub = allocate_guest_region(state, kPageSize);
     // K2.2: KUSER_SHARED_DATA page (guest-side system shared data). Allocate a
@@ -422,7 +422,7 @@ std::string attempt_guest_startup(GuestImageState& state,
         tlsVector == nullptr || processParameters == nullptr ||
         imagePathWide == nullptr || currentDirectoryWide == nullptr ||
         commandLineWide == nullptr ||
-        commandLineAnsi == nullptr || environment == nullptr ||
+        commandLineAnsiBuffer == nullptr || environment == nullptr ||
         threadStartStub == nullptr || kuserSharedData == nullptr ||
         loaderData == nullptr) {
         reportData.stopReason = "guest_process_setup_failed";
@@ -442,7 +442,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const uint64_t commandLineWideAddress =
             reinterpret_cast<uintptr_t>(commandLineWide);
     const uint64_t commandLineAnsiAddress =
-            reinterpret_cast<uintptr_t>(commandLineAnsi);
+            reinterpret_cast<uintptr_t>(commandLineAnsiBuffer);
     const uint64_t environmentAddress = reinterpret_cast<uintptr_t>(environment);
     const uint64_t kuserSharedDataAddress =
             reinterpret_cast<uintptr_t>(kuserSharedData);
@@ -820,7 +820,9 @@ bool stop_guest_execution() {
 }
 
 bool start_guest_execution(GuestImageState* state, rottr::PeImage* mainImage,
-                           const std::string& logDirectory, std::string& error) {
+                           const std::string& logDirectory,
+                           const std::u16string& commandLineArguments,
+                           std::string& error) {
     std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
     if (g_guestUserStopRequested.load()) {
         error = "Guest execution was cancelled by Stop.";
