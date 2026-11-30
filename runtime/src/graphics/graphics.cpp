@@ -54,7 +54,12 @@ extern "C" bool graphics_init(int width, int height, HWND hwnd) {
 // Shutdown graphics subsystem.
 extern "C" void graphics_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
-    g_state = GraphicsState();
+    g_state.initialized = false;
+    g_state.targetFPS = 60;
+    g_state.frameTimeMs = 1000.0 / 60.0;
+    g_state.enableFramePacing = true;
+    g_state.lastFrameTime = std::chrono::steady_clock::time_point();
+    g_state.perfStats = GraphicsState::PerfStats();
 }
 
 // Present the rendered frame to screen (stub: DXVK owns presentation).
