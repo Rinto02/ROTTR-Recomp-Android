@@ -981,57 +981,36 @@ namespace {
 // API-set resolver: maps api-ms-win-* and ext-ms-win-* stub DLL names to the
 // real host module that implements them, per Windows API-set schema.
 std::string resolveApiSetModule(const std::string& name) {
-    const std::string lower = [](const std::string& s) {
-        std::string r;
-        r.reserve(s.size());
-        for (char c : s) r.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        return r;
-    }(name);
+    std::string lower;
+    lower.reserve(name.size());
+    for (char c : name)
+        lower.push_back(static_cast<char>(
+                std::tolower(static_cast<unsigned char>(c))));
+    const auto startsWith = [&](const char* prefix) {
+        const size_t length = std::strlen(prefix);
+        return lower.compare(0, length, prefix) == 0;
+    };
 
-    // api-ms-win-crt-* -> ucrtbase.dll
-    if (lower.compare(0, 16, "api-ms-win-crt-") == 0) return "ucrtbase.dll";
-    // api-ms-win-core-* -> kernel32.dll / kernelbase.dll
-    if (lower.compare(0, 15, "api-ms-win-core-") == 0) return "kernel32.dll";
-    // ext-ms-win-* -> kernelbase.dll
-    if (lower.compare(0, 12, "ext-ms-win-") == 0) return "kernelbase.dll";
-    // api-ms-win-eventing-* -> advapi32.dll
-    if (lower.compare(0, 21, "api-ms-win-eventing-") == 0) return "advapi32.dll";
-    // api-ms-win-security-* -> advapi32.dll
-    if (lower.compare(0, 20, "api-ms-win-security-") == 0) return "advapi32.dll";
-    // api-ms-win-synch-* -> kernel32.dll
-    if (lower.compare(0, 18, "api-ms-win-synch-") == 0) return "kernel32.dll";
-    // api-ms-win-service-* -> advapi32.dll
-    if (lower.compare(0, 20, "api-ms-win-service-") == 0) return "advapi32.dll";
-    // api-ms-win-service-management-* -> advapi32.dll
-    if (lower.compare(0, 30, "api-ms-win-service-management-") == 0) return "advapi32.dll";
-    // api-ms-win-stats-* -> kernel32.dll
-    if (lower.compare(0, 18, "api-ms-win-stats-") == 0) return "kernel32.dll";
-    // api-ms-win-time-* -> kernel32.dll
-    if (lower.compare(0, 17, "api-ms-win-time-") == 0) return "kernel32.dll";
-    // api-ms-win-console-* -> kernel32.dll
-    if (lower.compare(0, 21, "api-ms-win-console-") == 0) return "kernel32.dll";
-    // api-ms-win-process-* -> kernel32.dll
-    if (lower.compare(0, 20, "api-ms-win-process-") == 0) return "kernel32.dll";
-    // api-ms-win-threadpool-legacy -> kernel32.dll
-    if (lower.compare(0, 24, "api-ms-win-threadpool-legacy") == 0) return "kernel32.dll";
-    // api-ms-win-threadpool-apis-l1-1-0 -> kernel32.dll
-    if (lower.compare(0, 27, "api-ms-win-threadpool-") == 0) return "kernel32.dll";
-    // api-ms-win-ntuser-* -> user32.dll
-    if (lower.compare(0, 18, "api-ms-win-ntuser-") == 0) return "user32.dll";
-    // api-ms-win-gdi-* -> gdi32.dll
-    if (lower.compare(0, 16, "api-ms-win-gdi-") == 0) return "gdi32.dll";
-    // api-ms-win-shlwapi- -> shlwapi.dll
-    if (lower.compare(0, 19, "api-ms-win-shlwapi-") == 0) return "shlwapi.dll";
-    // api-ms-win-shell- -> shell32.dll
-    if (lower.compare(0, 18, "api-ms-win-shell-") == 0) return "shell32.dll";
-    // api-ms-win-version- -> version.dll
-    if (lower.compare(0, 20, "api-ms-win-version-") == 0) return "version.dll";
-    // api-ms-win-winsock- -> ws2_32.dll
-    if (lower.compare(0, 19, "api-ms-win-winsock-") == 0) return "ws2_32.dll";
-    // api-ms-win-net- -> ws2_32.dll
-    if (lower.compare(0, 17, "api-ms-win-net-") == 0) return "ws2_32.dll";
-    // api-ms-win-security-base -> advapi32.dll
-    if (lower.compare(0, 21, "api-ms-win-security-base") == 0) return "advapi32.dll";
+    if (startsWith("api-ms-win-crt-")) return "ucrtbase.dll";
+    if (startsWith("api-ms-win-core-")) return "kernel32.dll";
+    if (startsWith("ext-ms-win-")) return "kernelbase.dll";
+    if (startsWith("api-ms-win-eventing-")) return "advapi32.dll";
+    if (startsWith("api-ms-win-security-")) return "advapi32.dll";
+    if (startsWith("api-ms-win-synch-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-service-")) return "advapi32.dll";
+    if (startsWith("api-ms-win-stats-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-time-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-console-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-process-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-threadpool-")) return "kernel32.dll";
+    if (startsWith("api-ms-win-ntuser-")) return "user32.dll";
+    if (startsWith("api-ms-win-gdi-")) return "gdi32.dll";
+    if (startsWith("api-ms-win-shlwapi-")) return "shlwapi.dll";
+    if (startsWith("api-ms-win-shell-")) return "shell32.dll";
+    if (startsWith("api-ms-win-version-")) return "version.dll";
+    if (startsWith("api-ms-win-winsock-") ||
+        startsWith("api-ms-win-net-"))
+        return "ws2_32.dll";
     return {};
 }
 
