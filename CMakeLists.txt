@@ -74,7 +74,7 @@ FetchContent_MakeAvailable(zydis)
 FetchContent_Declare(
     softfloat
     GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
-    GIT_TAG v3e
+    GIT_TAG afdc157e71f0d97508301ac0965defead49c679b
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(softfloat)
