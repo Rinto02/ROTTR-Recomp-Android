@@ -6146,6 +6146,41 @@ extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_
 extern "C" uint64_t host_MoveFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t dwFlags, uint64_t, uint64_t, uint64_t, uint64_t) {
     // K4.1: move/rename file
     const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
+extern "C" uint64_t host_CopyFileExW(uint64_t lpExistingFileName, uint64_t lpNewFileName, uint64_t lpProgressRoutine, uint64_t lpData, uint64_t dwFlags, uint64_t lpCancel, uint64_t lpReserved) {
+    // K4.1: copy file with progress notification
+    const char* existing = reinterpret_cast<const char*>(lpExistingFileName);
+    const char* newName = reinterpret_cast<const char*>(lpNewFileName);
+    if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // On Android, just copy the file
+    FILE* src = fopen(existing, "rb");
+    if (src == nullptr) {
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+        return 0;
+    }
+    FILE* dst = fopen(newName, "wb");
+    if (dst == nullptr) {
+        fclose(src);
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+        return 0;
+    }
+    char buffer[8192];
+    size_t bytesRead;
+    while ((bytesRead = fread(buffer, 1, sizeof(buffer), src)) > 0) {
+        if (fwrite(buffer, 1, bytesRead, dst) != bytesRead) {
+            fclose(src);
+            fclose(dst);
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);  // ERROR_HANDLE_EOF
+            return 0;
+        }
+    }
+    fclose(src);
+    fclose(dst);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
     const char* newName = reinterpret_cast<const char*>(lpNewFileName);
     if (existing == nullptr || existing[0] == '\\0' || newName == nullptr || newName[0] == '\\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
