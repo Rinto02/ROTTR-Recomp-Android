@@ -1,6 +1,6 @@
 [binaries]
-c = '@C_COMPILER@'
-cpp = '@CXX_COMPILER@'
+c = ['@C_COMPILER@', '--target=aarch64-linux-android31']
+cpp = ['@CXX_COMPILER@', '--target=aarch64-linux-android31']
 ar = '@CMAKE_AR@'
 ranlib = '@CMAKE_RANLIB@'
 strip = '@CMAKE_STRIP@'
