@@ -72,7 +72,10 @@ function(rottr_add_dxvk_native)
   set(CXX_COMPILER "${CMAKE_CXX_COMPILER}")
   set(C_ARGS "'-march=armv8-a'")
   set(CXX_ARGS "'-march=armv8-a'")
-  set(LINK_ARGS "'-llog'")
+  # libandroid provides ANativeWindow_*; the rottr_wsi_android_* bridge lives in
+  # librottr_android.so and is resolved at runtime, so keep shared-library
+  # undefined symbols allowed (-z undefs overrides the NDK's --no-undefined).
+  set(LINK_ARGS "'-llog', '-landroid', '-Wl,-z,undefs'")
   configure_file(
     "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/android-arm64.meson.cross.in"
     "${DXVK_CROSS}"
