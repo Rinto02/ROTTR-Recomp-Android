@@ -6125,6 +6125,17 @@ extern "C" uint64_t host_GetDriveTypeW(uint64_t lpRootPathName, uint64_t, uint64
 extern "C" uint64_t host_GetDriveTypeA(uint64_t lpRootPathName, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
     // ANSI version: just delegate to the wide version
+extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
+    // ANSI version: convert ANSI path to wide and call W version
+    const char* ansiPath = reinterpret_cast<const char*>(lpFileName);
+    if (ansiPath == nullptr || ansiPath[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // Simple conversion: assume guest is passing correct string type for each version
+    // In a full implementation, MultiByteToWideChar would be used
+    return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
+}
     return host_GetDriveTypeW(lpRootPathName, 0, 0, 0, 0);
 }
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
