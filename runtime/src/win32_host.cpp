@@ -5614,6 +5614,21 @@ extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInf
     return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
 }
 
+extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
+    const char* path = reinterpret_cast<const char*>(lpFileName);
+    if (path == nullptr || path[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct stat st{};
+    if (stat(path, &st) != 0) {
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
 extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
     const char* fileName = reinterpret_cast<const char*>(lpFileName);
     if (fileName == nullptr || fileName[0] == '\0') {
@@ -5635,6 +5650,22 @@ extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferL
 
 extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
     return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
+}
+
+extern "C" uint64_t host_GetLongPathNameW(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
+    const char* src = reinterpret_cast<const char*>(lpszShortPath);
+    if (src == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    size_t len = strlen(src);
+    if (lpszLongPath != 0 && cchLong > 0) {
+        size_t copy = len < static_cast<size_t>(cchLong - 1) ? len : cchLong - 1;
+        memcpy(reinterpret_cast<char*>(lpszLongPath), src, copy);
+        reinterpret_cast<char*>(lpszLongPath)[copy] = '\0';
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(len + 1);
 }
 
 extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
