@@ -7,15 +7,15 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 
 1. Work from K0 to K11 in order. Within a phase, follow the task numbers.
 2. Don't stop between tasks or ask about routine choices. If something is blocked, record `BLOCKED(reason)`, continue with work that doesn't depend on it, and come back to it.
-3. No test runs, builds or debugging sessions in this phase. Don't delete or weaken existing tests.
+3. Build and test sessions are permitted. Fix compile and link errors as they are found; report failures with the exact command and error. A successful build does not mean the game runs.
 4. A task is `CODE-WRITTEN` only when the real logic exists, it is reachable from the Play button, and you have traced that path by reading the code. Never mark it "working".
 5. No fake success. Don't leave a function that reports success without doing the work. If a Windows feature can't exist on Android, return its documented failure code and log `UNIMPL dll!function`.
 6. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
 7. Keep Steam, EOS, ownership, signature and DRM checks intact. Don't patch game files, emulate `steamclient`, or fake license, ownership or trust results.
-8. Keep game files out of git. Work on `main`. Make one commit per task, with the task ID in the message. Push only if the owner has allowed it.
+8. Keep game files out of git. Work on `main`. Make one commit per task, with the task ID in the message. Push normally to origin main after confirming origin is Rinto02/ROTTR-Recomp-Android. No force push. If the remote differs or has conflicting work, ask the owner.
 9. After each task, update this checklist and continue.
 
-**Trade-off:** with no builds, compile and link errors will pile up unseen. `main` already fails to build on x86-64 Linux, so expect a long debugging phase.
+**Trade-off:** with builds and tests permitted, compile and link errors will be fixed iteratively. `main` may fail on some platforms until all K0-K11 tasks are connected.
 
 ---
 

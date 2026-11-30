@@ -394,63 +394,78 @@ extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uin
 }
 
 // ---- mswsock / winhttp / wininet ----
-extern "C" uint64_t host_WSARecvEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
+                                   uint64_t length, uint64_t flags,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (socketHandle == kInvalidSocket) {
+        g_wsaError = kWsaEnotsock;
+        return kSocketError;
+    }
+    const ssize_t received = ::recv(static_cast<int>(socketHandle),
+                                    reinterpret_cast<void*>(buffer),
+                                    static_cast<size_t>(length),
+                                    static_cast<int>(flags));
+    if (received < 0) {
+        g_wsaError = wsaFromErrno(errno);
+        return kSocketError;
+    }
+    g_wsaError = 0;
+    return static_cast<uint64_t>(received);
 }
 extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t) {
-    return 0;
+    fprintf(stderr, "UNIMPL winsock.dll!TransmitFile\n"); return kSocketError;
 }
 extern "C" uint64_t host_WinHttpOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpen\n");
+    return kSocketError;
 extern "C" uint64_t host_WinHttpConnect(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpConnect\n");
+    return kSocketError;
 extern "C" uint64_t host_WinHttpOpenRequest(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpenRequest\n");
+    return kSocketError;
 extern "C" uint64_t host_WinHttpSendRequest(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpSendRequest\n");
+    return kSocketError;
 extern "C" uint64_t host_WinHttpReceiveResponse(uint64_t, uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t) {
-    return 0;
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpReceiveResponse\n"); return kSocketError;
 }
 extern "C" uint64_t host_WinHttpCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;
-}
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpCloseHandle\n");
+    return 0;
 extern "C" uint64_t host_InternetOpenW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenW\n");
+    return kSocketError;
 extern "C" uint64_t host_InternetConnectW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!InternetConnectW\n");
+    return kSocketError;
 extern "C" uint64_t host_InternetOpenUrlW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenUrlW\n");
+    return kSocketError;
 extern "C" uint64_t host_HttpOpenRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!HttpOpenRequestW\n");
+    return kSocketError;
 extern "C" uint64_t host_HttpSendRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!HttpSendRequestW\n");
+    return kSocketError;
 extern "C" uint64_t host_InternetCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;
-}
+    fprintf(stderr, "UNIMPL wininet.dll!InternetCloseHandle
+");
+    return 0;
 
 void registerExtraHostModules() {
     HostModule combase;

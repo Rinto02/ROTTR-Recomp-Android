@@ -9,15 +9,16 @@ Deadline: 2 days from first session. The owner supplies their own legally obtain
 
 This repository is in the **coding phase** defined by `ROTTR_CODING_PLAN.md`. Where these rules conflict with the build, test, push or reply-format rules below, **these rules win**:
 
-1. Write and connect code only. Do not build, test, run or debug in this phase.
+1. Write and connect code only. Build, test, and push are permitted per the owner's instructions. Record build errors and fix them; do not fake success.
 2. Work from K0 to K11 in `ROTTR_CODING_PLAN.md` in order. Follow task numbers within a phase.
 3. Do not stop between tasks or ask about routine choices. If blocked, record `BLOCKED(reason)`, continue with work that does not depend on it, and return to it later.
 4. Do not delete or weaken existing tests.
-5. Commit locally after every task with the task ID in the message. **Do not push** unless the owner explicitly allows it.
+5. Commit after every task with the task ID in the message. You may push normally to origin main after confirming origin is Rinto02/ROTTR-Recomp-Android. No force push. If the remote differs or has conflicting work, ask the owner.
 6. A task is `CODE-WRITTEN` only when the real logic exists, is reachable from the Play button, and the path has been traced by reading code. Never call anything "working".
 7. No fake success, placeholders or TODO stubs. If a Windows feature cannot exist on Android, return its documented failure code and log `UNIMPL dll!function`. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
 8. Keep Steam, EOS, ownership, signature and DRM checks intact. Do not patch game files, emulate `steamclient`, or fake license, ownership or trust results.
 9. Never commit game files, including `ROTTR.exe`.
+10. Paths: Game = ~/storage/downloads/Maglev/ROTTR (read only); DXVK v3.2 = ~/dxvk-3.2. Never send game files to CI.
 
 ## Strict rules (override default behavior)
 
