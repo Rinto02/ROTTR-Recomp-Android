@@ -4534,6 +4534,127 @@ void registerSystemHostModule();
 #if defined(__ANDROID__)
 extern void registerAndroidHostModules();
 #endif
+extern "C" uint64_t host_CompareStringW(uint64_t locale, uint64_t compareFlags,
+                                         uint64_t lpString1, uint64_t cchString1,
+                                         uint64_t lpString2, uint64_t cchString2,
+                                         uint64_t retFlags, uint64_t,
+                                         uint64_t);
+extern "C" uint64_t host_EnumSystemLocalesW(uint64_t lpLocaleEnumFunc, uint64_t flags,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t);
+extern "C" uint64_t host_FlsAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FlsFree(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FlsGetValue(uint64_t flsIndex, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_FlsSetValue(uint64_t flsIndex, uint64_t value, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t);
+extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
+                                          uint64_t dwMessageId, uint64_t dwLanguageId,
+                                          uint64_t lpBuffer, uint64_t nSize,
+                                          uint64_t vaList, uint64_t);
+extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
+                                          uint64_t dwMessageId, uint64_t dwLanguageId,
+                                          uint64_t lpBuffer, uint64_t nSize,
+                                          uint64_t vaList, uint64_t);
+extern "C" uint64_t host_FreeEnvironmentStringsW(uint64_t envBlock, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t,
+                                                 uint64_t, uint64_t);
+extern "C" uint64_t host_GetACP(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
+                                    uint64_t, uint64_t,
+                                    uint64_t, uint64_t,
+                                    uint64_t, uint64_t);
+extern "C" uint64_t host_GetCurrentDirectoryA(uint64_t nBufferLength,
+                                                uint64_t lpBuffer, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_GetCurrentDirectoryW(uint64_t nBufferLength,
+                                                uint64_t lpBuffer, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
+                                                    uint64_t lpFileInformation,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t,
+                                                    uint64_t, uint64_t);
+extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
+                                                   uint64_t lpFileName,
+                                                   uint64_t nFileNameLength,
+                                                   uint64_t, uint64_t);
+extern "C" uint64_t host_GetModuleFileNameA(uint64_t hModule, uint64_t lpFilename,
+                                              uint64_t nSize, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetModuleFileNameW(uint64_t hModule, uint64_t lpFilename,
+                                              uint64_t nSize, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetNativeSystemInfo(uint64_t lpSystemInfo,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t,
+                                              uint64_t, uint64_t);
+extern "C" uint64_t host_GetOEMCP(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetProductInfo(uint64_t osMajorVersion, uint64_t osMinorVersion,
+                                         uint64_t spMajorVersion, uint64_t spMinorVersion,
+                                         uint64_t, uint64_t,
+                                         uint64_t, uint64_t);
+extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t);
+extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
+                                         uint64_t charCount, uint64_t flags,
+                                         uint64_t lpCharTypes, uint64_t,
+                                         uint64_t, uint64_t);
+extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetUserDefaultLCID(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t);
+extern "C" uint64_t host_IsValidCodePage(uint64_t codePage, uint64_t flags,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t);
+extern "C" uint64_t host_IsValidLocale(uint64_t locale, uint64_t flags,
+                                        uint64_t, uint64_t,
+                                        uint64_t, uint64_t);
+extern "C" uint64_t host_LCMapStringW(uint64_t locale, uint64_t lcMapFlags,
+                                        uint64_t lpSrcString, uint64_t cchSrc,
+                                        uint64_t lpDestBuf, uint64_t cchDest,
+                                        uint64_t, uint64_t);
+extern "C" uint64_t host_ResumeThread(uint64_t handle, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
+extern "C" uint64_t host_SetCurrentDirectoryA(uint64_t pathPtr, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetCurrentDirectoryW(uint64_t pathPtr, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valuePtr,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t);
+extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength);
+extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t,
+                                          uint64_t, uint64_t);
+extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
+                                             uint64_t dwType,
+                                             uint64_t conditions,
+                                             uint64_t);
+
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
