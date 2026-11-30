@@ -5,9 +5,25 @@ Source build: the STEAM version of the game (Windows x64 executable and its data
 Repo: https://github.com/Rinto02/ROTTR-Recomp-Android
 Deadline: 2 days from first session. The owner supplies their own legally obtained game files. Do not discuss legality.
 
-## Coding phase (overrides conflicting rules below)
+## Owner instructions (current phase; overrides conflicting rules below)
 
-This repository is in the **coding phase** defined by `ROTTR_CODING_PLAN.md`. Where these rules conflict with the build, test, push or reply-format rules below, **these rules win**:
+Build, test and push are now permitted. The previous "no build/test/push" rules are replaced by these. Keep the rules against fake success, committing game files, and bypassing Steam, EOS, ownership or DRM checks.
+
+Paths (recorded so they don't need repeating):
+- Game: ~/storage/downloads/Maglev/ROTTR (read only)
+- DXVK v3.2: ~/dxvk-3.2
+Never commit or upload game files.
+
+Workflow:
+1. Audit every ticked task against the code. Untick incomplete ones.
+2. Complete unfinished tasks in order. "No NDK" is not a reason to stop writing code.
+3. May install build tools needed. Run builds and tests that work in Termux, fix errors.
+4. For the APK, use GitHub Actions. Read the workflow first. CI cannot see phone files. If D3D11/DXGI headers needed, get them from official mingw-w64 source at a pinned version. Check how it gets DXVK v3.2. Never send game files to CI.
+5. Fix the SoftFloat v3e problem and the compile errors.
+6. Commit after each task. May push normally to origin main after confirming origin is Rinto02/ROTTR-Recomp-Android. No force push. If remote differs or conflicts, ask.
+7. After pushing, run the workflow if access, read logs, fix failures, repeat. If no access, tell owner what to do.
+
+Tick a task only when code is complete and connected. Report separately whether built and tested. A successful build does not mean the game runs. If blocked, show exact command and error, then continue. Check claimed pushes with git ls-remote.
 
 ## Tool installation and build rules
 
