@@ -4126,16 +4126,17 @@ int peekHandleSignaled(uint64_t handle) {
         if (g_joinedThreads.count(handle)) return 1;  // already joined, signaled
         auto it = g_threads.find(handle);
         if (it != g_threads.end()) {
-            const int rc = pthread_tryjoin_np(it->second, nullptr);
-            if (rc == 0) {
-                // Joined here; leave a tombstone so a later wait succeeds
-                // exactly once instead of joining twice.
-                g_threads.erase(it);
-                g_joinedThreads.insert(handle);
-                return 1;
-            }
-            if (rc == EBUSY) return 0;
-            return -1;
+            // The trampoline publishes the exit code immediately before it
+            // returns. Use that portable completion signal instead of the
+            // GNU-only pthread_tryjoin_np extension.
+            if (g_threadExitCodes.find(handle) == g_threadExitCodes.end())
+                return 0;
+            if (pthread_join(it->second, nullptr) != 0) return -1;
+            // Joined here; leave a tombstone so a later wait succeeds
+            // exactly once instead of joining twice.
+            g_threads.erase(it);
+            g_joinedThreads.insert(handle);
+            return 1;
         }
     }
     {
