@@ -6093,6 +6093,7 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
     // Only FORMAT_MESSAGE_FROM_SYSTEM (0x1000) and FORMAT_MESSAGE_ARGUMENT_ARRAY
     // (0x2000) are meaningfully handled; others just produce a placeholder.
     (void)dwFlags;
+    (void)dwFlags;
     bool fromSystem = (dwFlags & 0x1000) != 0;
     std::wstring msg;
     if (fromSystem) {
@@ -6402,9 +6403,6 @@ extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t 
     return 1;
 }
 
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return static_cast<uint64_t>(pthread_self());
-}
 extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength) {
     // Android does not have traditional volume labels/drives like Windows.
     // Use the root path provided and extract available filesystem info.
