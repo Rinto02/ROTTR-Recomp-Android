@@ -25,6 +25,7 @@ namespace {
 
 constexpr uint32_t kE_FAIL = 0x80004005;
 
+#if defined(ROTTR_HAVE_DXVK)
 bool gWrite(uint64_t address, const void* src, size_t size) {
     return rottr_guest_write(rottr_guest_default_mem(),
                              static_cast<uintptr_t>(address), src, size) == 0;
@@ -34,7 +35,6 @@ bool gRead(uint64_t address, void* dst, size_t size) {
                             static_cast<uintptr_t>(address), dst, size) == 0;
 }
 
-#if defined(ROTTR_HAVE_DXVK)
 constexpr uint32_t kNoIface = 0xffffffffu;
 
 uint32_t ifaceIdForName(const char* name) {
