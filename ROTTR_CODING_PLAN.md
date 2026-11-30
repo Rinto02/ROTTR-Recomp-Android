@@ -4,19 +4,38 @@ Repo: `Rinto02/ROTTR-Recomp-Android`, based on `main` at `4bc01b0` (29 Nov 2026)
 Goal of this phase: **write and connect all the code. Debugging comes after.**
 
 ## Rules for the coding agent
-
 1. Work from K0 to K11 in order. Within a phase, follow the task numbers.
-2. Don't stop between tasks or ask about routine choices. If something is blocked, record `BLOCKED(reason)`, continue with work that doesn't depend on it, and come back to it.
-3. Build and test sessions are permitted. Fix compile and link errors as they are found; report failures with the exact command and error. A successful build does not mean the game runs.
-4. A task is `CODE-WRITTEN` only when the real logic exists, it is reachable from the Play button, and you have traced that path by reading the code. Never mark it "working".
-5. No fake success. Don't leave a function that reports success without doing the work. If a Windows feature can't exist on Android, return its documented failure code and log `UNIMPL dll!function`.
-6. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
-7. Keep Steam, EOS, ownership, signature and DRM checks intact. Don't patch game files, emulate `steamclient`, or fake license, ownership or trust results.
-8. Keep game files out of git. Work on `main`. Make one commit per task, with the task ID in the message. Push normally to origin main after confirming origin is Rinto02/ROTTR-Recomp-Android. No force push. If the remote differs or has conflicting work, ask the owner.
-9. After each task, update this checklist and continue.
+2. Don't stop between tasks or ask about routine choices. If something is blocked, record `BLOCKED(reason)`, continue with work that doesn't depend on it and come back to it.
+
+## Tool installation and build rules
+
+Allowed without asking me each time:
+- Check which tools are installed and their versions.
+- Install missing build tools with pkg from the configured Termux repositories, and Python tools with pip.
+- Install Android SDK parts from Google's official sdkmanager.
+- Let Gradle and CMake download the project's declared dependencies.
+- Set Java, SDK, NDT, CMake and aapt2 paths for this build.
+- Build, run tests that work here, and fix errors.
+
+Ask me first before:
+- Using a new third-party repository, install script or binary not already declared by the project.
+- Removing or downgrading packages, or upgrading all packages.
+- Deleting files outside build output folders.
+- Overwriting settings outside the project. Back them up first.
+- Using root or changing Android system settings.
+- Downloading another NDK. Use the one I installed.
+
+Always:
+- If a license needs accepting, show it to me and let me accept it. Don't accept it for me.
+- Before a large download, report its expected size if available and check free storage.
+- Record installed tools, versions and setup steps in docs/BUILDING.md.
+- Keep phone-specific paths, passwords, tokens, signing keys and game files out of git. Never upload game files.
+- Don't hide errors with fake stubs, removed features, disabled DXVK or COM thunks, or weakened tests.
+- Keep Steam, EOS, ownership and DRM checks intact.
+- If a command fails, show the exact command and error. Don't claim something works unless you ran it and saw the result.
+- Git: commit each completed task or build fix. Push normally to origin main only if origin is Rinto02/ROTTR-Recomp-Android. Never force push. If the remote differs or the branch conflicts, ask me. Verify pushes with git ls-route.
 
 **Trade-off:** with builds and tests permitted, compile and link errors will be fixed iteratively. `main` may fail on some platforms until all K0-K11 tasks are connected.
-
 ---
 
 ## K0. Set up the coding phase

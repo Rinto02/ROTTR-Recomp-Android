@@ -9,16 +9,34 @@ Deadline: 2 days from first session. The owner supplies their own legally obtain
 
 This repository is in the **coding phase** defined by `ROTTR_CODING_PLAN.md`. Where these rules conflict with the build, test, push or reply-format rules below, **these rules win**:
 
-1. Write and connect code only. Build, test, and push are permitted per the owner's instructions. Record build errors and fix them; do not fake success.
-2. Work from K0 to K11 in `ROTTR_CODING_PLAN.md` in order. Follow task numbers within a phase.
-3. Do not stop between tasks or ask about routine choices. If blocked, record `BLOCKED(reason)`, continue with work that does not depend on it, and return to it later.
-4. Do not delete or weaken existing tests.
-5. Commit after every task with the task ID in the message. You may push normally to origin main after confirming origin is Rinto02/ROTTR-Recomp-Android. No force push. If the remote differs or has conflicting work, ask the owner.
-6. A task is `CODE-WRITTEN` only when the real logic exists, is reachable from the Play button, and the path has been traced by reading code. Never call anything "working".
-7. No fake success, placeholders or TODO stubs. If a Windows feature cannot exist on Android, return its documented failure code and log `UNIMPL dll!function`. Silent success is allowed only for cosmetic calls: window icons, cursor shape, thread priority, debug output, timer resolution and process priority.
-8. Keep Steam, EOS, ownership, signature and DRM checks intact. Do not patch game files, emulate `steamclient`, or fake license, ownership or trust results.
-9. Never commit game files, including `ROTTR.exe`.
-10. Paths: Game = ~/storage/downloads/Maglev/ROTTR (read only); DXVK v3.2 = ~/dxvk-3.2. Never send game files to CI.
+## Tool installation and build rules
+
+Allowed without asking me each time:
+- Check which tools are installed and their versions.
+- Install missing build tools with pkg from the configured Termux repositories, and Python tools with pip.
+- Install Android SDK parts from Google's official sdkmanager.
+- Let Gradle and CMake download the project's declared dependencies.
+- Set Java, SDK, NDT, CMake and aapt2 paths for this build.
+- Build, run tests that work here, and fix errors.
+
+Ask me first before:
+- Using a new third-party repository, install script or binary not already declared by the project.
+- Removing or downgrading packages, or upgrading all packages.
+- Deleting files outside build output folders.
+- Overwriting settings outside the project. Back them up first.
+- Using root or changing Android system settings.
+- Downloading another NDK. Use the one I installed.
+
+Always:
+- If a license needs accepting, show it to me and let me accept it. Don't accept it for me.
+- Before a large download, report its expected size if available and check free storage.
+- Record installed tools, versions and setup steps in docs/BUILDING.md.
+- Keep phone-specific paths, passwords, tokens, signing keys and game files out of git. Never upload game files.
+- Don't hide errors with fake stubs, removed features, disabled DXVK or COM thunks, or weakened tests.
+- Keep Steam, EOS, ownership and DRM checks intact.
+- If a command fails, show the exact command and error. Don't claim something works unless you ran it and saw the result.
+
+Git: commit each completed task or build fix. Push normally to origin main only if origin is Rinto02/ROTTR-Recomp-Android. Never force push. If the remote differs or the branch conflicts, ask me. Verify pushes with git ls-remote.
 
 ## Strict rules (override default behavior)
 
