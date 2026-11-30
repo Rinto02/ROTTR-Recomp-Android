@@ -6445,11 +6445,20 @@ extern "C" uint64_t host_GetLocaleInfoW(uint64_t locale, uint64_t LCType,
 extern "C" uint64_t host_GetUserDefaultLCID(uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t) {
+    // Android: get user default locale ID
+    // Return US English locale ID (0x0809 = 2057) as fallback
+    // In a full implementation, this would query the Android locale settings
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0x0809;
+    return 0x0809;  // MAKELCID(0x08, SORT_DEFAULT) - US English
 }
 extern "C" uint64_t host_GetSystemDefaultLangID(uint64_t, uint64_t, uint64_t,
-                                                 uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    // Android: get system default language ID
+    // Return Neutral Spanish locale ID (0x0009) as fallback
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0x0009;  // MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
+}
                                                  uint64_t, uint64_t) {
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0x0009;
