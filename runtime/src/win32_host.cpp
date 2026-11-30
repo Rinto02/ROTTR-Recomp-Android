@@ -6117,6 +6117,23 @@ extern "C" uint64_t host_GetLogicalDrives(uint64_t, uint64_t, uint64_t,
     // Android: return drive bitmask based on available SD card / internal storage
     // Return drives A-Z that have accessible storage
     // On Android, we consider external storage (emulated/0) as drive A
+extern "C" uint64_t host_GetDriveTypeW(uint64_t lpRootPathName, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    // Android: determine drive type based on path
+    const char* path = reinterpret_cast<const char*>(lpRootPathName);
+    if (path == nullptr || path[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // On Android, all paths are file system paths
+    // Return DRIVE_FIXED (3) for regular paths, DRIVE_REMOVABLE (2) for SD card paths
+    if (strstr(path, "sdcard") != nullptr || strstr(path, "ext") != nullptr) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 2;  // DRIVE_REMOVABLE
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 3;  // DRIVE_FIXED
+}
     uint64_t drives = 1;  // Drive A (external storage)
     // Add more drives as available - for now just return drive A
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
