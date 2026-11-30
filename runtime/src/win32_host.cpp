@@ -6801,6 +6801,31 @@ extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t
 
 extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // Return current thread ID
+extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t lpFreeBytesAvailable, uint64_t lpTotalNumberOfBytes, uint64_t lpTotalNumberOfFreeBytes) {
+    // Android: get filesystem stats using statvfs
+    const char* dir = reinterpret_cast<const char*>(lpDirectoryName);
+    if (dir == nullptr || dir[0] == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    struct statvfs fs;
+    if (statvfs(dir, &fs) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    if (lpFreeBytesAvailable != 0) {
+        *reinterpret_cast<uint64_t*>(lpFreeBytesAvailable) = static_cast<uint64_t>(fs.f_bavail * fs.f_frsize);
+    }
+    if (lpTotalNumberOfBytes != 0) {
+        *reinterpret_cast<uint64_t*>(lpTotalNumberOfBytes) = static_cast<uint64_t>(fs.f_blocks * fs.f_frsize);
+    }
+    if (lpTotalNumberOfFreeBytes != 0) {
+        *reinterpret_cast<uint64_t*>(lpTotalNumberOfFreeBytes) = static_cast<uint64_t>(fs.f_bfree * fs.f_frsize);
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return static_cast<uint64_t>(pthread_self());
 }
