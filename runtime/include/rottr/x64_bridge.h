@@ -81,6 +81,9 @@ HostProc resolveHostCallProc(uint64_t guestAddr);
 std::vector<ApiCallRecord> recentApiCalls(size_t maximum = 64);
 std::vector<ApiImportCount> topApiImports(size_t maximum = 50);
 uint64_t droppedApiCallCount();
+// Clears the API call ring so a new guest launch does not report calls made by
+// the previous one.
+void resetApiCallRing();
 void writeApiTraceSignalSafe(int fd);
 
 // Call a host function from guest context. Reads stack args from guest memory.

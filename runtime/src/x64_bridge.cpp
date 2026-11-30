@@ -407,6 +407,16 @@ uint64_t droppedApiCallCount() {
     return g_apiCallDropped.load(std::memory_order_relaxed);
 }
 
+void resetApiCallRing() {
+    // Clear the sequence words too: readers validate a slot by comparing its
+    // sequence with the ticket they expect, so stale slots would otherwise
+    // reappear as calls from the previous launch.
+    for (ApiCallSlot& slot : g_apiCallRing)
+        slot.sequence.store(0, std::memory_order_release);
+    g_apiCallWriteIndex.store(0, std::memory_order_release);
+    g_apiCallDropped.store(0, std::memory_order_relaxed);
+}
+
 void writeApiTraceSignalSafe(int fd) {
     struct SignalCall {
         uint64_t sequence = 0;

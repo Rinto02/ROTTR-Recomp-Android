@@ -425,6 +425,17 @@ int main() {
         return 1;
     }
 
+    // ---- a new launch must not inherit the previous launch's API trace ----
+    if (!expect(!rottr::recentApiCalls(8).empty(),
+                "guest host calls must be recorded in the API ring"))
+        return 1;
+    rottr::resetApiCallRing();
+    if (!expect(rottr::recentApiCalls(8).empty(),
+                "starting a new launch must clear the previous API trace") ||
+        !expect(rottr::droppedApiCallCount() == 0,
+                "starting a new launch must reset the dropped-call counter"))
+        return 1;
+
     rottr_guest_release(mem);
     std::puts("OK");
     return 0;

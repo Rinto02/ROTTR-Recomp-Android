@@ -9,6 +9,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <pthread.h>
@@ -1180,6 +1181,8 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
             return env->NewStringUTF(
                     "0\nCould not stop the previous guest execution thread.\n");
         g_guestUserStopRequested.store(false);
+    // A fresh launch starts with an empty API trace and dropped-call counter.
+    rottr::resetApiCallRing();
     std::string logDirectory;
     if (reportDirectory != nullptr) {
         const char* path = env->GetStringUTFChars(reportDirectory, nullptr);
@@ -1337,6 +1340,22 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         report += "Imports across mapped images: " +
                   std::to_string(importCount) + "; unresolved: " +
                   std::to_string(unresolvedCount) + "\n";
+        // Keep the complete unresolved-import list next to the report, so the
+        // whole gap is visible instead of only the import that trapped.
+        if (!logDirectory.empty()) {
+            const std::string dumpPath = logDirectory + "/missing_imports.txt";
+            if (std::FILE* dump = std::fopen(dumpPath.c_str(), "w")) {
+                for (const rottr::PeImage* image : images) {
+                    for (const rottr::PeMissingImport& missing :
+                         image->missingImports())
+                        std::fprintf(dump, "%s\n", missing.description.c_str());
+                }
+                std::fclose(dump);
+                LOGI("Missing-import list saved: %s", dumpPath.c_str());
+            } else {
+                LOGE("Could not write %s", dumpPath.c_str());
+            }
+        }
         size_t shown = 0;
         for (const rottr::PeImage* image : images) {
             for (const rottr::PeMissingImport& missing :
