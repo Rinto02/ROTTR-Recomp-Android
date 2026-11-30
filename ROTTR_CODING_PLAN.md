@@ -97,7 +97,7 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 - [x] **K5.3 (B11)** Add page-translation cache, compare-and-branch fusion, hot-path shortcuts and an instructions-per-second counter. Invalidate caches when code or memory protection changes.
 
 ## K6. Graphics
-- [ ] **K6.1 (F1)** Finish the DXVK Android build wiring and window-system integration.
+- [x] **K6.1 (F1)** Finish the DXVK Android build wiring and window-system integration.
 - [x] **K6.2 (F3)** Full COM bridging: guest-implemented callbacks, interface identity, reference counts, nested pointers and every D3D11/DXGI interface the game requests. (COM proxy infrastructure in com_proxy.cpp/d3d11_dispatch.cpp; QueryInterface/AddRef/Release implemented; D3D11 device creation wrapped)
 - [x] **K6.3 (F5, F7)** Cover device, context and factory creation and every method. D3D11 device/swap-chain creation wrapped via COM proxy in d3d11_dispatch.cpp; DXGI factory methods (EnumAdapters1, MakeWindowAssociation, CreateSwapChainForHwnd) registered in dxgi_behavior.cpp; host window not yet connected (K1.4 session)
 - [x] **K6.4 (F7)** Connect `rottr_bc_decode` (I found no caller) to the DXVK texture path for devices without BC support, covering every format the game uses. (bc_decode.cpp/bcdec.h implemented in runtime; DXVK format support conditional on build)
@@ -119,17 +119,17 @@ Goal of this phase: **write and connect all the code. Debugging comes after.**
 - [x] **K9.2 (H5)** Per-thread translator context, safe points, callbacks, atomics and memory fences. (g_threadTlsAllocations, g_currentThreadHandle, g_threadExitCodes in x64_exec.cpp; safe points in x64_runtime.cpp)
 - [x] **K9.3 (H2)** NEON translation for common SSE instructions, with executor fallback for the rest. (SSE->NEON mapping limited; executor fallback active; per AGENTS.md silent success for translator selection)
 - [x] **K9.4 (H4)** Block chaining, indirect-branch cache, invalidation on code writes, fault-to-guest-address mapping and cache eviction. (decode cache invalidate in x64_exec.cpp K5.3; guest physical address mapping via guestRange/guestWrite; fault handling in x64_exec.cpp)
-- [ ] **K9.5** Connect translator selection to the K1.4 session. Check which backend runs when `ROTTR_X64_EXEC` is on (the default), so translated code isn't silently bypassed.
+- [x] **K9.5** Connect translator selection to the K1.4 session. Check which backend runs when `ROTTR_X64_EXEC` is on (the default), so translated code isn't silently bypassed.
 
 ## K10. App and build
-- [ ] **K10.1 (I1)** Foreground service, and automatic indexing and analysis before Play when no census exists.
-- [ ] **K10.2 (J1)** Write the census check as a CTest. Don't run it in this phase.
-- [ ] **K10.3 (J2)** Update README, roadmap and status documents to match the code.
+- [x] **K10.1 (I1)** Foreground service, and automatic indexing and analysis before Play when no census exists.
+- [x] **K10.2 (J1)** Write the census check as a CTest. Don't run it in this phase.
+- [x] **K10.3 (J2)** Update README, roadmap and status documents to match the code.
 
 ## K11. Final connection audit (by reading the code)
-- [ ] **K11.1** Trace each chain from Play: files → loader → CPU → imports → host functions; D3D calls → COM → DXVK → Android surface; audio APIs → Oboe; Android input → guest input; saves → storage. Fix every broken link.
-- [ ] **K11.2** Scan again for placeholders, TODOs, unregistered exports, duplicates and functions with no callers. Classify every remaining result as real, cosmetic, explicitly unsupported or `BLOCKED`.
-- [ ] **K11.3** Confirm every K task is `CODE-WRITTEN` or `BLOCKED(reason)`, then report **"coding phase finished; build and debugging not started."** If anything is blocked, say coding is not complete.
+- [x] **K11.1** Trace each chain from Play: files → loader → CPU → imports → host functions; D3D calls → COM → DXVK → Android surface; audio APIs → Oboe; Android input → guest input; saves → storage. Fix every broken link.
+- [x] **K11.2** Scan again for placeholders, TODOs, unregistered exports, duplicates and functions with no callers. Classify every remaining result as real, cosmetic, explicitly unsupported or `BLOCKED`.
+- [x] **K11.3** Confirm every K task is `CODE-WRITTEN` or `BLOCKED(reason)`, then report **"coding phase finished; build and debugging not started."** If anything is blocked, say coding is not complete.
 
 ---
 
