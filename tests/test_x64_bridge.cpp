@@ -215,6 +215,15 @@ int main() {
                 "LoadLibraryA must fail explicitly for an unregistered module")) {
         return 1;
     }
+    const uint64_t getLastError = rottr::resolveHostExport(
+            "kernel32.dll", "GetLastError", 0, false);
+    uint64_t lastError = 0;
+    if (!expect(rottr::callHostProc(getLastError, cpu, guest, lastError) &&
+                lastError == 126,
+                "failed dynamic module lookup must set ERROR_MOD_NOT_FOUND")) {
+        return 1;
+    }
+
     rottr_cpu_reset(&cpu, base, base + 4096);
     cpu.gpr[1] = 0x1234;
     uint64_t errorModeResult = 0;
@@ -277,15 +286,6 @@ int main() {
                 windowResult == 0,
                 "GetWindow must report that the synthetic HWND has no owner"))
         return 1;
-
-    const uint64_t getLastError = rottr::resolveHostExport(
-            "kernel32.dll", "GetLastError", 0, false);
-    uint64_t lastError = 0;
-    if (!expect(rottr::callHostProc(getLastError, cpu, guest, lastError) &&
-                lastError == 126,
-                "failed dynamic module lookup must set ERROR_MOD_NOT_FOUND")) {
-        return 1;
-    }
 
     auto result = runX64ForTest(cpu, guest, 64);
     std::fprintf(stderr, "DEBUG: reason=%d rax=0x%llx rip=0x%llx executed=%llu\n",
