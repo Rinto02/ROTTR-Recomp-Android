@@ -6094,6 +6094,7 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
     // (0x2000) are meaningfully handled; others just produce a placeholder.
     (void)dwFlags;
     (void)dwFlags;
+    (void)dwFlags;
     bool fromSystem = (dwFlags & 0x1000) != 0;
     std::wstring msg;
     if (fromSystem) {
@@ -6446,6 +6447,12 @@ extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t
 
 extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    (void)handle;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
 extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength) {
     // Android does not have traditional volume labels/drives like Windows.
     // Use the root path provided and extract available filesystem info.
@@ -6558,10 +6565,8 @@ extern "C" uint64_t host_GetLongPathNameW(uint64_t lpszShortPath, uint64_t lpszL
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-}
 
-                                       uint64_t, uint64_t) {
-    // K3.4: park the target thread at its next guest safe point.
+// K3.4: park the target thread at its next guest safe point.
     pthread_t thread;
     {
         std::lock_guard<std::mutex> lock(g_threadsMutex);
