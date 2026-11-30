@@ -199,6 +199,11 @@ public final class LogUtils {
         Log.e(tag, message);
     }
 
+    public static void e(String tag, String message, Throwable error) {
+        append("E/" + tag + ": " + message);
+        Log.e(tag, message, error);
+    }
+
     public static void d(String tag, String message) {
         append("D/" + tag + ": " + message);
         Log.d(tag, message);
