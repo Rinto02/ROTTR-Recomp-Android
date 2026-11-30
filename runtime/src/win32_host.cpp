@@ -6132,6 +6132,26 @@ extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInf
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return 0;
     }
+extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
+    // K4.1: get full path name
+    const char* fileName = reinterpret_cast<const char*>(lpFileName);
+    if (fileName == nullptr || fileName[0] == '\\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    // On Android, just return the path as-is (already native)
+    size_t fileNameLen = strlen(fileName);
+    if (lpBuffer != 0 && nBufferLength > 0) {
+        size_t copyLen = fileNameLen < static_cast<size_t>(nBufferLength - 1) ? fileNameLen : nBufferLength - 1;
+        memcpy(reinterpret_cast<char*>(lpBuffer), fileName, copyLen);
+        reinterpret_cast<char*>(lpBuffer)[copyLen] = '\\0';
+    }
+    if (lpFilePart != 0) {
+        *lpFilePart = 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(fileNameLen);
+}
     // Simple conversion: assume guest is passing correct string type for each version
     // In a full implementation, MultiByteToWideChar would be used
     return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
