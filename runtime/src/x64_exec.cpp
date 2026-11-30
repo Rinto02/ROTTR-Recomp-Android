@@ -2800,7 +2800,7 @@ X64RunResult Executor::run(uint64_t budget) {
                             "Guest execution rate: %llu instructions/s",
                             static_cast<unsigned long long>(instructions_per_second));
 #else
-        std::fprintf(stderr, "ROTTR-X64: guest execution rate: %llu instructions/s\\n",
+        std::fprintf(stderr, "ROTTR-X64: guest execution rate: %llu instructions/s\n",
                      static_cast<unsigned long long>(instructions_per_second));
 #endif
         ips_start = ips_now;
