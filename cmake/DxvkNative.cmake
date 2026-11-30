@@ -58,8 +58,9 @@ function(rottr_add_dxvk_native)
 
   find_program(MESON_EXECUTABLE meson)
   if(NOT MESON_EXECUTABLE)
-    message(WARNING "DXVK: meson not found; skipping DXVK build.")
-    return()
+    message(FATAL_ERROR
+      "DXVK: meson not found. The Android build needs DXVK for D3D11; install "
+      "meson and glslang, or set -DROTTR_BUILD_DXVK=OFF for a no-graphics build.")
   endif()
 
   set(DXVK_BUILD_DIR "${CMAKE_BINARY_DIR}/dxvk-build")

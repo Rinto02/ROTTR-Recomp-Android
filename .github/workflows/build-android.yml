@@ -40,6 +40,17 @@ jobs:
           test -f /usr/share/mingw-w64/include/d3d11.h
           test -f /usr/share/mingw-w64/include/dxgi.h
 
+      - name: Install DXVK build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v meson >/dev/null || ! command -v glslangValidator >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends meson glslang-tools
+          fi
+          meson --version
+          glslangValidator --version
+
       - name: Configure and build host runtime
         run: |
           cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug
@@ -120,6 +131,16 @@ jobs:
             delay=$((attempt * 30))
             echo "Maven returned HTTP 429; retrying Gradle build in ${delay}s (attempt $((attempt + 1))/4)"
             sleep "$delay"
+          done
+
+      - name: Verify DXVK is inside the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(ls android/build/outputs/apk/debug/*.apk | head -n 1)
+          unzip -l "$apk" | tee /tmp/apk.txt
+          for lib in librottr_android.so libdxvk_d3d11.so libdxvk_dxgi.so; do
+            grep -q "lib/arm64-v8a/$lib" /tmp/apk.txt || { echo "APK is missing $lib" >&2; exit 1; }
           done
 
       - name: Upload debug APK artifact
