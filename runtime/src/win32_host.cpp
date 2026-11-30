@@ -4645,6 +4645,12 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
                                                   uint64_t, uint64_t);
 extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    (void)handle;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
 extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength);
 extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
                                           uint64_t, uint64_t,
