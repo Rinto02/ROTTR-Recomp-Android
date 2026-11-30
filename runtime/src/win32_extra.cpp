@@ -8,6 +8,9 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <sys/socket.h>
+#include <sys/types.h>
 
 namespace rottr {
 
@@ -406,59 +409,69 @@ extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
 }
 extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winsock.dll!TransmitFile\n"); return kSocketError;
+    fprintf(stderr, "UNIMPL winsock.dll!TransmitFile\n"); return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
 }
 extern "C" uint64_t host_WinHttpOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpen\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_WinHttpConnect(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL winhttp.dll!WinHttpConnect\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_WinHttpOpenRequest(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpenRequest\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_WinHttpSendRequest(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL winhttp.dll!WinHttpSendRequest\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_WinHttpReceiveResponse(uint64_t, uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpReceiveResponse\n"); return kSocketError;
+    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpReceiveResponse\n"); return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
 }
 extern "C" uint64_t host_WinHttpCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL winhttp.dll!WinHttpCloseHandle\n");
     return 0;
+}
 extern "C" uint64_t host_InternetOpenW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL wininet.dll!InternetOpenW\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_InternetConnectW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL wininet.dll!InternetConnectW\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_InternetOpenUrlW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL wininet.dll!InternetOpenUrlW\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_HttpOpenRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL wininet.dll!HttpOpenRequestW\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_HttpSendRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL wininet.dll!HttpSendRequestW\n");
-    return kSocketError;
+    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+}
 extern "C" uint64_t host_InternetCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetCloseHandle
-");
+    fprintf(stderr, "UNIMPL wininet.dll!InternetCloseHandle\n");
     return 0;
 
+}
 void registerExtraHostModules() {
     HostModule combase;
     combase.name = "combase.dll";

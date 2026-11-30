@@ -4647,9 +4647,23 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
 extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
-    (void)handle;
+    // K3.4: park the target thread at its next guest safe point.
+    pthread_t thread;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        auto it = g_threads.find(handle);
+        if (it == g_threads.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+            return static_cast<uint64_t>(-1);
+        }
+        thread = it->second;
+    }
+    if (!suspendGuestThread(static_cast<uint64_t>(thread), 5000)) {
+        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);  // ERROR_TIMEOUT
+        return static_cast<uint64_t>(-1);
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return 1;  // previous suspend count
 }
 
 extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength);
@@ -5606,6 +5620,9 @@ extern "C" uint64_t host_GetDriveTypeA(uint64_t lpRootPathName, uint64_t, uint64
     return host_GetDriveTypeW(lpRootPathName, 0, 0, 0, 0);
 }
 
+extern "C" uint64_t host_GetFileAttributesExW(uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetLongPathNameW(uint64_t, uint64_t, uint64_t);
+
 extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
     const char* ansiPath = reinterpret_cast<const char*>(lpFileName);
     if (ansiPath == nullptr || ansiPath[0] == '\0') {
@@ -5871,6 +5888,7 @@ extern "C" uint64_t host_GetStringTypeW(uint64_t charSet, uint64_t lpCharType,
                                          uint64_t lpCharTypes, uint64_t,
                                          uint64_t, uint64_t) {
     (void)charSet;
+    (void)flags;
 
     if (lpCharTypes == 0 || charCount == 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
@@ -6090,11 +6108,7 @@ extern "C" uint64_t host_FormatMessageW(uint64_t dwFlags, uint64_t lpSource,
     // K4.1: synthesize a system error message instead of returning 0.
     // Only FORMAT_MESSAGE_FROM_SYSTEM (0x1000) and FORMAT_MESSAGE_ARGUMENT_ARRAY
     // (0x2000) are meaningfully handled; others just produce a placeholder.
-    (void)dwFlags;
-    (void)dwFlags;
-    (void)dwFlags;
-    (void)dwFlags;
-    bool fromSystem = (dwFlags & 0x1000) != 0;
+    const bool fromSystem = (dwFlags & 0x1000) != 0;
     std::wstring msg;
     if (fromSystem) {
         wchar_t tmp[64];
@@ -6117,7 +6131,6 @@ extern "C" uint64_t host_FormatMessageA(uint64_t dwFlags, uint64_t lpSource,
     (void)lpSource; (void)dwLanguageId; (void)vaList;
 
     (void)dwFlags;
-    bool fromSystem = (dwFlags & 0x1000) != 0;
     char tmp[64];
     std::snprintf(tmp, sizeof(tmp), "System error 0x%08lx", dwMessageId);
     std::string msg = tmp;
@@ -6442,20 +6455,6 @@ extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
-}
-
-        if (it == g_threads.end()) {
-            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
-            return static_cast<uint64_t>(-1);
-        }
-        thread = it->second;
-    }
-    if (!suspendGuestThread(static_cast<uint64_t>(thread), 5000)) {
-        host_SetLastError(1460, 0, 0, 0, 0, 0, 0, 0);  // ERROR_TIMEOUT
-        return static_cast<uint64_t>(-1);
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;  // previous suspend count
 }
 
 extern "C" uint64_t host_ResumeThread(uint64_t handle, uint64_t, uint64_t,

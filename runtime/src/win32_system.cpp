@@ -3,6 +3,7 @@
 
 #include "rottr/x64_bridge.h"
 
+#include <map>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -122,6 +123,7 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
                                                   uint64_t, uint64_t);
 extern "C" uint64_t host_SuspendThread(uint64_t handle, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t);
 extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t lpVolumeNameBuffer, uint64_t nVolumeNameLength, uint64_t lpVolumeSerialNumber, uint64_t lpMaximumComponentLength, uint64_t lpFileSystemFlags, uint64_t lpFileSystemNameBuffer, uint64_t nFileSystemNameLength);
 extern "C" uint64_t host_TerminateProcess(uint64_t hProcess, uint64_t exitCode,
                                           uint64_t, uint64_t,
@@ -264,10 +266,9 @@ extern "C" uint64_t host_GetTimeZoneInformation(uint64_t infoPtr, uint64_t,
     return 0;  // TIME_ZONE_ID_UNKNOWN
 }
 
+// Defined in win32_host.cpp.
 extern "C" uint64_t host_GetDriveTypeA(uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 3;  // DRIVE_FIXED
-}
+                                       uint64_t);
 
 extern "C" uint64_t host_GetDiskFreeSpaceExA(uint64_t pathPtr, uint64_t freePtr,
                                              uint64_t totalPtr, uint64_t totalFreePtr,
@@ -423,7 +424,7 @@ extern "C" uint64_t host_SetThreadAffinityMask(uint64_t threadHandle,
     std::lock_guard<std::mutex> lock(g_threadAffinityMutex);
     if (mask == 0) return 0;
     const uint64_t h = currentThreadHandleOrPseudo(threadHandle);
-    const uint64_t previous = allProcessorsMask();
+    uint64_t previous = allProcessorsMask();
     auto it = g_threadAffinity.find(h);
     if (it != g_threadAffinity.end()) previous = it->second;
     g_threadAffinity[h] = mask;
@@ -439,7 +440,7 @@ extern "C" uint64_t host_GetThreadAffinityMask(uint64_t threadHandle,
     if (it != g_threadAffinity.end()) return it->second;
     return allProcessorsMask();
 }
-extern "C" uint64_t host_GetProcessAffinityMask(uint64_t processHandle,
+extern "C" uint64_t host_GetProcessAffinityMask(uint64_t /*processHandle*/,
                                                 uint64_t processMaskPtr,
                                                 uint64_t systemMaskPtr,
                                                 uint64_t, uint64_t,

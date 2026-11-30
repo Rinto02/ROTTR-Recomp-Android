@@ -12,7 +12,7 @@ uint64_t host_com_arg_probe(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t,
-        uint64_t, uint64_t, uint64_t r15,
+        uint64_t, uint64_t, uint64_t, uint64_t r15,
         uint64_t, uint64_t, uint64_t, uint64_t xmm3) {
     return r15 + xmm3;
 }
