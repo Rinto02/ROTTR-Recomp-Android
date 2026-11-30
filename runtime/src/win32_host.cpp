@@ -6152,6 +6152,20 @@ extern "C" uint64_t host_CopyFileExW(uint64_t lpExistingFileName, uint64_t lpNew
 extern "C" uint64_t host_DuplicateHandle(uint64_t hSourceProcessHandle, uint64_t hSourceHandle, uint64_t hTargetProcessHandle, uint64_t lpTargetHandle, uint64_t dwDesiredAccess, uint64_t bInheritHandle, uint64_t dwOptions) {
     // K4.1: duplicate a handle
     (void)hSourceProcessHandle; (void)hTargetProcessHandle; (void)dwDesiredAccess;
+extern "C" uint64_t host_GetStdHandleW(uint64_t nFlags, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // K4.1: get standard handle (stdin, stdout, stderr)
+    int fd = -1;
+    switch (nFlags) {
+        case 1: fd = 0; break;  // STD_INPUT_HANDLE
+        case 2: fd = 1; break;  // STD_OUTPUT_HANDLE
+        case 3: fd = 2; break;  // STD_ERROR_HANDLE
+        default: host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); return 0;
+    }
+    // On Android, return a handle representing the file descriptor
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(fd + 3);  // File handles start at 3
+}
     (void)bInheritHandle; (void)dwOptions;
     
     // Simple implementation: if handles are valid, return a duplicate
