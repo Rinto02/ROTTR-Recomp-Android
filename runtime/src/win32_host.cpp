@@ -6446,25 +6446,6 @@ extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t
     return 1;
 }
 
-extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t lpFreeBytesAvailable, uint64_t lpTotalNumberOfBytes, uint64_t lpTotalNumberOfFreeBytes) {
-    // Android: get filesystem stats using statvfs
-    const char* dir = reinterpret_cast<const char*>(lpDirectoryName);
-    if (dir == nullptr || dir[0] == '\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    struct statvfs fs;
-    if (statvfs(dir, &fs) != 0) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    if (lpFreeBytesAvailable != 0) {
-        *reinterpret_cast<uint64_t*>(lpFreeBytesAvailable) = static_cast<uint64_t>(fs.f_bavail * fs.f_frsize);
-    }
-    if (lpTotalNumberOfBytes != 0) {
-        *reinterpret_cast<uint64_t*>(lpTotalNumberOfBytes) = static_cast<uint64_t>(fs.f_blocks * fs.f_frsize);
-    }
-    if (lpTotalNumberOfFreeBytes != 0) {
 extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
     // K4.1: get file attributes extended info
     const char* path = reinterpret_cast<const char*>(lpFileName);
