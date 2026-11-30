@@ -39,8 +39,6 @@
 #include <ctime>
 #include <deque>
 #include <set>
-extern "C" uint64_t host_GetFileAttributesExW(uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_GetLongPathNameW(uint64_t, uint64_t, uint64_t);
 namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
@@ -6446,66 +6444,6 @@ extern "C" uint64_t host_GetVolumeInformationW(uint64_t lpRootPathName, uint64_t
     return 1;
 }
 
-extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
-    // K4.1: get file attributes extended info
-    const char* path = reinterpret_cast<const char*>(lpFileName);
-    if (path == nullptr || path[0] == '\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    struct stat status{};
-    if (stat(path, &status) != 0) {
-        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    if (fInfoLevelId == 1) { // GetFileExInfoStandard
-        if (lpFileInformation != 0) {
-            auto* info = reinterpret_cast<uint64_t*>(lpFileInformation);
-            info[0] = status.st_size;  // nFileSize
-            info[1] = status.st_blocks; // nFileSizeHigh (approx)
-            info[2] = status.st_mode & 0xFFFF; // dwFileAttributes
-            info[3] = 0; // ftCreationTime.dwLowDateTime (approx)
-            info[4] = 0; // ftCreationTime.dwHighDateTime
-            info[5] = 0; // ftLastAccessTime.dwLowDateTime
-            info[6] = 0; // ftLastAccessTime.dwHighDateTime
-            info[7] = 0; // ftLastWriteTime.dwLowDateTime
-            info[8] = 0; // ftLastWriteTime.dwHighDateTime
-            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-            return 1;
-        }
-    }
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-    return 0;
-}
-extern "C" uint64_t host_GetLongPathNameW(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
-    // K4.1: get long path name from short path
-    const char* shortPath = reinterpret_cast<const char*>(lpszShortPath);
-    if (shortPath == nullptr || shortPath[0] == 0) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
-        return 0;
-    }
-    // Android: provide the path as-is (already native)
-    size_t shortLen = strlen(shortPath);
-    if (lpLongPath != 0 && cchLong > 0) {
-        size_t copyLen = shortLen < static_cast<size_t>(cchLong - 1) ? shortLen : cchLong - 1;
-        memcpy(reinterpret_cast<char*>(lpLongPath), shortPath, copyLen);
-        reinterpret_cast<char*>(lpLongPath)[copyLen] = 0;
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return static_cast<uint64_t>(shortLen);
-}
-
-        *reinterpret_cast<uint64_t*>(lpTotalNumberOfFreeBytes) = static_cast<uint64_t>(fs.f_bfree * fs.f_frsize);
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-
-// K3.4: park the target thread at its next guest safe point.
-    pthread_t thread;
-    {
-        std::lock_guard<std::mutex> lock(g_threadsMutex);
-        auto it = g_threads.find(handle);
         if (it == g_threads.end()) {
             host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
             return static_cast<uint64_t>(-1);
