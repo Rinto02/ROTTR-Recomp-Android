@@ -2692,18 +2692,6 @@ X64RunResult Executor::run(uint64_t budget) {
     X64DecodeCache& cache = x64ThreadDecodeCache();
     uint64_t executed = 0;
 
-    // K5.3: instructions-per-second counter and cache invalidation
-    static uint64_t ips_start = 0;
-    static uint64_t ips_count = 0;
-    uint64_t now = std::chrono::duration_cast<std::chrono::steady_clock::duration>
-        (std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (ips_start == 0) ips_start = now;
-    ips_count += executed;
-    if (now - ips_start >= 1000000000) {  // 1 second
-        ips_start = now;
-        ips_count = 0;
-    }
-
     const auto reportUnsupported = [&](const uint8_t* bytes, size_t length,
                                        const char* mnemonic) {
         result.detail = formatUnsupported(bytes, length, mnemonic);
@@ -2796,6 +2784,29 @@ X64RunResult Executor::run(uint64_t budget) {
             break;
         }
     }
+    // K5.3: report the per-thread guest instruction execution rate.
+    static thread_local auto ips_start = std::chrono::steady_clock::now();
+    static thread_local uint64_t ips_count = 0;
+    ips_count += executed;
+    const auto ips_now = std::chrono::steady_clock::now();
+    const auto ips_elapsed_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(ips_now - ips_start).count();
+    if (ips_elapsed_ns >= 1000000000LL) {
+        const uint64_t instructions_per_second = static_cast<uint64_t>(
+            (static_cast<long double>(ips_count) * 1000000000.0L) /
+            static_cast<long double>(ips_elapsed_ns));
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_INFO, "ROTTR-X64",
+                            "Guest execution rate: %llu instructions/s",
+                            static_cast<unsigned long long>(instructions_per_second));
+#else
+        std::fprintf(stderr, "ROTTR-X64: guest execution rate: %llu instructions/s\\n",
+                     static_cast<unsigned long long>(instructions_per_second));
+#endif
+        ips_start = ips_now;
+        ips_count = 0;
+    }
+
     materialize();
     result.instructionsExecuted = executed;
     return result;
