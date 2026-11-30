@@ -9,7 +9,7 @@ chk(){ if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 REQUIRED="MASTER_PLAN.md CMakeLists.txt android/build.gradle android/gradlew android/run_boot.sh .github/workflows/build-android.yml tools/test_all.sh"
 for f in $REQUIRED; do chk "exists: $f" "[ -e '$f' ]"; done
 chk "exactly one .md"  '[ "$(git ls-files | grep -iE "\.(md|markdown)$" | grep -v "^third_party/" | wc -l)" -eq 1 ]'
-chk "no codex/chatgpt refs" '! git grep -Iiq -E "codex|chatgpt|openai" -- . ":!MASTER_PLAN.md" ":!third_party"'
+chk "no AI-tool refs" '! git grep -Iiq -E "cod[e]x|chatgp[t]|opena[i]" -- . ":!MASTER_PLAN.md" ":!third_party"'
 chk "no files >50MB"   '[ -z "$(git ls-files -z | xargs -0 -r du -k 2>/dev/null | awk "\$1>51200")" ]'
 chk "no keystore/token" '! git ls-files | grep -Eiq "\.(jks|keystore)$|token|secret"'
 chk "no game files"    '! git ls-files | grep -Eiq "\.(exe|tiger|drm|pak)$"'

@@ -6869,10 +6869,29 @@ extern "C" uint64_t host_memset(uint64_t dst, uint64_t value, uint64_t count,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return count;
 }
+// Identity is a valid pointer encoding: Decode(Encode(p)) == p.
+extern "C" uint64_t host_EncodePointer(uint64_t pointer, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    return pointer;
+}
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
     k32.exportsByName = {
+        {"EncodePointer", reinterpret_cast<uint64_t>(&host_EncodePointer)},
+        {"DecodePointer", reinterpret_cast<uint64_t>(&host_EncodePointer)},
+        {"RtlCaptureContext", reinterpret_cast<uint64_t>(&host_RtlCaptureContext)},
+        {"RtlCaptureStackBackTrace", reinterpret_cast<uint64_t>(&host_RtlCaptureStackBackTrace)},
+        {"RtlLookupFunctionEntry", reinterpret_cast<uint64_t>(&host_RtlLookupFunctionEntry)},
+        {"RtlUnwindEx", reinterpret_cast<uint64_t>(&host_RtlUnwindEx)},
+        {"RtlVirtualUnwind", reinterpret_cast<uint64_t>(&host_RtlVirtualUnwind)},
+        {"GetDiskFreeSpaceExW", reinterpret_cast<uint64_t>(&host_GetDiskFreeSpaceExW)},
+        {"GetDriveTypeW", reinterpret_cast<uint64_t>(&host_GetDriveTypeW)},
+        {"GetFileAttributesExA", reinterpret_cast<uint64_t>(&host_GetFileAttributesExA)},
+        {"GetFileAttributesExW", reinterpret_cast<uint64_t>(&host_GetFileAttributesExW)},
+        {"GetFullPathNameW", reinterpret_cast<uint64_t>(&host_GetFullPathNameW)},
+        {"GetLocaleInfoW", reinterpret_cast<uint64_t>(&host_GetLocaleInfoW)},
+        {"GetLongPathNameW", reinterpret_cast<uint64_t>(&host_GetLongPathNameW)},
         {"GetLastError", reinterpret_cast<uint64_t>(&host_GetLastError)},
         {"SetLastError", reinterpret_cast<uint64_t>(&host_SetLastError)},
         {"ExitProcess", reinterpret_cast<uint64_t>(&host_ExitProcess)},
