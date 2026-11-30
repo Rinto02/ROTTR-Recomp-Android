@@ -30,6 +30,10 @@ using HostComProc = uint64_t (*)(
     uint64_t r12, uint64_t r13, uint64_t r14, uint64_t r15,
     uint64_t xmm0, uint64_t xmm1, uint64_t xmm2, uint64_t xmm3);
 
+// Return address the host pushes before entering guest code. RET to it means
+// "returned to the host"; it is not a guest fault.
+constexpr uint64_t kGuestReturnSentinel = 0xdeadbeefdeadbeefull;
+
 struct HostModule {
     std::string name;
     std::unordered_map<std::string, uint64_t> exportsByName;

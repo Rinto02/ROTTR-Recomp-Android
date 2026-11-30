@@ -670,10 +670,9 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
     cpu.gpr[10] = r9;   // R9
 
     // Reserve the 32-byte Windows home area and place the return sentinel.
-    const uint64_t kReturnSentinel = 0xdeadbeefdeadbeefull;
     cpu.gpr[4] = originalRsp - 0x28U;
     std::memcpy(memory.data + entryOffset,
-                &kReturnSentinel, 8);
+                &kGuestReturnSentinel, 8);
 
     // Set guest RIP to the callback entry and run until it returns to the
     // sentinel (or faults/halts).
@@ -686,7 +685,9 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
             kBudgetPerRun, kMaxCallbackInstructions - instructionsExecuted);
         auto result = runX64Backend(cpu, memory, budget);
         instructionsExecuted += result.instructionsExecuted;
-        if (result.reason == rottr::X64StopReason::Halted) {
+        if (result.reason == rottr::X64StopReason::Halted ||
+            (result.reason == rottr::X64StopReason::Returned &&
+             cpu.rip == kGuestReturnSentinel)) {
             outResult = cpu.gpr[0];
             cpu = savedCpu;
             return true;
@@ -695,7 +696,7 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
             // RET to sentinel: RET jumped RIP to the sentinel address, then
             // the next instruction fetch faulted. RSP was already popped by
             // RET; capture RAX.
-            if (cpu.rip == kReturnSentinel) {
+            if (cpu.rip == kGuestReturnSentinel) {
                 outResult = cpu.gpr[0];
                 cpu = savedCpu;
                 return true;

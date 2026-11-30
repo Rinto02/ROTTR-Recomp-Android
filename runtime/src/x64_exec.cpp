@@ -2723,6 +2723,10 @@ X64RunResult Executor::run(uint64_t budget) {
             break;
         }
         start_ = cpu_.rip;
+        if (start_ == kGuestReturnSentinel) {
+            result.reason = X64StopReason::Returned;
+            break;
+        }
         const X64Instruction* decoded = nullptr;
         X64DecodeStatus status = X64DecodeStatus::FetchFault;
         if (mem_.executable) status = cache.decode(mem_, start_, decoded);

@@ -862,8 +862,12 @@ static void* threadTrampoline(void* arg) {
         return nullptr;
     }
 
+    // Win64 entry layout: return address plus 32 bytes of home space, leaving
+    // RSP at 16n+8. Returning from the start routine ends only this thread.
     const uint64_t stackTop = reinterpret_cast<uint64_t>(stack) +
-                              kThreadStackSize - sizeof(uint64_t);
+                              kThreadStackSize - 0x28U;
+    rottr_guest_write(mem, stackTop, &kGuestReturnSentinel,
+                      sizeof(kGuestReturnSentinel));
     rottr_cpu_reset(&cpu, startAddr, stackTop);
     cpu.gsBase = tebAddress;
     cpu.gpr[1] = param;  // RCX = lpParameter
@@ -871,7 +875,13 @@ static void* threadTrampoline(void* arg) {
     if (registry != nullptr)
         registry->runThreadCallbacks(cpu, guest, 2U);  // DLL_THREAD_ATTACH
 
-    if (startAddr != 0) runX64Backend(cpu, guest, UINT64_MAX);
+    bool returned = false;
+    uint32_t returnValue = 0;
+    if (startAddr != 0) {
+        const X64RunResult run = runX64Backend(cpu, guest, UINT64_MAX);
+        returned = run.reason == X64StopReason::Returned;
+        if (returned) returnValue = static_cast<uint32_t>(cpu.gpr[0]);
+    }
 
     if (registry != nullptr) {
         if (!isExitRequested() && !x64ExecutionStopRequested())
@@ -886,7 +896,9 @@ static void* threadTrampoline(void* arg) {
     rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
     // K3.4: thread ran to completion -> exit code 0 (or the process code when
     // the run ended because the guest requested shutdown).
-    recordThreadExitCode(threadHandle, isExitRequested() ? getExitCode() : 0);
+    recordThreadExitCode(threadHandle,
+                         isExitRequested() ? getExitCode()
+                                           : (returned ? returnValue : 0));
     return nullptr;
 }
 // ---- Thread-local last error ----

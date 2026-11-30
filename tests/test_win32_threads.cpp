@@ -1,5 +1,7 @@
 // Roadmap step 36: Implement threads, thread IDs and per-thread TLS.
 // Pass: 32 threads keep separate values and exit cleanly.
+#include "rottr/guest_mem.h"
+#include <cstring>
 #include <cstdio>
 #include <cstdint>
 #include <pthread.h>
@@ -42,16 +44,26 @@ namespace {
 }
 }  // namespace
 
-static std::atomic<int> g_threadCounter{0};
-static std::atomic<int> g_threadIdSeen[32]{};
-
-static uint64_t threadProc(uint64_t param) {
-    int index = static_cast<int>(param);
-    g_threadIdSeen[index].store(1);
-    g_threadCounter.fetch_add(1);
-    // Simulate some work
-    for (volatile int i = 0; i < 100000; ++i) {}
-    return 0;
+// CreateThread runs guest x86-64 code, so the start routine is machine code.
+// Shared guest data: uint32 counter at +0, one "seen" byte per thread at +4.
+static uint8_t* buildThreadProc(uint64_t& entry) {
+    auto* page = static_cast<uint8_t*>(rottr_VirtualAlloc(
+            nullptr, 0x2000, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+            ROTTR_PAGE_EXECUTE_READWRITE));
+    if (page == nullptr) return nullptr;
+    uint8_t* data = page + 0x1000;
+    const uint64_t dataAddress = reinterpret_cast<uint64_t>(data);
+    uint8_t code[] = {
+        0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0,  // mov rax, data
+        0xf0, 0xff, 0x00,                    // lock inc dword [rax]
+        0xc6, 0x44, 0x08, 0x04, 0x01,        // mov byte [rax+rcx+4], 1
+        0x31, 0xc0,                          // xor eax, eax
+        0xc3,                                // ret
+    };
+    std::memcpy(code + 2, &dataAddress, sizeof(dataAddress));
+    std::memcpy(page, code, sizeof(code));
+    entry = reinterpret_cast<uint64_t>(page);
+    return data;
 }
 
 int main() {
@@ -79,11 +91,15 @@ int main() {
         return 1;
 
     // ---- Create 32 threads, each tracks its own index ----
+    uint64_t threadEntry = 0;
+    uint8_t* shared = buildThreadProc(threadEntry);
+    if (!expect(shared != nullptr, "guest thread code must allocate"))
+        return 1;
     const int kThreads = 32;
     std::vector<uint64_t> handles(kThreads);
     for (int i = 0; i < kThreads; ++i) {
         uint64_t h = rottr::host_CreateThread(0, 0,
-                                              reinterpret_cast<uint64_t>(&threadProc),
+                                              threadEntry,
                                               static_cast<uint64_t>(i),
                                               0, 0, 0, 0);
         if (!expect(h != 0 && h != static_cast<uint64_t>(-1),
@@ -103,15 +119,17 @@ int main() {
     }
 
     // ---- Verify all threads ran ----
-    if (!expect(g_threadCounter.load() == kThreads,
+    uint32_t counter = 0;
+    std::memcpy(&counter, shared, sizeof(counter));
+    if (!expect(counter == static_cast<uint32_t>(kThreads),
                 "all threads must have run")) {
         std::fprintf(stderr, "  counter=%d expected %d\n",
-                     g_threadCounter.load(), kThreads);
+                     static_cast<int>(counter), kThreads);
         return 1;
     }
 
     for (int i = 0; i < kThreads; ++i) {
-        if (!expect(g_threadIdSeen[i].load() == 1,
+        if (!expect(shared[4 + i] == 1,
                     "each thread index must have been seen")) {
             std::fprintf(stderr, "  thread %d not seen\n", i);
             return 1;
@@ -122,6 +140,6 @@ int main() {
                 "TlsFree must release the TLS slot"))
         return 1;
 
-    std::printf("OK (%d threads, counter=%d)\n", kThreads, g_threadCounter.load());
+    std::printf("OK (%d threads, counter=%u)\n", kThreads, counter);
     return 0;
 }
