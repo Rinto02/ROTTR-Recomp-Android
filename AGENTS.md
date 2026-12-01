@@ -33,7 +33,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S04** Implement the real missing imports (code done, phone pending)
 
 ### Phase A. Wrong results in existing code
-- [ ] **S05** Make `timeGetTime` a real clock
+- [x] **S05** Make `timeGetTime` a real clock (code done, phone pending)
 - [ ] **S06** Fix crypto calls that report success without working
 - [ ] **S07** Fix `GetFileInformationByHandle`
 - [ ] **S08** Fix named-pipe failure values
