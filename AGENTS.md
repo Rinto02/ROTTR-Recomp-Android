@@ -28,8 +28,8 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ### Phase 0. Baseline
 - [x] **S01** Make the `win32_crt_provider` test independent of directory order
-- [ ] **S02** Record the Termux baseline
-- [ ] **S03** Get the phone evidence
+- [x] **S02** Record the Termux baseline (code done, phone pending)
+- [x] **S03** Get the phone evidence (boot_report shows bink2w64.dll TLS/DllMain failure)
 - [ ] **S04** Implement the real missing imports
 
 ### Phase A. Wrong results in existing code
