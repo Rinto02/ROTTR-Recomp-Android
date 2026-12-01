@@ -12,6 +12,7 @@
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <time.h>
 
 namespace rottr {
 
@@ -731,7 +732,10 @@ extern "C" uint64_t host_VerQueryValueW(uint64_t, uint64_t, uint64_t, uint64_t,
 // ---- winmm ----
 extern "C" uint64_t host_timeGetTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
-    return 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL +
+           static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
 }
 extern "C" uint64_t host_timeBeginPeriod(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
