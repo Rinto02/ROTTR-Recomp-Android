@@ -42,7 +42,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S11** Review handle creation with a null file name (code done, phone pending)
 
 ### Phase B. Files, saves and process startup
-- [ ] **S12** Translate Windows paths and make saves persist
+- [x] **S12** Translate Windows paths and make saves persist (code done, phone pending)
 - [ ] **S13** Add the missing file functions
 - [ ] **S14** Complete shared-user data
 - [ ] **S15** Complete PEB and TEB fields
