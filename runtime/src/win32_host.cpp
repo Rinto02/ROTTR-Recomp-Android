@@ -8438,6 +8438,25 @@ extern "C" uint64_t host_lstrcmpA(uint64_t, uint64_t, uint64_t, uint64_t, uint64
     fprintf(stderr, "UNIMPL kernel32.dll!lstrcmpA\\n"); return 0;
 }
 
+extern "C" uint64_t host_CopyFileExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!CopyFileExA\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_CopyFileExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!CopyFileExW\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_HasOverlappedIoCompleted(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0;  // macro-like; not a real import typically
+}
+extern "C" uint64_t host_GetQueuedCompletionStatusEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!GetQueuedCompletionStatusEx\n");
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
@@ -8716,6 +8735,14 @@ void registerHostModules() {
         {"VerifyVersionInfoW", reinterpret_cast<uint64_t>(&host_VerifyVersionInfoW)},
         {"GetFileInformationByHandle", reinterpret_cast<uint64_t>(&host_GetFileInformationByHandle)},
         {"GetFinalPathNameByHandleW", reinterpret_cast<uint64_t>(&host_GetFinalPathNameByHandleW)},
+        {"CopyFileExA", reinterpret_cast<uint64_t>(&host_CopyFileExA)},
+        {"CopyFileExW", reinterpret_cast<uint64_t>(&host_CopyFileExW)},
+        {"CreateDirectoryA", reinterpret_cast<uint64_t>(&host_CreateDirectoryA)},
+        {"GetFullPathNameA", reinterpret_cast<uint64_t>(&host_GetFullPathNameA)},
+        {"GetQueuedCompletionStatusEx", reinterpret_cast<uint64_t>(&host_GetQueuedCompletionStatusEx)},
+        {"HasOverlappedIoCompleted", reinterpret_cast<uint64_t>(&host_HasOverlappedIoCompleted)},
+        {"MoveFileExA", reinterpret_cast<uint64_t>(&host_MoveFileExA)},
+        {"RemoveDirectoryA", reinterpret_cast<uint64_t>(&host_RemoveDirectoryA)},
         {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
         {"AllocConsole", reinterpret_cast<uint64_t>(&host_AllocConsole)},
         {"AreFileApisANSI", reinterpret_cast<uint64_t>(&host_AreFileApisANSI)},
