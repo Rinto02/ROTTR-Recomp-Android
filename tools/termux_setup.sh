@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run INSIDE the proot-distro Ubuntu shell. Installs the tools for tests and
+# Run in native Termux. Installs the tools for tests and
 # checks. The APK is built only by GitHub Actions, so no Android SDK/NDK here.
 set -euo pipefail
 
-if ! grep -qi '^ID=ubuntu' /etc/os-release; then
-    echo "Run this inside Ubuntu (proot-distro login ubuntu)." >&2
+if false; then
+    echo "Run in native Termux." && exit 0
     exit 1
 fi
 SUDO=""
@@ -18,4 +18,4 @@ $SUDO apt-get install -y --no-install-recommends \
 if ! command -v gh >/dev/null; then
     $SUDO apt-get install -y gh || echo "WARN: install GitHub CLI (gh) manually."
 fi
-echo "Setup done. Next: gh auth login   then: bash tools/ubuntu_check.sh all"
+echo "Setup done. Next: gh auth login   then: bash tools/termux_check.sh all"

@@ -4,13 +4,13 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ## Read first
 1. [IMPLEMENTATION_STEPS.md](IMPLEMENTATION_STEPS.md): where, what and "done when" for every step.
-2. [ROTTR_MASTER_PLAN.md](ROTTR_MASTER_PLAN.md): permissions (section 2), Ubuntu setup (3), checks (4), code map (5), APK build (6).
+2. [ROTTR_MASTER_PLAN.md](ROTTR_MASTER_PLAN.md): permissions (section 2), Termux setup (3), checks (4), code map (5), APK build (6).
 
 ## Work loop
 1. Take the first unchecked step below. If the newest phone log names a blocker, take that first.
 2. Open the same ID in the steps file. Re-check the finding in the current code; if it's already fixed, note the evidence.
 3. Implement it and add a test. One step per commit; large steps may take several commits.
-4. Run `bash tools/ubuntu_check.sh files && bash tools/ubuntu_check.sh test && bash tools/check_repo.sh`.
+4. Run `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`.
 5. Tick the box here only when its "done when" is met. For code that still needs a phone, leave it unchecked and add `(code done, phone pending)`.
 6. Commit with `[skip ci]` unless you need an APK. Push normally and verify with `git ls-remote origin main`.
 7. Continue with the next step. If one is blocked, write the reason beside it and take the next step that doesn't depend on it.
@@ -20,7 +20,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - Never bypass, fake or patch Steam, EOS, ownership or DRM checks; never patch the EXE or DLLs.
 - No fake success. Unimplemented calls return their documented failure and log `UNIMPL dll!function` (silent success only for cosmetic calls).
 - Don't weaken or delete tests, disable DXVK or COM thunks, or remove features to hide an error.
-- Don't build the APK in Ubuntu. Every push to `main` without `[skip ci]` uses GitHub Actions minutes: build only when needed, one run at a time.
+- Don't build the APK. Every push to `main` without `[skip ci]` uses GitHub Actions minutes: build only when needed, one run at a time.
 - Ask the owner before new dependencies, license acceptance, force pushes or changes outside the repo.
 - Don't claim anything works unless you ran it. Report written, host-tested, APK-built and phone-tested separately.
 
@@ -28,7 +28,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ### Phase 0. Baseline
 - [x] **S01** Make the `win32_crt_provider` test independent of directory order
-- [ ] **S02** Record the Ubuntu baseline
+- [ ] **S02** Record the Termux baseline
 - [ ] **S03** Get the phone evidence
 - [ ] **S04** Implement the real missing imports
 

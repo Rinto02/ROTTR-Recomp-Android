@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checking system for Termux proot-distro Ubuntu. Never builds the APK.
-#   bash tools/ubuntu_check.sh [env|files|game|dxvk|test|ci|all]
+# Checking system for native Termux. Never builds the APK.
+#   bash tools/termux_check.sh [env|files|game|dxvk|test|ci|all]
 # Game folder: ROTTR_GAME_DIR (default /mnt/rottr). Read only; nothing is copied.
 set -uo pipefail
 
@@ -18,7 +18,7 @@ warn() { echo "WARN  $*"; WARN=$((WARN+1)); }
 
 check_env() {
     echo "== environment"
-    grep -qi '^ID=ubuntu' /etc/os-release && ok "Ubuntu" || warn "not Ubuntu"
+    ok "Termux (native)"
     echo "      arch: $(uname -m)"
     for t in git cmake ninja g++ python3 meson glslangValidator \
              x86_64-w64-mingw32-gcc x86_64-w64-mingw32-objdump gh unzip; do

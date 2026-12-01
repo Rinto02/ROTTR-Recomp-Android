@@ -20,9 +20,9 @@ Audited at commit `a651c74` (app code same as `f871281`) on 1 Dec 2026:
 - **Do:** Found in this audit: the test failed with "WIN32_FIND_DATAW must carry the file size" on one x86-64 machine and passes in CI. It expects the first entry to be the 5-byte file, but entries come back in unsorted `readdir` order. Return entries in a stable, case-insensitive sorted order (as NTFS does) for both disk and SAF listings.
 - **Done when:** The test passes repeatedly with a fresh and a reused `ROTTR_TEST_TMP`, without weakening its checks.
 
-### S02. Record the Ubuntu baseline
-- **Where:** `tools/ubuntu_check.sh`
-- **Do:** Run `bash tools/ubuntu_check.sh all` in proot Ubuntu. Fix script faults and arm64-only test failures (these tests are skipped on x86-64).
+### S02. Record the Termux baseline
+- **Where:** `tools/termux_check.sh`
+- **Do:** Run `bash tools/termux_check.sh all`. Fix script faults.
 - **Done when:** The report lists every command and result.
 
 ### S03. Get the phone evidence

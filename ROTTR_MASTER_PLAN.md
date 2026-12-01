@@ -39,7 +39,7 @@ Status at commit `f871281` (1 Dec 2026):
 
 ## 2. Rules and permissions
 
-### Allowed without asking, inside proot Ubuntu
+### Allowed without asking, in Termux
 - Install tools with `apt-get` and `pip`; check versions.
 - Let CMake and Gradle download dependencies the project already declares, including pinned DXVK v3.2.
 - Read, edit, create and delete files **inside this repo**.
@@ -75,36 +75,36 @@ If a test expects behaviour the code changed on purpose, show the owner both and
 
 These permissions don't override your coding agent's own permission settings.
 
-## 3. Setup: Termux and proot Ubuntu
+## 3. Setup: Termux (native)
 
 In **Termux**:
 ```bash
-pkg update && pkg install proot-distro git
+pkg update && pkg install git
 termux-setup-storage
-proot-distro install ubuntu
-proot-distro login ubuntu --bind /storage/emulated/0/Download/Maglev/ROTTR:/mnt/rottr
-```
-Use the same `login` command every time. proot can't enforce a read-only bind, so the rule "never write into the game folder" matters.
 
-In **Ubuntu**:
+
+```
+
+
+In **Termux**:
 ```bash
 apt-get update && apt-get install -y git
 git clone https://github.com/Rinto02/ROTTR-Recomp-Android.git
 cd ROTTR-Recomp-Android
-bash tools/ubuntu_setup.sh
+bash tools/termux_setup.sh
 gh auth login
 git config user.name "YOUR NAME" && git config user.email "YOUR EMAIL"
 ```
-Keep the clone inside Ubuntu's own file system, not on shared storage.
+Keep the clone on shared storage (/storage/emulated/0/Download/ROTTR).
 
-**Don't build the APK here.** Google's Android NDK host tools target x86-64 computers, and this project builds the APK in GitHub Actions. No Android SDK or NDK is needed in Ubuntu.
+**Don't build the APK here.** Google's Android NDK host tools target x86-64 computers, and this project builds the APK in GitHub Actions. No Android SDK or NDK is needed.
 
 Your DXVK copy was recorded at `/storage/emulated/0/Download/dxvk-3.2` (an older note says `~/dxvk-3.2`). To use it, add a second `--bind` and set `DXVK_SOURCE_DIR`. It must be a git checkout at the pinned commit. Otherwise the check script clones the pinned version into `build/dxvk-src`. The check patches a temporary copy only.
 
-## 4. Checking system (inside proot Ubuntu)
+## 4. Checking system (native Termux)
 
 ```bash
-bash tools/ubuntu_check.sh all     # or one of the modes below
+bash tools/termux_check.sh all     # or one of the modes below
 ```
 | Mode | Checks | Doesn't prove |
 |---|---|---|
@@ -117,7 +117,7 @@ bash tools/ubuntu_check.sh all     # or one of the modes below
 
 Logs go to `build/check-logs/` (ignored by git). `JOBS=1` lowers memory use if the build is killed. `ci` only warns when no run exists for a `[skip ci]` commit.
 
-**The Ubuntu scripts haven't been run on a phone yet.** In the cloud (x86-64), `files` and `dxvk` were run; `env`, `game`, `test` and `ci` were not. Fix script problems before trusting results.
+**The Termux scripts haven't been run on a phone yet.** In the cloud (x86-64), `files` and `dxvk` were run; `env`, `game`, `test` and `ci` were not. Fix script problems before trusting results.
 
 Import coverage for the real game files (read only):
 ```bash
@@ -128,7 +128,7 @@ cmake --build build/host-tests --target rottr_import_report   # the build dir is
 
 ### Other scripts
 - `tools/check_repo.sh`: repo hygiene; run before pushing.
-- `tools/test_all.sh`, `check_env.sh`, `test_native.sh`, `test_vulkan.sh`, `test_dxvk.sh`, `bootstrap_termux.sh`: for **plain Termux**, not Ubuntu (`check_env.sh` requires Termux).
+- `tools/test_all.sh`, `check_env.sh`, `test_native.sh`, `test_vulkan.sh`, `test_dxvk.sh`, `bootstrap_termux.sh`: for **native Termux**.
 - `tools/test_boot.sh` and `android/run_boot.sh`: marker checks, and an optional `adb` install-and-log test.
 
 ## 5. How the code links together
@@ -182,15 +182,15 @@ The artifact is `rottr-recomp-debug-apk`. Download it from the run page (kept fo
 1. Take the first unfinished step in `AGENTS.md`.
 2. Reproduce it. Add or extend a test when it can run on the host.
 3. Fix the cause. Run:
-   `bash tools/ubuntu_check.sh files && bash tools/ubuntu_check.sh test && bash tools/check_repo.sh`
+   `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`
 4. One blocker per commit, with its test. Commit with a clear message and `[skip ci]`, unless an APK is needed.
 5. Verify the push with `git ls-remote origin main`.
 6. Report separately: written, host-tested, APK-built, phone-tested.
 
 ## 8. Work list, in order
 
-### P0. Baseline in Ubuntu
-- [ ] Run `bash tools/ubuntu_check.sh all` and record each failure.
+### P0. Baseline in Termux
+- [ ] Run `bash tools/termux_check.sh all` and record each failure.
 - [ ] Fix arm64-only test failures without weakening tests. These tests are skipped on x86-64 CI.
 
 ### P1. Phone run of the current APK
