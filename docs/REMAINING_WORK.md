@@ -20,97 +20,49 @@ Rules for the implementation pass:
 
 ## C5 checklist (KERNEL32 files / directories / async I/O)
 
-| Plan function | Status |
-|---|---|
-| CreateFileA/W | implemented in win32_host.cpp:host_CreateFileW / host_CreateFileA |
-| ReadFile | implemented in win32_host.cpp:host_ReadFile (no OVERLAPPED) |
-| WriteFile | implemented in win32_host.cpp:host_WriteFile (no OVERLAPPED) |
-| SetFilePointer/Ex | implemented in win32_host.cpp:host_SetFilePointer / host_SetFilePointerEx |
-| GetFileSize/Ex | implemented in win32_host.cpp:host_GetFileSize / host_GetFileSizeEx |
-| SetEndOfFile | implemented in win32_host.cpp:host_SetEndOfFile |
-| FlushFileBuffers | implemented in win32_host.cpp:host_FlushFileBuffers |
-| GetFileType | implemented in win32_host.cpp:host_GetFileType |
-| GetFileAttributesW | implemented in win32_host.cpp:host_GetFileAttributesW |
-| GetFileAttributesA | MISSING |
-| GetFileAttributesExA/W | MISSING |
-| SetFileAttributesA | MISSING |
-| SetFileAttributesW | MISSING |
-| GetFileInformationByHandle | MISSING |
-| GetFileInformationByHandleEx | MISSING |
-| GetFinalPathNameByHandleW | MISSING |
-| FindFirstFileA | implemented in win32_host.cpp:host_FindFirstFileA |
-| FindFirstFileW / ExW | MISSING |
-| FindNextFileA | implemented in win32_host.cpp:host_FindNextFileA |
-| FindNextFileW | MISSING |
-| FindClose | implemented in win32_host.cpp:host_FindClose |
-| CreateDirectoryW | implemented in win32_host.cpp:host_CreateDirectoryW |
-| CreateDirectoryA | MISSING |
-| RemoveDirectoryW | implemented in win32_host.cpp:host_RemoveDirectoryW |
-| RemoveDirectoryA | MISSING |
-| DeleteFileA/W | implemented in win32_host.cpp:host_DeleteFileA / host_DeleteFileW |
-| MoveFileExA/W | MISSING |
-| CopyFileExA/W | MISSING |
-| GetFullPathNameA/W | MISSING |
-| GetTempPathA/W | MISSING |
-| GetTempFileNameA/W | MISSING |
-| GetCurrentDirectoryA/W | MISSING |
-| SetCurrentDirectoryA/W | MISSING |
-| GetDiskFreeSpaceExA | implemented in win32_system.cpp:host_GetDiskFreeSpaceExA |
-| GetDiskFreeSpaceExW | MISSING |
-| GetDriveTypeA | implemented in win32_system.cpp:host_GetDriveTypeA |
-| GetDriveTypeW | MISSING |
-| GetLogicalDrives | MISSING |
-| GetVolumeInformationW | MISSING |
-| CreatePipe | MISSING |
-| DuplicateHandle | MISSING |
-| GetStdHandle / SetStdHandle | MISSING |
-| Console CP stubs (GetConsoleMode/SetConsoleMode/AllocConsole) | MISSING |
-| OVERLAPPED ReadFile/WriteFile | MISSING |
-| GetOverlappedResult | MISSING |
-| HasOverlappedIoCompleted | MISSING |
-| CancelIo / CancelIoEx | MISSING |
-| CreateIoCompletionPort | MISSING |
-| GetQueuedCompletionStatus / Ex | MISSING |
-| PostQueuedCompletionStatus | MISSING |
+Status is tracked in the ledger (ROTTR_BOOT_PLAN.md row C5). Implemented and
+registered in win32_host.cpp: CreateFileA/W, ReadFile/WriteFile (with OVERLAPPED
+and IOCP publish), SetFilePointer/Ex, GetFileSize/Ex, SetEndOfFile,
+FlushFileBuffers, GetFileType, GetFileAttributesW/A, GetFileAttributesExA/W,
+SetFileAttributesA/W, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+FindFirstFileA/W/ExW/ExA, FindNextFileA/W, FindClose, CreateDirectoryW,
+RemoveDirectoryW, DeleteFileA/W, MoveFileA/W, MoveFileExW, CopyFileA/W,
+GetFullPathNameW, GetTempPathA/W, GetTempFileNameA/W, GetCurrentDirectoryA/W,
+SetCurrentDirectoryA/W, GetDiskFreeSpaceW/ExW, GetDriveTypeW, GetLogicalDrives,
+GetVolumeInformationW, CreatePipe, DuplicateHandle, GetStdHandle/SetStdHandle,
+GetConsoleMode/SetConsoleMode, CreateIoCompletionPort, GetQueuedCompletionStatus,
+PostQueuedCompletionStatus, CancelIo, CancelIoEx, GetOverlappedResult,
+CreateFileMappingA/W.
+
+Implemented but NOT registered, so a guest call still hits the UNIMPL trap:
+RemoveDirectoryA, GetDriveTypeA. Register these.
+
+Still missing: GetFullPathNameA (only W exists), MoveFileExA (only W),
+CopyFileExA/W, CreateDirectoryA (only W), GetFileInformationByHandleEx,
+HasOverlappedIoCompleted, GetQueuedCompletionStatusEx, AllocConsole/FreeConsole.
 
 ## C6 checklist (KERNEL32 threading / pools / fibers / waits)
 
-| Plan function | Status |
-|---|---|
-| CreateThread | implemented in win32_host.cpp:host_CreateThread (TLS + ATTACH) |
-| ExitThread | implemented in win32_host.cpp:host_ExitThread (DETACH) |
-| GetExitCodeThread | MISSING |
-| SuspendThread | MISSING |
-| ResumeThread | MISSING |
-| GetThreadContext | MISSING |
-| SetThreadContext | MISSING |
-| SetThreadAffinityMask | MISSING |
-| SetThreadPriority | MISSING |
-| SetThreadDescription | MISSING |
-| GetThreadId | MISSING |
-| SwitchToThread | MISSING |
-| Sleep | implemented in win32_host.cpp:host_Sleep |
-| SleepEx | MISSING |
-| WaitForMultipleObjects / Ex | MISSING |
-| SignalObjectAndWait | MISSING |
-| WaitOnAddress / WakeByAddressSingle/All | MISSING |
-| InitOnceExecuteOnce / BeginInitialize / Complete | MISSING |
-| InitializeSListHead | MISSING |
-| InterlockedPushEntrySList | MISSING |
-| InterlockedPopEntrySList | MISSING |
-| InterlockedFlushSList | MISSING |
-| QueryDepthSList | MISSING |
-| CreateTimerQueue / CreateTimerQueueTimer / DeleteTimerQueueTimer | MISSING |
-| CreateThreadpoolWork / Submit / Wait / Close | MISSING |
-| CreateThreadpoolTimer / CreateThreadpoolWait | MISSING |
-| QueueUserWorkItem | MISSING |
-| RegisterWaitForSingleObject | MISSING |
-| QueueUserAPC | MISSING |
-| GetLogicalProcessorInformation / Ex | MISSING |
-| GetProcessAffinityMask | MISSING |
-| GetNumaHighestNodeNumber | MISSING |
-| ConvertThreadToFiber / CreateFiber / SwitchToFiber / DeleteFiber | MISSING |
-| FlsAlloc / FlsFree / FlsGetValue / FlsSetValue | MISSING |
+Status is tracked in the ledger (ROTTR_BOOT_PLAN.md row C6). Implemented and
+registered in win32_host.cpp: CreateThread, ExitThread, GetExitCodeThread,
+SuspendThread/ResumeThread (cooperative park at safepoints), SetThreadPriority,
+GetThreadId, Sleep, SleepEx, WaitForMultipleObjects/Ex, WaitOnAddress,
+WakeByAddressSingle/All, InitOnceExecuteOnce, InitializeSListHead plus
+InterlockedPushEntrySList/InterlockedPopEntrySList/InterlockedFlushSList/
+QueryDepthSList, QueueUserAPC, ConvertThreadToFiber/CreateFiber/SwitchToFiber/
+DeleteFiber, FlsAlloc/FlsFree/FlsGetValue/FlsSetValue,
+GetCurrentThread/GetCurrentProcess/GetCurrentThreadId, GetUserDefaultLCID,
+GetLocaleInfoW, LockFileEx/UnlockFileEx, SetLocalTime.
+
+Still missing: cooperative GetThreadContext/SetThreadContext (needs a
+cross-thread CPU registry), SetThreadAffinityMask, SetThreadDescription,
+SwitchToThread, SignalObjectAndWait, InitOnceBeginInitialize/InitOnceComplete,
+CreateTimerQueue/CreateTimerQueueTimer/DeleteTimerQueueTimer,
+CreateThreadpoolWork/Submit/Wait/Close, CreateThreadpoolTimer/CreateThreadpoolWait,
+QueueUserWorkItem, RegisterWaitForSingleObject,
+GetLogicalProcessorInformation/Ex, GetProcessAffinityMask,
+GetNumaHighestNodeNumber, ConvertThreadToFiberEx/CreateFiberEx,
+GetCurrentProcessorNumber.
 
 ---
 

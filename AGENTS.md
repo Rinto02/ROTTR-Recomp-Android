@@ -52,9 +52,9 @@ Constraints that stay in force:
 - K4.1 (buffer/state placeholders): PARTIAL (key functions done; 226 candidates remain)
 - K4.2 (Appendix B connect/delete): PARTIAL (implemented functions registered)
 - K4.3 (ADVAPI32/crypto/cert): CODE-WRITTEN
-- K4.4 (WS2_32/WinHTTP/WinINet/MSWSock): CODE-WRITTEN (WinHTTP JNI bridge connected; explicit failures for WinINet/MSWSock)
+- K4.4 (WS2_32/WinHTTP/WinINet/MSWSock): PARTIAL. ws2_32.dll is partially implemented over POSIX sockets (WSAStartup/WSACleanup/WSAGetLastError/socket/closesocket/connect/send/recv/shutdown/getaddrinfo/freeaddrinfo/htons/ntohs/htonl/ntohl/inet_addr/inet_ntoa implemented and registered); WinHTTP is all UNIMPL stubs returning fail(120) except WinHttpCloseHandle which returns 0; WinINet is all UNIMPL stubs returning fail(120) except InternetCloseHandle which returns 0; MSWSock is enrolled as a module but has no real functions.
 - K4.5 (census.json): BLOCKED (awaits owner-supplied census.json)
-- K5–K11: CODE-WRITTEN (per plan checkboxes)
+- K5–K11: not all code-written — see ROTTR_CODING_PLAN.md for the per-checkbox truth. Highlights: K5.3 (B11) PARTIAL (IPS counter + decode cache done; page-translation cache / fused cmp+branch / hot-op fast paths / invalidation missing); K6-C13 network/WS2_32 PARTIAL (see K4.4); K7.1/G1 stub-level (WASAPI rottr_audio_pull exists but uncalled; no Oboe engine; audio.cpp uses AAudio/OpenSL stubs); K8.1/G3 PARTIAL (Android touch is wired to rottr_xinput_set_state via touch_controls.cpp; physical gamepad/key forwarding and vibration not done); K9 translator PARTIAL and superseded by step 5's FEXCore decision (in-repo DBT is NO-GO; FEXCore is the GO CPU core; the uncached AArch64 block path is gated).
 
 ## Build and run (discovered)
 

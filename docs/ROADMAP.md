@@ -75,7 +75,7 @@ Present:
 - Bounds-checked x86-64 interpreter with a limited instruction subset.
 - Partial x86-64-to-AArch64 translator and translated block cache.
 - Production callback dispatch uses the translator on AArch64 and the interpreter on other hosts; unsupported translated instructions fall back to the interpreter.
-- Guest callback execution has a one-million-instruction limit to prevent non-terminating callbacks from hanging the host.
+- Guest callback execution has no instruction limit (the callback dispatch in jni_bridge.cpp passes UINT64_MAX); a non-terminating callback is stopped by the guest stop request and cooperative safepoints, not by a per-callback cap. On AArch64 the default path is the uncached ARM64-to-X64 translated backend (roughly 30x slower than the interpreter), gated on FEXCore landing (step 5); x86_64 hosts run the X64 executor when ROTTR_X64_EXEC is set.
 - Host CTest suite passed on 2026-11-28; architecture-specific ARM64 execution tests are skipped on x86-64 hosts.
 - ADR 0002 selects a project-owned x86-64-to-AArch64 DBT/JIT as the intended primary performance path.
 

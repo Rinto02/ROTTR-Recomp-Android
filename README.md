@@ -2,7 +2,7 @@
 
 A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raider (ROTTR), with Vulkan rendering and Android-native controls.
 
-> **Current result: not playable.** The Android Play path maps the user's PE image and available DLL dependencies, sets up a minimal guest stack/TEB/TLS, runs DLL attach callbacks, and performs a bounded 20,000-instruction probe of the EXE entry point. This is diagnostic execution, not a game boot. The Vulkan surface still presents a diagnostic frame; no actual ROTTR frame has been rendered.
+> **Current result: not playable.** The Android Play path maps the user's PE image and available DLL dependencies, sets up a minimal guest stack/TEB/TLS, runs DLL attach callbacks, and performs unbounded guest execution of the EXE entry point (the old bounded 20,000-instruction diagnostic probe is gone). This is diagnostic execution, not a game boot. The Vulkan surface still presents a diagnostic frame; no actual ROTTR frame has been rendered.
 
 ## Evidence-based status
 
@@ -13,7 +13,7 @@ A work-in-progress native Android ARM64 project targeting Rise of the Tomb Raide
 | PE executable inspection | `runtime/src/pe_inspect.cpp` | Read-only header/import inspection |
 | x86-64 interpreter | `runtime/src/x64_interpreter.cpp`, runtime API and test source | Limited instruction subset implemented; host CTest suite passes (architecture-dependent skips apply), including native differential arithmetic checks |
 | x86-64 → ARM64 DBT/JIT | Partial translator, block cache, and production callback dispatch | Partial; ARM64 device execution and broad ISA coverage not verified |
-| PE32+ loading | `PeImage` and `PeModuleRegistry`; Android Play maps ROTTR.exe and available DLL dependencies from the selected game folder | Partial; unresolved imports are trapped/reported; process initialization and entry execution are only a bounded diagnostic probe |
+| PE32+ loading | `PeImage` and `PeModuleRegistry`; Android Play maps ROTTR.exe and available DLL dependencies from the selected game folder | Partial; unresolved imports are trapped/reported; process initialization and entry execution are unbounded (the bounded diagnostic probe is gone) |
 | Windows API / NT compatibility | Host export modules with tested API subsets | Partial; dynamically required APIs and exact Windows semantics are incomplete |
 | DLL/dependency loading | `PeModuleRegistry` resolves host exports and maps available imported DLL files from Android's selected folder | Partial; missing dependencies/imports remain trapped, and guest dynamic loading is not integrated |
 | Vulkan Android presentation | Native surface/swapchain diagnostic renderer | Foundation present; diagnostic output, not game rendering |
