@@ -1886,6 +1886,37 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return static_cast<uint64_t>(-1);  // INVALID_HANDLE_VALUE
     }
+    // S12: translate Windows paths to host paths.
+    static thread_local std::string s_translatedPath;
+    s_translatedPath = path;
+    for (char& c : s_translatedPath) if (c == '\\') c = '/';
+    const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
+    std::string baseDir = saveDir ? saveDir : "/tmp/rottr_saves";
+    if (s_translatedPath.find("C:/Users/Player/Documents") == 0)
+        s_translatedPath = baseDir + "/Documents" + s_translatedPath.substr(24);
+    else if (s_translatedPath.find("C:/Users/Player/AppData/Roaming") == 0)
+        s_translatedPath = baseDir + "/AppData/Roaming" + s_translatedPath.substr(31);
+    else if (s_translatedPath.find("C:/Users/Player/AppData/Local") == 0)
+        s_translatedPath = baseDir + "/AppData/Local" + s_translatedPath.substr(29);
+    // Ensure parent directory exists
+    {
+        size_t ls = s_translatedPath.find_last_of('/');
+        if (ls != std::string::npos) {
+            std::string dir = s_translatedPath.substr(0, ls);
+            std::string cur;
+            size_t pos = 0;
+            if (!dir.empty() && dir[0] == '/') { cur = "/"; pos = 1; }
+            while (pos < dir.size()) {
+                size_t nx = dir.find('/', pos);
+                if (nx == std::string::npos) nx = dir.size();
+                if (!cur.empty() && cur.back() != '/') cur += "/";
+                cur += dir.substr(pos, nx - pos);
+                mkdir(cur.c_str(), 0777);
+                pos = nx + 1;
+            }
+        }
+    }
+    path = s_translatedPath.c_str();
     const bool readable = access == 0 ||
         (access & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
     const bool writable =
