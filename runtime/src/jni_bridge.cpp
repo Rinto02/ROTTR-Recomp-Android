@@ -589,7 +589,32 @@ std::string attempt_guest_startup(GuestImageState& state,
     // TEB stack bounds are required by the x64 runtime and exception unwinder.
     const uint64_t stackBase = reinterpret_cast<uintptr_t>(stack) + kStackSize;
     const uint64_t stackLimit = reinterpret_cast<uintptr_t>(stack);
-    if (rottr_guest_write(state.memory.get(), tebAddress + 0x08U,
+    // S15: complete PEB and TEB fields.
+    uint8_t beingDebugged = 0;
+    uint32_t ntGlobalFlag = 0;
+    uint32_t numberOfProcessors = 4;
+    uint32_t osMajorVersion = 10;
+    uint32_t osMinorVersion = 0;
+    uint32_t osBuildNumber = 19045;
+    uint32_t lastErrorValue = 0;
+    uint64_t selfPtr = tebAddress;
+    if (rottr_guest_write(state.memory.get(), pebAddress + 0x02U,
+                          &beingDebugged, sizeof(beingDebugged)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0x68U,
+                          &ntGlobalFlag, sizeof(ntGlobalFlag)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0xA4U,
+                          &osMajorVersion, sizeof(osMajorVersion)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0xA8U,
+                          &osMinorVersion, sizeof(osMinorVersion)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0xACU,
+                          &osBuildNumber, sizeof(osBuildNumber)) != 0 ||
+        rottr_guest_write(state.memory.get(), pebAddress + 0xB8U,
+                          &numberOfProcessors, sizeof(numberOfProcessors)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x00U,
+                          &selfPtr, sizeof(selfPtr)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x40U,
+                          &lastErrorValue, sizeof(lastErrorValue)) != 0 ||
+        rottr_guest_write(state.memory.get(), tebAddress + 0x08U,
                           &stackBase, sizeof(stackBase)) != 0 ||
         rottr_guest_write(state.memory.get(), tebAddress + 0x10U,
                           &stackLimit, sizeof(stackLimit)) != 0) {
