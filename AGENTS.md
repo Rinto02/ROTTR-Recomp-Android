@@ -20,7 +20,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - Never bypass, fake or patch Steam, EOS, ownership or DRM checks; never patch the EXE or DLLs.
 - No fake success. Unimplemented calls return their documented failure and log `UNIMPL dll!function` (silent success only for cosmetic calls).
 - Don't weaken or delete tests, disable DXVK or COM thunks, or remove features to hide an error.
-- Don't build the APK. Every push to `main` without `[skip ci]` uses GitHub Actions minutes: build only when needed, one run at a time.
+- APK builds in native Termux are allowed using the installed NDK 29. GitHub Actions workflow keeps NDK 27. Don't start GitHub Actions.
 - Ask the owner before new dependencies, license acceptance, force pushes or changes outside the repo.
 - Don't claim anything works unless you ran it. Report written, host-tested, APK-built and phone-tested separately.
 
@@ -50,7 +50,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S17** Report optional hardware as absent (code done, phone pending)
 
 ### Phase C. Threads, synchronization and processes
-- [ ] **S18** Add the missing synchronization functions
+- [x] **S18** Add the missing synchronization functions (code done, phone pending)
 - [ ] **S19** Add thread pools and timer queues
 - [ ] **S20** Add cross-thread context
 - [ ] **S21** Add topology and fiber functions
