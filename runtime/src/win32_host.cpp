@@ -997,6 +997,7 @@ uint8_t g_heap[64] = {};
 namespace {
 struct HeapAllocation {
     size_t size = 0;
+    size_t capacity = 0;
     bool guest = false;
     rottr_guest_mem* memory = nullptr;
 };
@@ -1007,6 +1008,12 @@ struct HeapEntry {
     uint64_t allocatedBytes = 0;
     std::map<uint64_t, HeapAllocation> allocations;
     std::mutex mutex;
+    // S49: carve small allocations out of a single large guest region.
+    rottr_guest_mem* arenaMemory = nullptr;
+    uintptr_t arenaBase = 0;
+    size_t arenaSize = 0;
+    size_t arenaBump = 0;
+    std::vector<std::pair<uintptr_t, size_t>> arenaFree;
 };
 std::mutex g_heapsMutex;
 std::map<uint64_t, std::shared_ptr<HeapEntry>> g_heaps;
@@ -1048,7 +1055,46 @@ uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
     const X64GuestMemory* guest = activeGuestMemory();
     void* address = nullptr;
     HeapAllocation allocation;
-    if (guest != nullptr && guest->allocator != nullptr) {
+    // S49: for small allocations, carve from a per-heap arena so we don't
+    // consume one 64 KB region (and region-table slot) per allocation.
+    if (size <= 4096 && guest != nullptr && guest->allocator != nullptr) {
+        if (heap.arenaMemory == nullptr) {
+            const size_t arenaBytes = 16ULL * 1024 * 1024;
+            void* p = rottr_guest_reserve_region(guest->allocator, nullptr, arenaBytes);
+            if (p != nullptr) {
+                if (rottr_guest_commit_pages(guest->allocator,
+                        reinterpret_cast<uintptr_t>(p), arenaBytes) == 0) {
+                    heap.arenaMemory = guest->allocator;
+                    heap.arenaBase = reinterpret_cast<uintptr_t>(p);
+                    heap.arenaSize = arenaBytes;
+                    heap.arenaBump = 0;
+                } else {
+                    (void)rottr_guest_release_region(guest->allocator, p, 0);
+                }
+            }
+        }
+        if (heap.arenaMemory != nullptr) {
+            size_t aligned = (size + 15) & ~static_cast<size_t>(15);
+            if (aligned < size) aligned = size;
+            size_t off = heap.arenaBump;
+            off = (off + 15) & ~static_cast<size_t>(15);
+            if (off + aligned <= heap.arenaSize) {
+                uintptr_t block = heap.arenaBase + off;
+                heap.arenaBump = off + aligned;
+                address = reinterpret_cast<void*>(block);
+                allocation.size = size;
+                allocation.capacity = aligned;
+                allocation.guest = true;
+                allocation.memory = heap.arenaMemory;
+                heap.allocations.emplace(reinterpret_cast<uint64_t>(address), allocation);
+                heap.allocatedBytes += aligned;
+                if ((flags & 0x8U) != 0) std::memset(address, 0, size);
+                return reinterpret_cast<uint64_t>(address);
+            }
+            // arena full: fall through to region-per-allocation
+        }
+    }
+    if (address == nullptr && guest != nullptr && guest->allocator != nullptr) {
         address = rottr_guest_reserve_region(guest->allocator, nullptr, size);
         if (address == nullptr) {
             host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
@@ -1089,8 +1135,15 @@ uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
 bool freeHeapBlock(HeapEntry& heap, uint64_t address) {
     auto it = heap.allocations.find(address);
     if (it == heap.allocations.end()) return false;
-    releaseHeapAllocation(address, it->second);
-    heap.allocatedBytes -= it->second.size;
+    HeapAllocation alloc = it->second;
+    if (alloc.guest && alloc.memory != nullptr && alloc.memory == heap.arenaMemory &&
+        address >= heap.arenaBase && address < heap.arenaBase + heap.arenaSize) {
+        // S49: return carved block to arena free list.
+        heap.arenaFree.emplace_back(address, alloc.capacity ? alloc.capacity : alloc.size);
+    } else {
+        releaseHeapAllocation(address, alloc);
+    }
+    heap.allocatedBytes -= alloc.size;
     heap.allocations.erase(it);
     return true;
 }

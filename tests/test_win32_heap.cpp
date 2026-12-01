@@ -225,7 +225,7 @@ int main() {
         return 1;
     rottr_guest_release(guestMemory);
 
-    const int kMaxAllocs = 4096;
+    const int kMaxAllocs = 100000;
     const int kOps = 1000000;
     std::vector<uint64_t> allocs(kMaxAllocs, 0);
     std::vector<uint64_t> sizes(kMaxAllocs, 0);
