@@ -226,8 +226,12 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
      * extra granularity and keep the aligned middle of the mapping. */
     {
         const size_t raw_size = size + ROTTR_ALLOC_GRANULARITY;
-        void *raw = mmap(NULL, raw_size, PROT_NONE,
+        void *raw = mmap((void*)0x10000000ULL, raw_size, PROT_NONE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (raw == MAP_FAILED) {
+            raw = mmap(NULL, raw_size, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        }
         uintptr_t aligned;
         if (raw == MAP_FAILED) {
             free(mem);
