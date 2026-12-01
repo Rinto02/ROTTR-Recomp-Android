@@ -367,6 +367,11 @@ target_link_libraries(test_win32_heap PRIVATE rottr_core)
 target_compile_options(test_win32_heap PRIVATE -Wall -Wextra -Werror)
 add_test(NAME win32_heap COMMAND test_win32_heap)
 
+add_executable(test_process_memory tests/test_process_memory.cpp)
+target_link_libraries(test_process_memory PRIVATE rottr_core)
+target_compile_options(test_process_memory PRIVATE -Wall -Wextra -Werror)
+add_test(NAME process_memory COMMAND test_process_memory)
+
 add_executable(test_win32_files tests/test_win32_files.cpp)
 target_link_libraries(test_win32_files PRIVATE rottr_core)
 target_compile_options(test_win32_files PRIVATE -Wall -Wextra -Werror)

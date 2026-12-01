@@ -140,6 +140,11 @@ int rottr_guest_write(rottr_guest_mem *mem, uintptr_t addr, const void *src,
  * wrappers (the guest equivalent of the Windows process address space). */
 rottr_guest_mem *rottr_guest_default_mem(void);
 
+/* Make `mem` the memory that rottr_guest_default_mem() and the rottr_Virtual*
+ * functions use, so pointers handed to the guest lie inside the memory its CPU
+ * can access. NULL restores the fallback. Releasing a bound memory unbinds it. */
+void rottr_guest_bind_process_mem(rottr_guest_mem *mem);
+
 void *rottr_VirtualAlloc(void *addr, size_t size, uint32_t flAllocationType,
                          uint32_t flProt);
 int rottr_VirtualFree(void *addr, size_t size, uint32_t flFreeType);

@@ -27,6 +27,9 @@ struct rottr_guest_mem {
     size_t region_count;
 };
 
+/* Set while a game process owns the guest address space. */
+static rottr_guest_mem *g_process_mem;
+
 /* Address of the most recently consumed guard page. The guest exception
  * dispatcher reads this to build EXCEPTION_RECORD.ExceptionInformation[1]. */
 static uintptr_t g_lastGuardAddress;
@@ -274,6 +277,11 @@ void rottr_guest_release(rottr_guest_mem *mem)
     if (mem == NULL) {
         return;
     }
+    table_lock();
+    if (g_process_mem == mem) {
+        g_process_mem = NULL;
+    }
+    table_unlock();
     if (mem->base != NULL) {
         munmap(mem->base, mem->size);
     }
@@ -731,6 +739,9 @@ static uint32_t g_last_error;
 
 static rottr_guest_mem * rottr_guest_default_mem_unlocked(void)
 {
+    if (g_process_mem != NULL) {
+        return g_process_mem;
+    }
     if (g_default_mem == NULL) {
         g_default_mem = rottr_guest_reserve(ROTTR_GUEST_DEFAULT_RANGE_SIZE);
         if (g_default_mem == NULL) {
@@ -738,6 +749,13 @@ static rottr_guest_mem * rottr_guest_default_mem_unlocked(void)
         }
     }
     return g_default_mem;
+}
+
+void rottr_guest_bind_process_mem(rottr_guest_mem *mem)
+{
+    table_lock();
+    g_process_mem = mem;
+    table_unlock();
 }
 
 rottr_guest_mem *rottr_guest_default_mem(void)

@@ -1291,6 +1291,10 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         if (!state->memory)
             return failLoad("guest_memory_reservation_failed",
                             "Could not reserve guest address space.");
+        // Everything the guest can be handed (VirtualAlloc, thread stacks, the
+        // environment block, ...) must come from the memory its CPU can access.
+        // Releasing this memory unbinds it.
+        rottr_guest_bind_process_mem(state->memory.get());
         state->modules =
                 std::make_unique<rottr::PeModuleRegistry>(state->memory.get());
 
