@@ -58,6 +58,57 @@ uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
 uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
                            uint64_t name, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner,
+                           uint64_t name, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateMutexExW(uint64_t sa, uint64_t name, uint64_t flags,
+                             uint64_t access, uint64_t, uint64_t,
+                             uint64_t, uint64_t);
+uint64_t host_OpenMutexW(uint64_t access, uint64_t inherit,
+                         uint64_t name, uint64_t, uint64_t, uint64_t,
+                         uint64_t, uint64_t);
+uint64_t host_CreateSemaphoreW(uint64_t sa, uint64_t initialCount,
+                               uint64_t maxCount, uint64_t name,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount,
+                                 uint64_t maxCount, uint64_t name,
+                                 uint64_t flags, uint64_t, uint64_t,
+                                 uint64_t);
+uint64_t host_CreateWaitableTimerA(uint64_t sa, uint64_t manualReset,
+                                   uint64_t name, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateWaitableTimerW(uint64_t sa, uint64_t manualReset,
+                                   uint64_t name, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t);
+uint64_t host_CreateWaitableTimerExW(uint64_t sa, uint64_t name,
+                                     uint64_t flags, uint64_t access,
+                                     uint64_t, uint64_t, uint64_t,
+                                     uint64_t);
+uint64_t host_SetWaitableTimer(uint64_t timer, uint64_t dueTime,
+                               uint64_t period, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t);
+uint64_t host_CancelWaitableTimer(uint64_t timer, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t);
+uint64_t host_OpenWaitableTimerA(uint64_t access, uint64_t inherit,
+                                 uint64_t name, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t);
+uint64_t host_OpenWaitableTimerW(uint64_t access, uint64_t inherit,
+                                 uint64_t name, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t);
+uint64_t host_SignalObjectAndWait(uint64_t signal, uint64_t wait,
+                                  uint64_t timeout, uint64_t alertable,
+                                  uint64_t, uint64_t, uint64_t,
+                                  uint64_t);
+uint64_t host_InitOnceBeginInitialize(uint64_t initOnce, uint64_t flags,
+                                      uint64_t pendingPtr,
+                                      uint64_t contextPtr, uint64_t,
+                                      uint64_t, uint64_t, uint64_t);
+uint64_t host_InitOnceComplete(uint64_t initOnce, uint64_t flags,
+                               uint64_t context, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t);
+uint64_t host_SwitchToThread(uint64_t, uint64_t, uint64_t, uint64_t,
+                             uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t);
@@ -291,6 +342,19 @@ static void* releaseMutexFromOtherThread(void* arg) {
     auto* attempt = static_cast<MutexReleaseAttempt*>(arg);
     attempt->result =
             rottr::host_ReleaseMutex(attempt->mutex, 0, 0, 0, 0, 0, 0, 0);
+    return nullptr;
+}
+
+struct NamedWaitAttempt {
+    uint64_t handle;
+    uint64_t timeout;
+    uint64_t result = ~0ULL;
+};
+
+static void* waitOnNamedHandle(void* arg) {
+    auto* attempt = static_cast<NamedWaitAttempt*>(arg);
+    attempt->result = rottr::host_WaitForSingleObject(
+            attempt->handle, attempt->timeout, 0, 0, 0, 0, 0, 0);
     return nullptr;
 }
 
@@ -622,6 +686,341 @@ int main() {
     if (!expect(g_srwCounter == expected,
                 "SRW exclusive stress counter must match expected value"))
         return 1;
+
+    // ---- S18: named objects, waitable timers, InitOnce, SignalObjectAndWait ----
+    constexpr uint64_t kAlreadyExists = 183;
+    constexpr uint64_t kFileNotFound = 2;
+    constexpr uint64_t kInvalidParameter = 87;
+    const auto widePtr = [](const char16_t* text) {
+        return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(text));
+    };
+
+    // A named mutex created twice must be one object with new handles.
+    const char16_t namedMutexName[] = u"Local\\ROTTR_S18_NamedMutex";
+    const uint64_t namedMutex1 =
+            rottr::host_CreateMutexW(0, 0, widePtr(namedMutexName), 0, 0, 0, 0,
+                                     0);
+    const uint64_t namedMutex2 =
+            rottr::host_CreateMutexW(0, 0, widePtr(namedMutexName), 0, 0, 0, 0,
+                                     0);
+    if (!expect(namedMutex1 != 0 && namedMutex2 != 0 &&
+                        namedMutex1 != namedMutex2,
+                "CreateMutexW must return distinct handles for one name") ||
+        !expect(rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kAlreadyExists,
+                "second CreateMutexW must report ERROR_ALREADY_EXISTS"))
+        return 1;
+    const char16_t namedMutexLower[] = u"local\\rottr_s18_namedmutex";
+    const uint64_t namedMutexCase =
+            rottr::host_CreateMutexW(0, 0, widePtr(namedMutexLower), 0, 0, 0, 0,
+                                     0);
+    if (!expect(namedMutexCase != 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kAlreadyExists,
+                "object names must match case-insensitively"))
+        return 1;
+    const uint64_t openedMutex =
+            rottr::host_OpenMutexW(0, 0, widePtr(namedMutexName), 0, 0, 0, 0,
+                                   0);
+    const char16_t missingMutexName[] = u"ROTTR_S18_NoSuchMutex";
+    const uint64_t missingMutex =
+            rottr::host_OpenMutexW(0, 0, widePtr(missingMutexName), 0, 0, 0, 0,
+                                   0);
+    if (!expect(openedMutex != 0, "OpenMutexW must open an existing name") ||
+        !expect(missingMutex == 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kFileNotFound,
+                "OpenMutexW must fail with ERROR_FILE_NOT_FOUND for an unknown name"))
+        return 1;
+
+    // Ownership is shared between handles to the same named mutex.
+    if (!expect(rottr::host_WaitForSingleObject(namedMutex1, 0, 0, 0, 0, 0, 0,
+                                                0) == 0,
+                "named mutex must be acquirable"))
+        return 1;
+    NamedWaitAttempt namedWait{openedMutex, 40};
+    pthread_t namedThread;
+    if (pthread_create(&namedThread, nullptr, waitOnNamedHandle, &namedWait) !=
+        0)
+        return 1;
+    pthread_join(namedThread, nullptr);
+    if (!expect(namedWait.result == kWaitTimeout,
+                "a named mutex handle must observe the owner from another handle"))
+        return 1;
+    rottr::host_ReleaseMutex(namedMutex1, 0, 0, 0, 0, 0, 0, 0);
+    namedWait = NamedWaitAttempt{openedMutex, 0};
+    if (!expect(rottr::host_WaitForSingleObject(openedMutex, 0, 0, 0, 0, 0, 0,
+                                                0) == 0,
+                "released named mutex must become available to the other handle"))
+        return 1;
+    rottr::host_ReleaseMutex(openedMutex, 0, 0, 0, 0, 0, 0, 0);
+
+    // CreateMutexExW takes ownership only when CREATE_MUTEX_INITIAL_OWNER is
+    // set in flags.
+    const char16_t exMutexName[] = u"ROTTR_S18_ExMutex";
+    const uint64_t exMutex = rottr::host_CreateMutexExW(
+            0, widePtr(exMutexName), 0x1, 0x1F0001, 0, 0, 0, 0);
+    const uint64_t exMutexOther = rottr::host_CreateMutexW(
+            0, 0, widePtr(exMutexName), 0, 0, 0, 0, 0);
+    if (!expect(exMutex != 0 && exMutexOther != 0,
+                "CreateMutexExW must create a usable named mutex"))
+        return 1;
+    NamedWaitAttempt exWait{exMutexOther, 40};
+    pthread_t exThread;
+    if (pthread_create(&exThread, nullptr, waitOnNamedHandle, &exWait) != 0)
+        return 1;
+    pthread_join(exThread, nullptr);
+    if (!expect(exWait.result == kWaitTimeout,
+                "CREATE_MUTEX_INITIAL_OWNER must make the caller the owner"))
+        return 1;
+    rottr::host_ReleaseMutex(exMutex, 0, 0, 0, 0, 0, 0, 0);
+    exWait = NamedWaitAttempt{exMutexOther, 0};
+    if (pthread_create(&exThread, nullptr, waitOnNamedHandle, &exWait) != 0)
+        return 1;
+    pthread_join(exThread, nullptr);
+    if (!expect(exWait.result == 0,
+                "the released Ex mutex must become available"))
+        return 1;
+    rottr::host_ReleaseMutex(exMutexOther, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(exMutex, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(exMutexOther, 0, 0, 0, 0, 0, 0, 0);
+
+    // Named semaphore: one count, shared across handles.
+    const char16_t namedSemaphoreName[] = u"ROTTR_S18_NamedSemaphore";
+    const uint64_t namedSemaphore1 = rottr::host_CreateSemaphoreW(
+            0, 1, 4, widePtr(namedSemaphoreName), 0, 0, 0, 0);
+    const uint64_t namedSemaphore2 = rottr::host_CreateSemaphoreW(
+            0, 1, 4, widePtr(namedSemaphoreName), 0, 0, 0, 0);
+    if (!expect(namedSemaphore1 != 0 && namedSemaphore2 != 0 &&
+                        namedSemaphore1 != namedSemaphore2,
+                "CreateSemaphoreW must return distinct handles for one name") ||
+        !expect(rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kAlreadyExists,
+                "second CreateSemaphoreW must report ERROR_ALREADY_EXISTS") ||
+        !expect(rottr::host_CreateSemaphoreExW(0, 1, 4, 0, 1, 0, 0, 0) == 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kInvalidParameter,
+                "CreateSemaphoreExW must reject reserved flags") ||
+        !expect(rottr::host_WaitForSingleObject(namedSemaphore1, 0, 0, 0, 0, 0,
+                                                0, 0) == 0,
+                "named semaphore count must be acquirable") ||
+        !expect(rottr::host_WaitForSingleObject(namedSemaphore2, 20, 0, 0, 0, 0,
+                                                0, 0) == kWaitTimeout,
+                "the count consumed through one handle must be gone for the other") ||
+        !expect(rottr::host_ReleaseSemaphore(namedSemaphore2, 1, 0, 0, 0, 0, 0,
+                                             0) != 0,
+                "releasing through the second handle must succeed") ||
+        !expect(rottr::host_WaitForSingleObject(namedSemaphore1, 0, 0, 0, 0, 0,
+                                                0, 0) == 0,
+                "the released count must be visible through the first handle"))
+        return 1;
+
+    // Waitable timer: an unset timer must honour a finite wait timeout.
+    const uint64_t timer =
+            rottr::host_CreateWaitableTimerW(0, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(timer != 0, "CreateWaitableTimerW must succeed"))
+        return 1;
+    if (!expect(rottr::host_WaitForSingleObject(timer, 30, 0, 0, 0, 0, 0, 0) ==
+                        kWaitTimeout,
+                "an unsignaled waitable timer must time out, not block"))
+        return 1;
+    const auto timerStart = std::chrono::steady_clock::now();
+    if (!expect(rottr::host_SetWaitableTimer(timer, -30000, 0, 0, 0, 0, 0,
+                                             0) != 0,
+                "SetWaitableTimer must accept a relative due time") ||
+        !expect(rottr::host_WaitForSingleObject(timer, 1000, 0, 0, 0, 0, 0,
+                                                0) == 0,
+                "a fired waitable timer must signal its waiter"))
+        return 1;
+    const auto timerElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - timerStart)
+                                      .count();
+    if (!expect(timerElapsed >= 2 && timerElapsed < 500,
+                "the timer must fire after about its 3 ms due time"))
+        return 1;
+    if (!expect(rottr::host_WaitForSingleObject(timer, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWaitTimeout,
+                "an auto-reset timer must clear after one wait"))
+        return 1;
+
+    // Manual reset is flag bit 0 of CreateWaitableTimerExW.
+    const uint64_t manualTimer = rottr::host_CreateWaitableTimerExW(
+            0, 0, 0x1, 0x1F0003, 0, 0, 0, 0);
+    if (!expect(manualTimer != 0, "CreateWaitableTimerExW must succeed") ||
+        !expect(rottr::host_SetWaitableTimer(manualTimer, -10000, 0, 0, 0, 0, 0,
+                                             0) != 0,
+                "SetWaitableTimer must set the manual-reset timer") ||
+        !expect(rottr::host_WaitForSingleObject(manualTimer, 1000, 0, 0, 0, 0,
+                                                0, 0) == 0,
+                "manual-reset timer must signal") ||
+        !expect(rottr::host_WaitForSingleObject(manualTimer, 0, 0, 0, 0, 0, 0,
+                                                0) == 0,
+                "CREATE_WAITABLE_TIMER_MANUAL_RESET must keep the timer signaled"))
+        return 1;
+
+    // Named timer: one object, several handles, and CancelWaitableTimer resets.
+    const char16_t namedTimerName[] = u"ROTTR_S18_NamedTimer";
+    const uint64_t namedTimer1 = rottr::host_CreateWaitableTimerW(
+            0, 1, widePtr(namedTimerName), 0, 0, 0, 0, 0);
+    const uint64_t namedTimer2 = rottr::host_CreateWaitableTimerW(
+            0, 0, widePtr(namedTimerName), 0, 0, 0, 0, 0);
+    const char16_t missingTimerName[] = u"ROTTR_S18_NoSuchTimer";
+    if (!expect(namedTimer1 != 0 && namedTimer2 != 0 &&
+                        namedTimer1 != namedTimer2,
+                "CreateWaitableTimerW must return distinct handles for one name") ||
+        !expect(rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kAlreadyExists,
+                "second CreateWaitableTimerW must report ERROR_ALREADY_EXISTS") ||
+        !expect(rottr::host_OpenWaitableTimerW(
+                        0, 0, widePtr(missingTimerName), 0, 0, 0, 0, 0) == 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kFileNotFound,
+                "OpenWaitableTimerW must fail for an unknown name") ||
+        !expect(rottr::host_SetWaitableTimer(namedTimer1, -10000, 0, 0, 0, 0, 0,
+                                             0) != 0,
+                "the named timer must be settable") ||
+        !expect(rottr::host_WaitForSingleObject(namedTimer2, 1000, 0, 0, 0, 0,
+                                                0, 0) == 0,
+                "the other handle of a named timer must see the same signal") ||
+        !expect(rottr::host_CancelWaitableTimer(namedTimer1, 0, 0, 0, 0, 0, 0,
+                                                0) != 0,
+                "CancelWaitableTimer must succeed") ||
+        !expect(rottr::host_WaitForSingleObject(namedTimer2, 20, 0, 0, 0, 0, 0,
+                                                0) == kWaitTimeout,
+                "CancelWaitableTimer must clear the signal for every handle"))
+        return 1;
+
+    // Closing the last timer handle must invalidate it (no leaked entry).
+    if (!expect(rottr::host_CloseHandle(timer, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "closing a waitable timer must succeed") ||
+        !expect(rottr::host_WaitForSingleObject(timer, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWaitFailed,
+                "a closed waitable timer handle must be invalid"))
+        return 1;
+
+    // InitOnceBeginInitialize/Complete: one initializer, shared context.
+    uint64_t initOnce = 0;
+    uint32_t initOncePending = 99;
+    uint64_t initOnceContext = 0;
+    if (!expect(rottr::host_InitOnceBeginInitialize(
+                        reinterpret_cast<uint64_t>(&initOnce), 0,
+                        reinterpret_cast<uint64_t>(&initOncePending),
+                        reinterpret_cast<uint64_t>(&initOnceContext), 0, 0, 0,
+                        0) == 1 &&
+                        initOncePending == 1,
+                "the first InitOnceBeginInitialize must elect the initializer") ||
+        !expect(rottr::host_InitOnceComplete(
+                        reinterpret_cast<uint64_t>(&initOnce), 0, 0xABCD, 0, 0,
+                        0, 0, 0) == 1,
+                "InitOnceComplete must succeed for the elected initializer"))
+        return 1;
+    initOncePending = 99;
+    initOnceContext = 0;
+    if (!expect(rottr::host_InitOnceBeginInitialize(
+                        reinterpret_cast<uint64_t>(&initOnce), 0,
+                        reinterpret_cast<uint64_t>(&initOncePending),
+                        reinterpret_cast<uint64_t>(&initOnceContext), 0, 0, 0,
+                        0) == 1 &&
+                        initOncePending == 0 && initOnceContext == 0xABCD,
+                "later callers must get fPending = FALSE and the stored context") ||
+        !expect(rottr::host_InitOnceComplete(
+                        reinterpret_cast<uint64_t>(&initOnce), 0, 0x1, 0, 0, 0,
+                        0, 0) == 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kInvalidParameter,
+                "InitOnceComplete must reject a second completion") ||
+        !expect(rottr::host_InitOnceBeginInitialize(
+                        reinterpret_cast<uint64_t>(&initOnce), 0x2, 0,
+                        reinterpret_cast<uint64_t>(&initOnceContext), 0, 0, 0,
+                        0) == 1 &&
+                        initOnceContext == 0xABCD,
+                "INIT_ONCE_CHECK_ONLY must report the stored context"))
+        return 1;
+    uint64_t freshInitOnce = 0;
+    if (!expect(rottr::host_InitOnceBeginInitialize(
+                        reinterpret_cast<uint64_t>(&freshInitOnce), 0x2, 0, 0,
+                        0, 0, 0, 0) == 0 &&
+                        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                kInvalidParameter,
+                "INIT_ONCE_CHECK_ONLY must fail before initialization"))
+        return 1;
+
+    // Concurrent InitOnce callers: exactly one initializes, the other waits.
+    {
+        uint64_t sharedInitOnce = 0;
+        std::atomic<int> initializers{0};
+        std::atomic<int> contextSeen{0};
+        const auto initWorker = [&]() {
+            uint32_t pending = 0;
+            uint64_t context = 0;
+            if (!rottr::host_InitOnceBeginInitialize(
+                        reinterpret_cast<uint64_t>(&sharedInitOnce), 0,
+                        reinterpret_cast<uint64_t>(&pending),
+                        reinterpret_cast<uint64_t>(&context), 0, 0, 0, 0))
+                return;
+            if (pending != 0) {
+                ++initializers;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                rottr::host_InitOnceComplete(
+                        reinterpret_cast<uint64_t>(&sharedInitOnce), 0, 0x4321,
+                        0, 0, 0, 0, 0);
+                return;
+            }
+            if (context == 0x4321) ++contextSeen;
+        };
+        std::thread first(initWorker);
+        std::thread second(initWorker);
+        first.join();
+        second.join();
+        if (!expect(initializers == 1,
+                    "exactly one InitOnce caller may run the initializer") ||
+            !expect(contextSeen == 1,
+                    "the waiting InitOnce caller must observe the completed context"))
+            return 1;
+    }
+
+    // SignalObjectAndWait: releases the owned mutex, signals the event, waits.
+    const uint64_t signalEvent =
+            rottr::host_CreateEventA(0, 1, 0, 0, 0, 0, 0, 0);
+    const uint64_t signalMutex =
+            rottr::host_CreateMutexA(0, 1, 0, 0, 0, 0, 0, 0);
+    if (!expect(signalEvent != 0 && signalMutex != 0,
+                "SignalObjectAndWait setup must succeed") ||
+        !expect(rottr::host_SignalObjectAndWait(signalMutex, signalEvent, 40,
+                                                0, 0, 0, 0, 0) ==
+                        kWaitTimeout,
+                "SignalObjectAndWait must wait on the second object") ||
+        !expect(rottr::host_SetEvent(signalEvent, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "the signal object must be signallable") ||
+        !expect(rottr::host_SetEvent(signalEvent, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "setting a manual-reset event again must succeed"))
+        return 1;
+    // The mutex was released by the call above, so this acquires it at once.
+    if (!expect(rottr::host_WaitForSingleObject(signalMutex, 0, 0, 0, 0, 0, 0,
+                                                0) == 0,
+                "SignalObjectAndWait must release the mutex it signals"))
+        return 1;
+    if (!expect(rottr::host_SignalObjectAndWait(signalMutex, signalEvent, 0, 0,
+                                                0, 0, 0, 0) == 0,
+                "SignalObjectAndWait must return the wait result"))
+        return 1;
+    rottr::host_ReleaseMutex(signalMutex, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(signalEvent, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(signalMutex, 0, 0, 0, 0, 0, 0, 0);
+
+    if (!expect(rottr::host_SwitchToThread(0, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "SwitchToThread must yield and report success"))
+        return 1;
+
+    rottr::host_CloseHandle(namedMutex1, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedMutex2, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedMutexCase, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(openedMutex, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedSemaphore1, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedSemaphore2, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(manualTimer, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedTimer1, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(namedTimer2, 0, 0, 0, 0, 0, 0, 0);
 
     // ---- Cleanup ----
     rottr::host_DeleteCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);

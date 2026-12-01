@@ -818,6 +818,55 @@ struct SemEntry {
 };
 std::map<uint64_t, std::shared_ptr<SemEntry>> g_semaphores;
 std::mutex g_semaphoresMutex;
+// ---- S18: named kernel objects ----
+// A name identifies one object for the whole process, however many handles
+// refer to it. Windows compares object names case-insensitively and ignores a
+// "Global\\" / "Local\\" / "\\BaseNamedObjects\\" prefix inside one process, so
+// the registry key is the lowercased final name component. The registry holds
+// weak references: the object dies when its last handle is closed.
+std::map<std::string, std::weak_ptr<MutexEntry>> g_namedMutexes;
+std::map<std::string, std::weak_ptr<SemEntry>> g_namedSemaphores;
+std::map<std::string, std::weak_ptr<TimerEntry>> g_namedTimers;
+
+std::string readNarrowObjectName(uint64_t namePtr) {
+    std::string name;
+    if (namePtr == 0) return name;
+    const char* characters = reinterpret_cast<const char*>(namePtr);
+    for (size_t i = 0; i < 512 && characters[i] != 0; ++i)
+        name.push_back(characters[i]);
+    return name;
+}
+
+// UTF-16 (UTF-8 for BMP code points) -> narrow name. Object names in practice
+// are ASCII; anything else is encoded so distinct names stay distinct.
+std::string readWideObjectName(uint64_t namePtr) {
+    std::string name;
+    if (namePtr == 0) return name;
+    const uint16_t* units = reinterpret_cast<const uint16_t*>(namePtr);
+    for (size_t i = 0; i < 512 && units[i] != 0; ++i) {
+        const uint16_t unit = units[i];
+        if (unit < 0x80) {
+            name.push_back(static_cast<char>(unit));
+        } else if (unit < 0x800) {
+            name.push_back(static_cast<char>(0xC0 | (unit >> 6)));
+            name.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+        } else {
+            name.push_back(static_cast<char>(0xE0 | (unit >> 12)));
+            name.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3F)));
+            name.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+        }
+    }
+    return name;
+}
+
+std::string objectNameKey(const std::string& name) {
+    const size_t separator = name.find_last_of('\\');
+    std::string key =
+            separator == std::string::npos ? name : name.substr(separator + 1);
+    for (char& c : key)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return key;
+}
 // ---- Threads ----
 struct ThreadInfo {
     uint64_t startAddr;
@@ -1596,6 +1645,9 @@ extern "C" uint64_t host_CreateThread(uint64_t sa, uint64_t stackSize,
     return handle;
 }
 bool joinGuestThreads() {
+    // Pool workers, monitors and the timer scheduler must stop first; otherwise
+    // their guest callbacks keep running while the process is shutting down.
+    shutdownGuestThreadPools();
     std::map<uint64_t, pthread_t> pending;
     {
         std::lock_guard<std::mutex> lock(g_threadsMutex);
@@ -2982,6 +3034,10 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
     } else if (type == 5) {
         std::lock_guard<std::mutex> lock(g_threadsMutex);
         g_openThreadHandles.erase(handle);
+    } else if (type == 8) {
+        // Waitable timer: dropping the last reference joins its worker.
+        std::lock_guard<std::mutex> lock(g_timersMutex);
+        g_timers.erase(handle);
     }
     // Closing a Windows thread handle does not terminate the thread.
     // Keep its pthread joinable and tracked until it is waited or the process exits.
@@ -4386,6 +4442,7 @@ struct InitOnceEntry {
     std::mutex mutex;
     std::condition_variable cv;
     uint32_t state = 0;  // 0 = not started, 1 = in progress, 2 = done
+    uint64_t context = 0;  // INIT_ONCE context reported to later callers
 };
 std::map<uint64_t, std::shared_ptr<InitOnceEntry>> g_initOnce;
 std::mutex g_initOnceMutex;
@@ -4662,23 +4719,36 @@ static uint64_t waitForSingleObjectInternal(uint64_t handle, uint64_t timeout,
         if (entry) {
             pthread_mutex_lock(&entry->mutex);
             while (!entry->signaled) {
-                if (timeout == 0 || x64ExecutionStopRequested()) {
+                if (timeout == 0 || x64ExecutionStopRequested() || timedOut()) {
                     pthread_mutex_unlock(&entry->mutex);
-                    return (timeout == 0) ? 0x102ULL : 0x102ULL;
+                    return apcsRan ? kWaitIoCompletion : kWaitTimeout;
                 }
                 timespec wakeAt{};
                 clock_gettime(CLOCK_REALTIME, &wakeAt);
                 wakeAt.tv_nsec += 50000000L;
                 if (wakeAt.tv_nsec >= 1000000000L) { ++wakeAt.tv_sec; wakeAt.tv_nsec -= 1000000000L; }
+                if (timeout != kInfinite &&
+                    (deadline.tv_sec < wakeAt.tv_sec ||
+                     (deadline.tv_sec == wakeAt.tv_sec &&
+                      deadline.tv_nsec < wakeAt.tv_nsec)))
+                    wakeAt = deadline;
                 const int wr = pthread_cond_timedwait(&entry->cond, &entry->mutex, &wakeAt);
                 if (wr == ETIMEDOUT) {
-                    if (x64ExecutionStopRequested()) { pthread_mutex_unlock(&entry->mutex); return 0x102ULL; }
+                    maybeDrainApcs(apcsRan);
+                    if (x64ExecutionStopRequested() || timedOut()) {
+                        pthread_mutex_unlock(&entry->mutex);
+                        return apcsRan ? kWaitIoCompletion : kWaitTimeout;
+                    }
                     continue;
+                }
+                if (wr != 0) {
+                    pthread_mutex_unlock(&entry->mutex);
+                    return kWaitFailed;
                 }
             }
             if (!entry->manualReset) entry->signaled = false;
             pthread_mutex_unlock(&entry->mutex);
-            return 0ULL;
+            return apcsRan ? kWaitIoCompletion : 0ULL;
         }
     }
     // Try mutex
@@ -4956,10 +5026,23 @@ extern "C" uint64_t host_WaitForMultipleObjectsEx(uint64_t count,
     return waitForMultipleObjectsInternal(count, handlesPtr, waitAll, timeout,
                                           alertable);
 }
-extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
-                                      uint64_t name, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)sa; (void)name;
+// Shared by CreateMutexA/W and CreateMutexExW. A named mutex that already
+// exists yields another handle to the same object, as on Windows.
+static uint64_t createMutexHandle(uint64_t initialOwner,
+                                  const std::string& key) {
+    if (!key.empty()) {
+        std::lock_guard<std::mutex> lock(g_mutexesMutex);
+        auto it = g_namedMutexes.find(key);
+        if (it != g_namedMutexes.end()) {
+            if (std::shared_ptr<MutexEntry> existing = it->second.lock()) {
+                const uint64_t h = allocHandle(3);
+                g_mutexes.emplace(h, existing);
+                host_SetLastError(183, 0, 0, 0, 0, 0, 0, 0);
+                return h;
+            }
+            g_namedMutexes.erase(it);
+        }
+    }
     auto entry = std::make_shared<MutexEntry>();
     pthread_mutexattr_t attributes;
     if (pthread_mutexattr_init(&attributes) != 0) return 0;
@@ -4980,7 +5063,15 @@ extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
     const uint64_t h = allocHandle(3);
     std::lock_guard<std::mutex> lock(g_mutexesMutex);
     g_mutexes.emplace(h, std::move(entry));
+    if (!key.empty()) g_namedMutexes[key] = g_mutexes[h];
     return h;
+}
+extern "C" uint64_t host_CreateMutexA(uint64_t sa, uint64_t initialOwner,
+                                      uint64_t name, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)sa;
+    return createMutexHandle(initialOwner,
+                             objectNameKey(readNarrowObjectName(name)));
 }
 extern "C" uint64_t host_ReleaseMutex(uint64_t mutex, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
@@ -5147,14 +5238,28 @@ extern "C" uint64_t host_TlsFree(uint64_t index, uint64_t, uint64_t, uint64_t,
     g_tlsAllocated[index] = 0;
     return 1;
 }
-extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
-                                          uint64_t maxCount, uint64_t name,
-                                          uint64_t, uint64_t, uint64_t,
-                                          uint64_t) {
-    (void)sa; (void)name;
+// Shared by CreateSemaphoreA/W and CreateSemaphoreExW. A named semaphore that
+// already exists yields another handle to the same object.
+static uint64_t createSemaphoreHandle(uint64_t initialCount, uint64_t maxCount,
+                                      const std::string& key) {
+    if (!key.empty()) {
+        std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+        auto it = g_namedSemaphores.find(key);
+        if (it != g_namedSemaphores.end()) {
+            if (std::shared_ptr<SemEntry> existing = it->second.lock()) {
+                const uint64_t h = allocHandle(4);
+                g_semaphores.emplace(h, existing);
+                host_SetLastError(183, 0, 0, 0, 0, 0, 0, 0);
+                return h;
+            }
+            g_namedSemaphores.erase(it);
+        }
+    }
     if (maxCount == 0 || initialCount > maxCount ||
-        maxCount > std::numeric_limits<unsigned>::max())
+        maxCount > std::numeric_limits<unsigned>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return 0;
+    }
     auto entry = std::make_shared<SemEntry>();
     if (sem_init(&entry->sem, 0, static_cast<unsigned>(initialCount)) != 0)
         return 0;
@@ -5163,7 +5268,16 @@ extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
     const uint64_t h = allocHandle(4);
     std::lock_guard<std::mutex> lock(g_semaphoresMutex);
     g_semaphores.emplace(h, std::move(entry));
+    if (!key.empty()) g_namedSemaphores[key] = g_semaphores[h];
     return h;
+}
+extern "C" uint64_t host_CreateSemaphoreA(uint64_t sa, uint64_t initialCount,
+                                          uint64_t maxCount, uint64_t name,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    (void)sa;
+    return createSemaphoreHandle(initialCount, maxCount,
+                                 objectNameKey(readNarrowObjectName(name)));
 }
 extern "C" uint64_t host_ReleaseSemaphore(uint64_t sem, uint64_t count,
                                           uint64_t prevCount, uint64_t,
@@ -8432,6 +8546,888 @@ extern "C" uint64_t host_QueryDepthSList(uint64_t headPtr, uint64_t, uint64_t,
     return static_cast<uint64_t>(depth) + 1ULL;
 }
 
+// ---- S19: thread pools, timer queues and wait registration ----
+// Guest callbacks run on native worker threads that own a guest stack, TEB and
+// TLS vector, so callback code sees the same environment as a CreateThread
+// thread. Every pool object is a host-side id the guest only passes back.
+
+// A native worker that can execute guest callbacks.
+struct GuestWorker {
+    rottr_cpu cpu{};
+    X64GuestMemory guest{};
+    rottr_guest_mem* memory = nullptr;
+    PeModuleRegistry* registry = nullptr;
+    void* stack = nullptr;
+    void* teb = nullptr;
+    void* tlsVector = nullptr;
+    uint64_t stackTop = 0;
+    bool ready = false;
+
+    bool begin() {
+        guest = makeGuestMemoryView();
+        memory = rottr_guest_default_mem();
+        registry = activeGuestModuleRegistry();
+        constexpr size_t kStackSize = 1U << 20U;
+        stack = rottr_VirtualAlloc(nullptr, kStackSize,
+                                   ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                   ROTTR_PAGE_READWRITE);
+        teb = rottr_VirtualAlloc(nullptr, ROTTR_GUEST_PAGE_SIZE,
+                                 ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                 ROTTR_PAGE_READWRITE);
+        const size_t slotCount = registry == nullptr
+                ? 1
+                : std::max<size_t>(1, registry->moduleCount());
+        tlsVector = rottr_VirtualAlloc(
+                nullptr, slotCount * sizeof(uint64_t),
+                ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE, ROTTR_PAGE_READWRITE);
+        if (memory == nullptr || stack == nullptr || teb == nullptr ||
+            tlsVector == nullptr) {
+            release();
+            return false;
+        }
+        const uint64_t tebAddress = reinterpret_cast<uint64_t>(teb);
+        const uint64_t tlsAddress = reinterpret_cast<uint64_t>(tlsVector);
+        const uint64_t pebAddress = guestProcessPebAddress();
+        rottr_guest_write(memory, tebAddress + 0x30U, &tebAddress,
+                          sizeof(tebAddress));
+        rottr_guest_write(memory, tebAddress + 0x58U, &tlsAddress,
+                          sizeof(tlsAddress));
+        rottr_guest_write(memory, tebAddress + 0x60U, &pebAddress,
+                          sizeof(pebAddress));
+        if (registry != nullptr &&
+            !registry->initializeThreadTLS(tlsAddress, slotCount,
+                                           g_threadTlsAllocations)) {
+            release();
+            return false;
+        }
+        stackTop = reinterpret_cast<uint64_t>(stack) + kStackSize - 0x28U;
+        ready = true;
+        if (registry != nullptr)
+            registry->runThreadCallbacks(cpu, guest, 2U);  // DLL_THREAD_ATTACH
+        return true;
+    }
+
+    uint64_t invoke(uint64_t entry, uint64_t a1, uint64_t a2, uint64_t a3,
+                    uint64_t a4) {
+        if (!ready || memory == nullptr || entry == 0) return 0;
+        rottr_guest_write(memory, stackTop, &kGuestReturnSentinel,
+                          sizeof(kGuestReturnSentinel));
+        rottr_cpu_reset(&cpu, entry, stackTop);
+        cpu.gsBase = reinterpret_cast<uint64_t>(teb);
+        cpu.gpr[1] = a1;
+        cpu.gpr[2] = a2;
+        cpu.gpr[3] = a3;
+        cpu.gpr[4] = a4;
+        const X64RunResult result = runX64Backend(cpu, guest, UINT64_MAX);
+        return result.reason == X64StopReason::Returned ? cpu.gpr[0] : 0ULL;
+    }
+
+    void end() {
+        if (registry != nullptr) {
+            if (!isExitRequested() && !x64ExecutionStopRequested())
+                registry->runThreadCallbacks(cpu, guest, 0U);  // DLL_THREAD_DETACH
+            if (!g_threadTlsAllocations.empty()) {
+                registry->releaseThreadTLS(g_threadTlsAllocations);
+                g_threadTlsAllocations.clear();
+            }
+        }
+        ready = false;
+        release();
+    }
+
+    void release() {
+        if (tlsVector != nullptr)
+            rottr_VirtualFree(tlsVector, 0, ROTTR_MEM_RELEASE);
+        if (teb != nullptr) rottr_VirtualFree(teb, 0, ROTTR_MEM_RELEASE);
+        if (stack != nullptr) rottr_VirtualFree(stack, 0, ROTTR_MEM_RELEASE);
+        tlsVector = nullptr;
+        teb = nullptr;
+        stack = nullptr;
+    }
+};
+
+// Counts callbacks that are queued or running for one pool object.
+struct PoolCompletion {
+    std::mutex mutex;
+    std::condition_variable cv;
+    int pending = 0;
+
+    void add() {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++pending;
+    }
+    void done() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (--pending == 0) cv.notify_all();
+    }
+    void waitIdle() {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&] { return pending == 0; });
+    }
+};
+
+struct PoolWork {
+    uint64_t callback = 0;
+    uint64_t context = 0;
+    bool canceled = false;
+    std::shared_ptr<PoolCompletion> completion =
+            std::make_shared<PoolCompletion>();
+};
+
+struct PoolTimer {
+    uint64_t callback = 0;
+    uint64_t context = 0;
+    uint64_t generation = 0;
+    uint64_t periodMs = 0;
+    std::shared_ptr<PoolCompletion> completion =
+            std::make_shared<PoolCompletion>();
+};
+
+struct TimerQueueTimer {
+    uint64_t queue = 0;
+    uint64_t callback = 0;
+    uint64_t parameter = 0;
+    uint64_t periodMs = 0;
+    uint64_t generation = 0;
+    bool deleted = false;
+    std::shared_ptr<PoolCompletion> completion =
+            std::make_shared<PoolCompletion>();
+};
+
+struct PoolWait {
+    uint64_t id = 0;
+    uint64_t callback = 0;
+    uint64_t context = 0;
+    uint64_t handle = 0;              // 0 = disarmed
+    uint64_t timeoutMs = 0xffffffffULL;
+    uint64_t generation = 0;
+    bool repeat = false;              // RegisterWaitForSingleObject keeps going
+    bool registerWait = false;        // callback signature differs from PTP_WAIT
+    bool stop = false;
+    std::chrono::steady_clock::time_point armedAt{};
+    std::mutex mutex;
+    std::thread monitor;
+    std::shared_ptr<PoolCompletion> completion =
+            std::make_shared<PoolCompletion>();
+};
+
+std::mutex g_poolObjectsMutex;
+uint64_t g_nextPoolObjectId = 0x5100000000000000ULL;
+std::map<uint64_t, std::shared_ptr<PoolWork>> g_poolWorks;
+std::map<uint64_t, std::shared_ptr<PoolTimer>> g_poolTimers;
+std::map<uint64_t, std::shared_ptr<TimerQueueTimer>> g_timerQueueTimers;
+std::map<uint64_t, std::shared_ptr<PoolWait>> g_poolWaits;
+std::set<uint64_t> g_timerQueues;
+
+uint64_t allocPoolObjectId() {
+    const uint64_t id = g_nextPoolObjectId;
+    g_nextPoolObjectId += 8ULL;
+    return id;
+}
+
+// ---- pool workers ----
+struct PoolTask {
+    uint64_t callback = 0;
+    uint64_t args[4] = {};
+    std::shared_ptr<PoolCompletion> completion;
+    std::shared_ptr<PoolWork> work;  // null for QueueUserWorkItem
+};
+
+std::deque<PoolTask> g_poolTasks;
+std::mutex g_poolTaskMutex;
+std::condition_variable g_poolTaskCv;
+std::vector<std::thread> g_poolThreads;
+bool g_poolStopping = false;
+
+void poolWorkerLoop() {
+    GuestWorker worker;
+    const bool ready = worker.begin();
+    if (!ready)
+        std::fprintf(stderr,
+                     "ROTTR: thread pool worker could not build a guest "
+                     "stack; callbacks on it will not run\n");
+    for (;;) {
+        PoolTask task;
+        {
+            std::unique_lock<std::mutex> lock(g_poolTaskMutex);
+            g_poolTaskCv.wait(lock, [] {
+                return g_poolStopping || !g_poolTasks.empty();
+            });
+            if (g_poolTasks.empty() && g_poolStopping) break;
+            if (g_poolTasks.empty()) continue;
+            task = std::move(g_poolTasks.front());
+            g_poolTasks.pop_front();
+        }
+        bool canceled = false;
+        if (task.work) {
+            std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+            canceled = task.work->canceled;
+        }
+        if (!canceled && ready && task.callback != 0)
+            worker.invoke(task.callback, task.args[0], task.args[1],
+                          task.args[2], task.args[3]);
+        if (task.completion) task.completion->done();
+    }
+    worker.end();
+}
+
+void ensurePoolStarted() {
+    std::vector<std::thread> starting;
+    {
+        std::lock_guard<std::mutex> lock(g_poolTaskMutex);
+        if (!g_poolThreads.empty()) return;
+        g_poolStopping = false;
+        unsigned hardware = std::thread::hardware_concurrency();
+        const size_t count = hardware == 0
+                ? 2
+                : std::min<size_t>(4, std::max<size_t>(2, hardware));
+        for (size_t i = 0; i < count; ++i) starting.emplace_back(poolWorkerLoop);
+        g_poolThreads.swap(starting);
+    }
+    // Joinable, but these were started above; `starting` is now empty.
+}
+
+void submitPoolTask(const std::shared_ptr<PoolCompletion>& completion,
+                    uint64_t callback, uint64_t a1, uint64_t a2, uint64_t a3,
+                    uint64_t a4, const std::shared_ptr<PoolWork>& work) {
+    if (completion) completion->add();
+    ensurePoolStarted();
+    {
+        std::lock_guard<std::mutex> lock(g_poolTaskMutex);
+        PoolTask task;
+        task.callback = callback;
+        task.args[0] = a1;
+        task.args[1] = a2;
+        task.args[2] = a3;
+        task.args[3] = a4;
+        task.completion = completion;
+        task.work = work;
+        g_poolTasks.push_back(std::move(task));
+    }
+    g_poolTaskCv.notify_one();
+}
+
+// ---- one scheduler thread drives every timer ----
+struct ScheduledJob {
+    uint64_t generation = 0;
+    std::shared_ptr<PoolTimer> timer;
+    std::shared_ptr<TimerQueueTimer> queueTimer;
+};
+
+std::multimap<std::chrono::steady_clock::time_point, ScheduledJob>
+        g_scheduledJobs;
+std::mutex g_schedulerMutex;
+std::condition_variable g_schedulerCv;
+std::thread g_schedulerThread;
+bool g_schedulerStopping = false;
+
+// FILETIME-style due value: negative = relative, positive = absolute UTC in
+// 100 ns units since 1601-01-01.
+std::chrono::steady_clock::time_point dueFromFileTime(int64_t value) {
+    const auto now = std::chrono::steady_clock::now();
+    if (value <= 0) {
+        const uint64_t nanoseconds = static_cast<uint64_t>(-value) * 100ULL;
+        return now + std::chrono::nanoseconds(nanoseconds);
+    }
+    constexpr int64_t kUnixEpochFileTime = 116444736000000000LL;
+    if (value <= kUnixEpochFileTime) return now;
+    const int64_t unixNanoseconds = (value - kUnixEpochFileTime) * 100LL;
+    const auto wall = std::chrono::system_clock::now().time_since_epoch();
+    const int64_t nowNanoseconds =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(wall).count();
+    if (unixNanoseconds <= nowNanoseconds) return now;
+    return now + std::chrono::nanoseconds(unixNanoseconds - nowNanoseconds);
+}
+
+void scheduleJob(std::chrono::steady_clock::time_point due,
+                 const ScheduledJob& job) {
+    {
+        std::lock_guard<std::mutex> lock(g_schedulerMutex);
+        g_scheduledJobs.emplace(due, job);
+        if (!g_schedulerThread.joinable() || g_schedulerStopping) {
+            g_schedulerStopping = false;
+            if (g_schedulerThread.joinable()) {
+                // A previous shutdown joined it; nothing to do here.
+            }
+            g_schedulerThread = std::thread([] {
+                for (;;) {
+                    ScheduledJob job;
+                    {
+                        std::unique_lock<std::mutex> lock(g_schedulerMutex);
+                        while (!g_schedulerStopping && g_scheduledJobs.empty())
+                            g_schedulerCv.wait(lock);
+                        if (g_scheduledJobs.empty()) {
+                            if (g_schedulerStopping) return;
+                            continue;
+                        }
+                        auto first = g_scheduledJobs.begin();
+                        if (!g_schedulerStopping && first->first > std::chrono::steady_clock::now()) {
+                            g_schedulerCv.wait_until(lock, first->first);
+                        }
+                        if (g_schedulerStopping) return;
+                        first = g_scheduledJobs.begin();
+                        if (first == g_scheduledJobs.end()) continue;
+                        if (first->first > std::chrono::steady_clock::now()) continue;
+                        job = first->second;
+                        g_scheduledJobs.erase(first);
+                    }
+                    if (job.timer) {
+                        std::shared_ptr<PoolTimer> timer = job.timer;
+                        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+                        if (timer->generation != job.generation) continue;
+                        submitPoolTask(timer->completion, timer->callback, 0,
+                                       timer->context, 0, 0, nullptr);
+                        if (timer->periodMs != 0 && timer->generation == job.generation) {
+                            ScheduledJob next = job;
+                            scheduleJob(std::chrono::steady_clock::now() +
+                                                std::chrono::milliseconds(timer->periodMs),
+                                        next);
+                        }
+                    } else if (job.queueTimer) {
+                        std::shared_ptr<TimerQueueTimer> timer = job.queueTimer;
+                        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+                        if (timer->deleted || timer->generation != job.generation)
+                            continue;
+                        submitPoolTask(timer->completion, timer->callback,
+                                       timer->parameter, 0, 0, 0, nullptr);
+                        if (timer->periodMs != 0 &&
+                            !timer->deleted && timer->generation == job.generation) {
+                            ScheduledJob next = job;
+                            scheduleJob(std::chrono::steady_clock::now() +
+                                                std::chrono::milliseconds(timer->periodMs),
+                                        next);
+                        }
+                    }
+                }
+            });
+        }
+    }
+    g_schedulerCv.notify_all();
+}
+
+// ---- wait monitors ----
+void poolWaitMonitor(std::shared_ptr<PoolWait> wait) {
+    for (;;) {
+        uint64_t handle = 0;
+        uint64_t timeoutMs = 0xffffffffULL;
+        uint64_t generation = 0;
+        bool repeat = false;
+        bool registerWait = false;
+        std::chrono::steady_clock::time_point armedAt{};
+        {
+            std::lock_guard<std::mutex> lock(wait->mutex);
+            if (wait->stop) return;
+            handle = wait->handle;
+            timeoutMs = wait->timeoutMs;
+            generation = wait->generation;
+            repeat = wait->repeat;
+            registerWait = wait->registerWait;
+            armedAt = wait->armedAt;
+        }
+        if (handle == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        // Poll in slices so a pending unregister is noticed promptly.
+        const uint64_t waitResult = waitForSingleObjectInternal(handle, 20, 0);
+        const bool signaled = waitResult == 0;
+        bool timedOut = false;
+        if (!signaled && timeoutMs != 0xffffffffULL) {
+            timedOut = std::chrono::steady_clock::now() - armedAt >=
+                       std::chrono::milliseconds(timeoutMs);
+        }
+        if (!signaled && !timedOut) continue;
+        {
+            std::lock_guard<std::mutex> lock(wait->mutex);
+            if (wait->stop || wait->generation != generation) continue;
+            if (!repeat) {
+                wait->handle = 0;  // one shot until the guest arms it again
+            } else if (timedOut) {
+                wait->armedAt = std::chrono::steady_clock::now();
+            }
+        }
+        if (registerWait) {
+            // WaitOrTimerCallback(Context, TimerOrWaitFired)
+            submitPoolTask(wait->completion, wait->callback, wait->context,
+                           signaled ? 0ULL : 1ULL, 0, 0, nullptr);
+        } else {
+            // PTP_WAIT_CALLBACK(Instance, Context, PTP_WAIT, TP_WAIT_RESULT)
+            submitPoolTask(wait->completion, wait->callback, 0, wait->context,
+                           wait->id, signaled ? 0ULL : 1ULL, nullptr);
+        }
+    }
+}
+
+// ---- threadpool work ----
+uint64_t poolCreateWork(uint64_t callback, uint64_t context) {
+    if (callback == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto work = std::make_shared<PoolWork>();
+    work->callback = callback;
+    work->context = context;
+    std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+    const uint64_t id = allocPoolObjectId();
+    g_poolWorks.emplace(id, std::move(work));
+    return id;
+}
+
+std::shared_ptr<PoolWork> findPoolWork(uint64_t id) {
+    std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+    const auto it = g_poolWorks.find(id);
+    return it == g_poolWorks.end() ? nullptr : it->second;
+}
+
+uint64_t poolSubmitWork(uint64_t id) {
+    std::shared_ptr<PoolWork> work = findPoolWork(id);
+    if (!work) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        work->canceled = false;
+    }
+    submitPoolTask(work->completion, work->callback, 0, work->context, id, 0,
+                   work);
+    return 1;
+}
+
+uint64_t poolWaitWorkCallbacks(uint64_t id, uint64_t cancel) {
+    std::shared_ptr<PoolWork> work = findPoolWork(id);
+    if (!work) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (cancel) {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        work->canceled = true;
+    }
+    work->completion->waitIdle();
+    return 1;
+}
+
+uint64_t poolCloseWork(uint64_t id) {
+    std::shared_ptr<PoolWork> work;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolWorks.find(id);
+        if (it == g_poolWorks.end()) return 0;
+        work = it->second;
+        g_poolWorks.erase(it);
+        work->canceled = true;
+    }
+    work->completion->waitIdle();
+    return 1;
+}
+
+// ---- threadpool timers ----
+uint64_t poolCreateTimer(uint64_t callback, uint64_t context) {
+    if (callback == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto timer = std::make_shared<PoolTimer>();
+    timer->callback = callback;
+    timer->context = context;
+    std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+    const uint64_t id = allocPoolObjectId();
+    g_poolTimers.emplace(id, std::move(timer));
+    return id;
+}
+
+uint64_t poolSetTimer(uint64_t id, uint64_t duePtr, uint64_t period,
+                      uint64_t) {
+    std::shared_ptr<PoolTimer> timer;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolTimers.find(id);
+        if (it == g_poolTimers.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        timer = it->second;
+        generation = ++timer->generation;
+        timer->periodMs = period;
+    }
+    if (duePtr == 0) return 1;  // cancel without arming again
+    const int64_t due = *reinterpret_cast<const int64_t*>(duePtr);
+    ScheduledJob job;
+    job.generation = generation;
+    job.timer = timer;
+    scheduleJob(dueFromFileTime(due), job);
+    return 1;
+}
+
+uint64_t poolWaitTimerCallbacks(uint64_t id, uint64_t cancel) {
+    std::shared_ptr<PoolTimer> timer;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolTimers.find(id);
+        if (it == g_poolTimers.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        timer = it->second;
+        if (cancel) ++timer->generation;
+    }
+    timer->completion->waitIdle();
+    return 1;
+}
+
+uint64_t poolCloseTimer(uint64_t id) {
+    std::shared_ptr<PoolTimer> timer;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolTimers.find(id);
+        if (it == g_poolTimers.end()) return 0;
+        timer = it->second;
+        g_poolTimers.erase(it);
+        ++timer->generation;
+    }
+    timer->completion->waitIdle();
+    return 1;
+}
+
+// ---- threadpool waits ----
+uint64_t poolCreateWait(uint64_t callback, uint64_t context) {
+    if (callback == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto wait = std::make_shared<PoolWait>();
+    wait->callback = callback;
+    wait->context = context;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        wait->id = allocPoolObjectId();
+        g_poolWaits.emplace(wait->id, wait);
+    }
+    wait->monitor = std::thread(poolWaitMonitor, wait);
+    return wait->id;
+}
+
+uint64_t poolSetWait(uint64_t id, uint64_t handle, uint64_t timeoutPtr) {
+    std::shared_ptr<PoolWait> wait;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolWaits.find(id);
+        if (it == g_poolWaits.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        wait = it->second;
+    }
+    uint64_t timeoutMs = 0xffffffffULL;
+    if (timeoutPtr != 0) {
+        const int64_t value = *reinterpret_cast<const int64_t*>(timeoutPtr);
+        if (value < 0) {
+            timeoutMs = static_cast<uint64_t>(-value) / 10000ULL;
+        } else {
+            const auto delta = dueFromFileTime(value) -
+                               std::chrono::steady_clock::now();
+            timeoutMs = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(delta)
+                            .count());
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(wait->mutex);
+        wait->handle = handle;
+        wait->timeoutMs = timeoutMs;
+        wait->armedAt = std::chrono::steady_clock::now();
+        ++wait->generation;
+    }
+    return 1;
+}
+
+uint64_t poolWaitWaitCallbacks(uint64_t id, uint64_t cancel) {
+    std::shared_ptr<PoolWait> wait;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolWaits.find(id);
+        if (it == g_poolWaits.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        wait = it->second;
+    }
+    if (cancel) {
+        std::lock_guard<std::mutex> lock(wait->mutex);
+        wait->handle = 0;
+        ++wait->generation;
+    }
+    wait->completion->waitIdle();
+    return 1;
+}
+
+uint64_t poolCloseWait(uint64_t id) {
+    std::shared_ptr<PoolWait> wait;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolWaits.find(id);
+        if (it == g_poolWaits.end()) return 0;
+        wait = it->second;
+        g_poolWaits.erase(it);
+    }
+    {
+        std::lock_guard<std::mutex> lock(wait->mutex);
+        wait->stop = true;
+        wait->handle = 0;
+    }
+    if (wait->monitor.joinable() &&
+        wait->monitor.get_id() != std::this_thread::get_id())
+        wait->monitor.join();
+    wait->completion->waitIdle();
+    return 1;
+}
+
+// ---- thread waiting on a kernel object (RegisterWaitForSingleObject) ----
+uint64_t poolRegisterWait(uint64_t newWaitPtr, uint64_t handle,
+                          uint64_t callback, uint64_t context, uint64_t timeout,
+                          uint64_t flags) {
+    constexpr uint64_t kWtExecuteOnlyOnce = 0x8;
+    if (callback == 0 || handle == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto wait = std::make_shared<PoolWait>();
+    wait->callback = callback;
+    wait->context = context;
+    wait->registerWait = true;
+    wait->repeat = (flags & kWtExecuteOnlyOnce) == 0;
+    wait->handle = handle;
+    wait->timeoutMs = timeout;
+    wait->armedAt = std::chrono::steady_clock::now();
+    wait->generation = 1;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        wait->id = allocPoolObjectId();
+        g_poolWaits.emplace(wait->id, wait);
+    }
+    wait->monitor = std::thread(poolWaitMonitor, wait);
+    if (newWaitPtr != 0)
+        *reinterpret_cast<uint64_t*>(newWaitPtr) = wait->id;
+    return 1;
+}
+
+uint64_t poolUnregisterWait(uint64_t id, uint64_t completionEvent,
+                            bool signalEvent) {
+    std::shared_ptr<PoolWait> wait;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_poolWaits.find(id);
+        if (it == g_poolWaits.end()) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        wait = it->second;
+        g_poolWaits.erase(it);
+    }
+    {
+        std::lock_guard<std::mutex> lock(wait->mutex);
+        wait->stop = true;
+        wait->handle = 0;
+    }
+    if (wait->monitor.joinable() &&
+        wait->monitor.get_id() != std::this_thread::get_id())
+        wait->monitor.join();
+    wait->completion->waitIdle();
+    if (signalEvent && completionEvent != 0 &&
+        completionEvent != 0xffffffffffffffffULL)
+        host_SetEvent(completionEvent, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- timer queues ----
+uint64_t poolCreateTimerQueue() {
+    std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+    const uint64_t id = allocPoolObjectId();
+    g_timerQueues.insert(id);
+    return id;
+}
+
+uint64_t poolCreateTimerQueueTimer(uint64_t newTimerPtr, uint64_t queue,
+                                   uint64_t callback, uint64_t parameter,
+                                   uint64_t dueMs, uint64_t periodMs,
+                                   uint64_t) {
+    if (callback == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto timer = std::make_shared<TimerQueueTimer>();
+    timer->queue = queue;
+    timer->callback = callback;
+    timer->parameter = parameter;
+    timer->periodMs = periodMs;
+    timer->generation = 1;
+    uint64_t id = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        if (g_timerQueues.count(queue) == 0) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        id = allocPoolObjectId();
+        g_timerQueueTimers.emplace(id, timer);
+    }
+    if (newTimerPtr != 0)
+        *reinterpret_cast<uint64_t*>(newTimerPtr) = id;
+    ScheduledJob job;
+    job.generation = 1;
+    job.queueTimer = timer;
+    scheduleJob(std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(dueMs),
+                job);
+    return 1;
+}
+
+uint64_t poolChangeTimerQueueTimer(uint64_t queue, uint64_t id,
+                                   uint64_t dueMs, uint64_t periodMs) {
+    std::shared_ptr<TimerQueueTimer> timer;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_timerQueueTimers.find(id);
+        if (it == g_timerQueueTimers.end() || it->second->queue != queue) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        timer = it->second;
+        generation = ++timer->generation;
+        timer->periodMs = periodMs;
+    }
+    ScheduledJob job;
+    job.generation = generation;
+    job.queueTimer = timer;
+    scheduleJob(std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(dueMs),
+                job);
+    return 1;
+}
+
+uint64_t poolDeleteTimerQueueTimer(uint64_t queue, uint64_t id,
+                                   uint64_t completionEvent) {
+    std::shared_ptr<TimerQueueTimer> timer;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        const auto it = g_timerQueueTimers.find(id);
+        if (it == g_timerQueueTimers.end() || it->second->queue != queue) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        timer = it->second;
+        g_timerQueueTimers.erase(it);
+        timer->deleted = true;
+        ++timer->generation;
+    }
+    if (completionEvent == 0xffffffffffffffffULL) return 1;
+    if (completionEvent == 0) {
+        timer->completion->waitIdle();
+        return 1;
+    }
+    // A real completion event means "do not block"; the documented answer is
+    // FALSE with ERROR_IO_PENDING, and the event is signaled when idle.
+    std::thread([timer, completionEvent] {
+        timer->completion->waitIdle();
+        host_SetEvent(completionEvent, 0, 0, 0, 0, 0, 0, 0);
+    }).detach();
+    host_SetLastError(997, 0, 0, 0, 0, 0, 0, 0);  // ERROR_IO_PENDING
+    return 0;
+}
+
+uint64_t poolDeleteTimerQueue(uint64_t queue, uint64_t completionEvent) {
+    std::vector<std::shared_ptr<TimerQueueTimer>> timers;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        if (g_timerQueues.erase(queue) == 0) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        for (auto it = g_timerQueueTimers.begin();
+             it != g_timerQueueTimers.end();) {
+            if (it->second->queue == queue) {
+                it->second->deleted = true;
+                ++it->second->generation;
+                timers.push_back(it->second);
+                it = g_timerQueueTimers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (completionEvent == 0xffffffffffffffffULL) return 1;
+    for (const auto& timer : timers) timer->completion->waitIdle();
+    if (completionEvent != 0)
+        host_SetEvent(completionEvent, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+// ---- QueueUserWorkItem ----
+uint64_t poolQueueUserWorkItem(uint64_t function, uint64_t context,
+                               uint64_t flags) {
+    constexpr uint64_t kKnownFlags = 0x1 | 0x80 | 0x10 | 0x100;
+    if (function == 0 || (flags & ~kKnownFlags) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    submitPoolTask(nullptr, function, context, 0, 0, 0, nullptr);
+    return 1;
+}
+
+// Stops every pool object, monitor, timer and worker. Safe to call twice.
+bool shutdownGuestThreadPools() {
+    std::vector<std::shared_ptr<PoolWait>> waits;
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        for (const auto& entry : g_poolWaits) waits.push_back(entry.second);
+    }
+    for (const auto& wait : waits) {
+        std::lock_guard<std::mutex> lock(wait->mutex);
+        wait->stop = true;
+        wait->handle = 0;
+    }
+    for (const auto& wait : waits) {
+        if (wait->monitor.joinable() &&
+            wait->monitor.get_id() != std::this_thread::get_id())
+            wait->monitor.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_poolObjectsMutex);
+        g_poolWaits.clear();
+        g_poolWorks.clear();
+        g_poolTimers.clear();
+        g_timerQueueTimers.clear();
+        g_timerQueues.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_schedulerMutex);
+        g_schedulerStopping = true;
+        g_scheduledJobs.clear();
+    }
+    g_schedulerCv.notify_all();
+    if (g_schedulerThread.joinable() &&
+        g_schedulerThread.get_id() != std::this_thread::get_id())
+        g_schedulerThread.join();
+    {
+        std::lock_guard<std::mutex> lock(g_poolTaskMutex);
+        g_poolStopping = true;
+    }
+    g_poolTaskCv.notify_all();
+    for (auto& thread : g_poolThreads) {
+        if (thread.joinable() && thread.get_id() != std::this_thread::get_id())
+            thread.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_poolTaskMutex);
+        g_poolThreads.clear();
+        g_poolTasks.clear();
+    }
+    return true;
+}
+
 extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!AllocConsole\\n"); return 0;
 }
@@ -8441,17 +9437,17 @@ extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_CallNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CallNamedPipeA\\n"); return 0;
 }
-extern "C" uint64_t host_ChangeTimerQueueTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ChangeTimerQueueTimer\\n"); return 0;
+extern "C" uint64_t host_ChangeTimerQueueTimer(uint64_t q, uint64_t t, uint64_t due, uint64_t period, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolChangeTimerQueueTimer(q, t, due, period);
 }
-extern "C" uint64_t host_CloseThreadpoolTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CloseThreadpoolTimer\\n"); return 0;
+extern "C" uint64_t host_CloseThreadpoolTimer(uint64_t t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCloseTimer(t);
 }
-extern "C" uint64_t host_CloseThreadpoolWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CloseThreadpoolWait\\n"); return 0;
+extern "C" uint64_t host_CloseThreadpoolWait(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCloseWait(w);
 }
-extern "C" uint64_t host_CloseThreadpoolWork(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CloseThreadpoolWork\\n"); return 0;
+extern "C" uint64_t host_CloseThreadpoolWork(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCloseWork(w);
 }
 extern "C" uint64_t host_CompareFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CompareFileTime\\n"); return 0;
@@ -8468,47 +9464,90 @@ extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_CreateHardLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateHardLinkW\\n"); return 0;
 }
-extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return host_CreateMutexA(sa, initialOwner, 0, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)sa;
+    return createMutexHandle(initialOwner,
+                             objectNameKey(readWideObjectName(name)));
 }
-extern "C" uint64_t host_CreateMutexExW(uint64_t sa, uint64_t name, uint64_t initialOwner, uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)name; (void)flags;
-    return host_CreateMutexA(sa, initialOwner, 0, 0, 0, 0, 0, 0);
+// CreateMutexExW(sa, name, flags, desiredAccess): CREATE_MUTEX_INITIAL_OWNER
+// is flag bit 0, not a plain boolean.
+extern "C" uint64_t host_CreateMutexExW(uint64_t sa, uint64_t name, uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)sa;
+    constexpr uint64_t kCreateMutexInitialOwner = 0x1;
+    return createMutexHandle((flags & kCreateMutexInitialOwner) ? 1 : 0,
+                             objectNameKey(readWideObjectName(name)));
 }
+// OpenMutexW only opens an existing named mutex; a missing name must fail
+// with ERROR_FILE_NOT_FOUND instead of inventing a new object.
 extern "C" uint64_t host_OpenMutexW(uint64_t desiredAccess, uint64_t inheritHandle, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)desiredAccess; (void)inheritHandle; (void)name;
-    return host_CreateMutexA(0, 0, 0, 0, 0, 0, 0, 0);
+    (void)desiredAccess; (void)inheritHandle;
+    const std::string key = objectNameKey(readWideObjectName(name));
+    std::lock_guard<std::mutex> lock(g_mutexesMutex);
+    auto it = key.empty() ? g_namedMutexes.end() : g_namedMutexes.find(key);
+    if (it != g_namedMutexes.end()) {
+        if (std::shared_ptr<MutexEntry> existing = it->second.lock()) {
+            const uint64_t h = allocHandle(3);
+            g_mutexes.emplace(h, existing);
+            return h;
+        }
+        g_namedMutexes.erase(it);
+    }
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
 }
-extern "C" uint64_t host_CreateSemaphoreW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return host_CreateSemaphoreA(sa, initialCount, maxCount, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_CreateSemaphoreW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)sa;
+    return createSemaphoreHandle(initialCount, maxCount,
+                                 objectNameKey(readWideObjectName(name)));
 }
-extern "C" uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t, uint64_t flags, uint64_t, uint64_t, uint64_t) {
-    (void)flags;
-    return host_CreateSemaphoreA(sa, initialCount, maxCount, 0, 0, 0, 0, 0);
+// CreateSemaphoreExW rejects reserved flags other than 0.
+extern "C" uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t name, uint64_t flags, uint64_t, uint64_t, uint64_t) {
+    (void)sa;
+    if (flags != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    return createSemaphoreHandle(initialCount, maxCount,
+                                 objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_CreateSymbolicLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateSymbolicLinkW\\n"); return 0;
 }
-extern "C" uint64_t host_CreateThreadpoolTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateThreadpoolTimer\\n"); return 0;
+extern "C" uint64_t host_CreateThreadpoolTimer(uint64_t cb, uint64_t ctx, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCreateTimer(cb, ctx);
 }
-extern "C" uint64_t host_CreateThreadpoolWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateThreadpoolWait\\n"); return 0;
+extern "C" uint64_t host_CreateThreadpoolWait(uint64_t cb, uint64_t ctx, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCreateWait(cb, ctx);
 }
-extern "C" uint64_t host_CreateThreadpoolWork(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateThreadpoolWork\\n"); return 0;
+extern "C" uint64_t host_CreateThreadpoolWork(uint64_t cb, uint64_t ctx, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolCreateWork(cb, ctx);
 }
 extern "C" uint64_t host_CreateTimerQueue(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateTimerQueue\\n"); return 0;
+    return poolCreateTimerQueue();
 }
-extern "C" uint64_t host_CreateTimerQueueTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateTimerQueueTimer\\n"); return 0;
+extern "C" uint64_t host_CreateTimerQueueTimer(uint64_t phNew, uint64_t queue, uint64_t cb, uint64_t param, uint64_t due, uint64_t period, uint64_t flags, uint64_t) {
+    return poolCreateTimerQueueTimer(phNew, queue, cb, param, due, period, flags);
 }
 extern "C" uint64_t host_CreateToolhelp32Snapshot(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateToolhelp32Snapshot\\n"); return 0;
 }
-extern "C" uint64_t host_CreateWaitableTimerA(uint64_t attributes, uint64_t manualReset, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)attributes; (void)name;
+// Shared by CreateWaitableTimerA/W and CreateWaitableTimerExW. A named timer
+// that already exists yields another handle to the same object.
+static uint64_t createWaitableTimerHandle(uint64_t manualReset,
+                                          const std::string& key) {
+    if (!key.empty()) {
+        std::lock_guard<std::mutex> lock(g_timersMutex);
+        auto it = g_namedTimers.find(key);
+        if (it != g_namedTimers.end()) {
+            if (std::shared_ptr<TimerEntry> existing = it->second.lock()) {
+                const uint64_t h = allocHandle(8);
+                g_timers.emplace(h, existing);
+                host_SetLastError(183, 0, 0, 0, 0, 0, 0, 0);
+                return h;
+            }
+            g_namedTimers.erase(it);
+        }
+    }
     auto entry = std::make_shared<TimerEntry>();
     pthread_mutexattr_t ma;
     pthread_mutexattr_init(&ma);
@@ -8518,31 +9557,68 @@ extern "C" uint64_t host_CreateWaitableTimerA(uint64_t attributes, uint64_t manu
     pthread_cond_init(&entry->cond, nullptr);
     entry->condInitialized = true;
     entry->manualReset = manualReset != 0;
-    const uint64_t h = allocHandle(5);
+    // Type 8 is distinct from the thread handles allocated as type 5, so
+    // CloseHandle can tell the two tables apart.
+    const uint64_t h = allocHandle(8);
     std::lock_guard<std::mutex> lock(g_timersMutex);
     g_timers.emplace(h, entry);
+    if (!key.empty()) g_namedTimers[key] = entry;
     return h;
 }
-extern "C" uint64_t host_CreateWaitableTimerW(uint64_t a, uint64_t manualReset, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return host_CreateWaitableTimerA(a, manualReset, 0, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_CreateWaitableTimerA(uint64_t attributes, uint64_t manualReset, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)attributes;
+    return createWaitableTimerHandle(manualReset,
+                                     objectNameKey(readNarrowObjectName(name)));
 }
-extern "C" uint64_t host_CreateWaitableTimerExW(uint64_t a, uint64_t name, uint64_t flags, uint64_t access, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)name; (void)flags; (void)access;
-    uint64_t manualReset = (flags & 0x2) ? 1 : 0; // CREATE_WAITABLE_TIMER_MANUAL_RESET
-    return host_CreateWaitableTimerA(a, manualReset, 0, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_CreateWaitableTimerW(uint64_t attributes, uint64_t manualReset, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)attributes;
+    return createWaitableTimerHandle(manualReset,
+                                     objectNameKey(readWideObjectName(name)));
+}
+extern "C" uint64_t host_CreateWaitableTimerExW(uint64_t attributes, uint64_t name, uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)attributes;
+    // CREATE_WAITABLE_TIMER_MANUAL_RESET is bit 0; bit 1 is the
+    // high-resolution hint, which needs no separate state here.
+    constexpr uint64_t kCreateWaitableTimerManualReset = 0x1;
+    constexpr uint64_t kCreateWaitableTimerHighResolution = 0x2;
+    if (flags & ~(kCreateWaitableTimerManualReset |
+                  kCreateWaitableTimerHighResolution)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    return createWaitableTimerHandle(
+            (flags & kCreateWaitableTimerManualReset) ? 1 : 0,
+            objectNameKey(readWideObjectName(name)));
+}
+// OpenWaitableTimerA/W only open an existing named timer; a missing name fails
+// with ERROR_FILE_NOT_FOUND instead of inventing a new timer.
+static uint64_t openWaitableTimer(const std::string& key) {
+    std::lock_guard<std::mutex> lock(g_timersMutex);
+    auto it = key.empty() ? g_namedTimers.end() : g_namedTimers.find(key);
+    if (it != g_namedTimers.end()) {
+        if (std::shared_ptr<TimerEntry> existing = it->second.lock()) {
+            const uint64_t h = allocHandle(8);
+            g_timers.emplace(h, existing);
+            return h;
+        }
+        g_namedTimers.erase(it);
+    }
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
 }
 extern "C" uint64_t host_OpenWaitableTimerA(uint64_t desiredAccess, uint64_t inheritHandle, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)desiredAccess; (void)inheritHandle; (void)name;
-    return host_CreateWaitableTimerA(0, 0, 0, 0, 0, 0, 0, 0);
+    (void)desiredAccess; (void)inheritHandle;
+    return openWaitableTimer(objectNameKey(readNarrowObjectName(name)));
 }
-extern "C" uint64_t host_OpenWaitableTimerW(uint64_t a, uint64_t b, uint64_t c, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return host_OpenWaitableTimerA(a, b, c, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_OpenWaitableTimerW(uint64_t desiredAccess, uint64_t inheritHandle, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)desiredAccess; (void)inheritHandle;
+    return openWaitableTimer(objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!DebugBreak\\n"); return 0;
 }
-extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!DeleteTimerQueueTimer\\n"); return 0;
+extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolDeleteTimerQueueTimer(queue, t, event);
 }
 extern "C" uint64_t host_ExpandEnvironmentStringsA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!ExpandEnvironmentStringsA\\n"); return 0;
@@ -8613,22 +9689,104 @@ extern "C" uint64_t host_GlobalLock(uint64_t, uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_GlobalUnlock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!GlobalUnlock\\n"); return 0;
 }
-extern "C" uint64_t host_InitOnceBeginInitialize(uint64_t ptr, uint64_t, uint64_t, uint64_t,
-                                               uint64_t pending, uint64_t, uint64_t, uint64_t) {
-    if (!ptr) return 0;
-    volatile uint32_t* p = reinterpret_cast<volatile uint32_t*>(ptr);
-    if (*p & 1u) {
-        if (pending) *reinterpret_cast<void**>(pending) = nullptr;
+// InitOnceBeginInitialize(pInitOnce, flags, pfPending, lpContext). pfPending is
+// a BOOL (4 bytes) and lpContext receives the pointer stored by
+// InitOnceComplete. Exactly one caller receives fPending = TRUE; the others
+// wait for it to complete, as on Windows.
+extern "C" uint64_t host_InitOnceBeginInitialize(uint64_t ptr, uint64_t flags,
+                                               uint64_t pendingPtr,
+                                               uint64_t contextPtr,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t) {
+    constexpr uint64_t kInitOnceCheckOnly = 0x2;
+    constexpr uint64_t kInitOnceAsync = 0x4;
+    if (ptr == 0 || (flags & ~(kInitOnceCheckOnly | kInitOnceAsync))) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return 0;
     }
-    if (pending) *reinterpret_cast<void**>(pending) = reinterpret_cast<void*>(ptr);
+    std::shared_ptr<InitOnceEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_initOnceMutex);
+        auto& e = g_initOnce[ptr];
+        if (!e) e = std::make_shared<InitOnceEntry>();
+        entry = e;
+    }
+    const auto writeContext = [contextPtr](uint64_t context) {
+        if (contextPtr != 0)
+            *reinterpret_cast<uint64_t*>(contextPtr) = context;
+    };
+    const auto writePending = [pendingPtr](uint32_t pending) {
+        if (pendingPtr != 0)
+            *reinterpret_cast<uint32_t*>(pendingPtr) = pending;
+    };
+    if (flags & kInitOnceCheckOnly) {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (entry->state != 2) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        writeContext(entry->context);
+        return 1;
+    }
+    if (flags & kInitOnceAsync) {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (entry->state == 2) {
+            writePending(0);
+            writeContext(entry->context);
+            return 1;
+        }
+        entry->state = 1;  // in progress until InitOnceComplete
+        writePending(1);
+        return 1;
+    }
+    {
+        std::unique_lock<std::mutex> lock(entry->mutex);
+        if (entry->state == 2) {
+            writePending(0);
+            writeContext(entry->context);
+            return 1;
+        }
+        if (entry->state == 1) {
+            entry->cv.wait(lock, [&] { return entry->state == 2; });
+            writePending(0);
+            writeContext(entry->context);
+            return 1;
+        }
+        entry->state = 1;  // this caller runs the initialization
+    }
+    writePending(1);
     return 1;
 }
-extern "C" uint64_t host_InitOnceComplete(uint64_t ptr, uint64_t, uint64_t, uint64_t,
-                                         uint64_t, uint64_t, uint64_t, uint64_t) {
-    if (!ptr) return 0;
-    volatile uint32_t* p = reinterpret_cast<volatile uint32_t*>(ptr);
-    *p |= 1u;
+// InitOnceComplete(pInitOnce, flags, lpContext): records the context later
+// callers receive. flags is reserved and must be 0.
+extern "C" uint64_t host_InitOnceComplete(uint64_t ptr, uint64_t flags,
+                                         uint64_t context, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (ptr == 0 || flags != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    std::shared_ptr<InitOnceEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_initOnceMutex);
+        auto it = g_initOnce.find(ptr);
+        if (it == g_initOnce.end()) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry = it->second;
+    }
+    {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (entry->state != 1) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        entry->context = context;
+        entry->state = 2;
+        entry->cv.notify_all();
+    }
     return 1;
 }
 extern "C" uint64_t host_InitializeCriticalSectionEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -8670,8 +9828,8 @@ extern "C" uint64_t host_ReOpenFile(uint64_t, uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!ReadConsoleInputA\\n"); return 0;
 }
-extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!RegisterWaitForSingleObject\\n"); return 0;
+extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
+    return poolRegisterWait(phNew, handle, cb, ctx, timeout, flags);
 }
 extern "C" uint64_t host_SearchPathW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SearchPathW\\n"); return 0;
@@ -8703,11 +9861,11 @@ extern "C" uint64_t host_SetPriorityClass(uint64_t, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_SetThreadErrorMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SetThreadErrorMode\\n"); return 0;
 }
-extern "C" uint64_t host_SetThreadpoolTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadpoolTimer\\n"); return 0;
+extern "C" uint64_t host_SetThreadpoolTimer(uint64_t t, uint64_t duePtr, uint64_t period, uint64_t window, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolSetTimer(t, duePtr, period, window);
 }
-extern "C" uint64_t host_SetThreadpoolWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadpoolWait\\n"); return 0;
+extern "C" uint64_t host_SetThreadpoolWait(uint64_t w, uint64_t handle, uint64_t timeoutPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolSetWait(w, handle, timeoutPtr);
 }
 extern "C" uint64_t host_SetWaitableTimer(uint64_t handle, int64_t dueTime, int64_t period, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     std::shared_ptr<TimerEntry> entry;
@@ -8753,6 +9911,9 @@ extern "C" uint64_t host_SetWaitableTimer(uint64_t handle, int64_t dueTime, int6
             }
         });
         entry->workerRunning = true;
+        // The worker takes this mutex itself; leaving it locked here made every
+        // later wait on the timer block forever.
+        pthread_mutex_unlock(&entry->mutex);
     }
     return 1;
 }
@@ -8775,8 +9936,20 @@ extern "C" uint64_t host_CancelWaitableTimer(uint64_t handle, uint64_t, uint64_t
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
-extern "C" uint64_t host_SignalObjectAndWait(uint64_t hObjectToSignal, uint64_t hObjectToWaitOn, uint64_t dwMilliseconds, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Signal the first object (events/semaphores) then wait on the second.
+extern "C" uint64_t host_SignalObjectAndWait(uint64_t hObjectToSignal, uint64_t hObjectToWaitOn, uint64_t dwMilliseconds, uint64_t alertable, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Signal the first object then wait on the second. Events and semaphores
+    // are signaled directly; a mutex must already be owned by the caller and
+    // is released (one recursion level), as on Windows.
+    {
+        bool signalsMutex = false;
+        {
+            std::lock_guard<std::mutex> lock(g_mutexesMutex);
+            signalsMutex = g_mutexes.count(hObjectToSignal) != 0;
+        }
+        if (signalsMutex &&
+            host_ReleaseMutex(hObjectToSignal, 0, 0, 0, 0, 0, 0, 0) == 0)
+            return 0xffffffffULL;  // WAIT_FAILED
+    }
     {
         std::lock_guard<std::mutex> lock(g_eventsMutex);
         auto it = g_events.find(hObjectToSignal);
@@ -8792,10 +9965,11 @@ extern "C" uint64_t host_SignalObjectAndWait(uint64_t hObjectToSignal, uint64_t 
         auto it = g_semaphores.find(hObjectToSignal);
         if (it != g_semaphores.end()) sem_post(&it->second->sem);
     }
-    return waitForSingleObjectInternal(hObjectToWaitOn, dwMilliseconds, 0);
+    return waitForSingleObjectInternal(hObjectToWaitOn, dwMilliseconds,
+                                       alertable);
 }
-extern "C" uint64_t host_SubmitThreadpoolWork(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SubmitThreadpoolWork\\n"); return 0;
+extern "C" uint64_t host_SubmitThreadpoolWork(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolSubmitWork(w);
 }
 extern "C" uint64_t host_SwitchToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     sched_yield();
@@ -8807,11 +9981,11 @@ extern "C" uint64_t host_TerminateThread(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!TransactNamedPipe\\n"); return 0;
 }
-extern "C" uint64_t host_UnregisterWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!UnregisterWait\\n"); return 0;
+extern "C" uint64_t host_UnregisterWait(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolUnregisterWait(w, 0, false);
 }
-extern "C" uint64_t host_UnregisterWaitEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!UnregisterWaitEx\\n"); return 0;
+extern "C" uint64_t host_UnregisterWaitEx(uint64_t w, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolUnregisterWait(w, event, event != 0xffffffffffffffffULL);
 }
 extern "C" uint64_t host_VerSetConditionMask(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!VerSetConditionMask\\n"); return 0;
@@ -8819,8 +9993,20 @@ extern "C" uint64_t host_VerSetConditionMask(uint64_t, uint64_t, uint64_t, uint6
 extern "C" uint64_t host_VerifyVersionInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!VerifyVersionInfoA\\n"); return 0;
 }
-extern "C" uint64_t host_WaitForThreadpoolTimerCallbacks(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!WaitForThreadpoolTimerCallbacks\\n"); return 0;
+extern "C" uint64_t host_WaitForThreadpoolTimerCallbacks(uint64_t t, uint64_t cancel, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolWaitTimerCallbacks(t, cancel);
+}
+extern "C" uint64_t host_WaitForThreadpoolWorkCallbacks(uint64_t w, uint64_t cancel, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolWaitWorkCallbacks(w, cancel);
+}
+extern "C" uint64_t host_WaitForThreadpoolWaitCallbacks(uint64_t w, uint64_t cancel, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolWaitWaitCallbacks(w, cancel);
+}
+extern "C" uint64_t host_QueueUserWorkItem(uint64_t function, uint64_t context, uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolQueueUserWorkItem(function, context, flags);
+}
+extern "C" uint64_t host_DeleteTimerQueue(uint64_t queue, uint64_t completionEvent, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return poolDeleteTimerQueue(queue, completionEvent);
 }
 extern "C" uint64_t host_WaitNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!WaitNamedPipeA\\n"); return 0;
@@ -9252,6 +10438,10 @@ void registerHostModules() {
         {"TransactNamedPipe", reinterpret_cast<uint64_t>(&host_TransactNamedPipe)},
         {"UnregisterWait", reinterpret_cast<uint64_t>(&host_UnregisterWait)},
         {"UnregisterWaitEx", reinterpret_cast<uint64_t>(&host_UnregisterWaitEx)},
+        {"QueueUserWorkItem", reinterpret_cast<uint64_t>(&host_QueueUserWorkItem)},
+        {"DeleteTimerQueue", reinterpret_cast<uint64_t>(&host_DeleteTimerQueue)},
+        {"WaitForThreadpoolWorkCallbacks", reinterpret_cast<uint64_t>(&host_WaitForThreadpoolWorkCallbacks)},
+        {"WaitForThreadpoolWaitCallbacks", reinterpret_cast<uint64_t>(&host_WaitForThreadpoolWaitCallbacks)},
         {"VerSetConditionMask", reinterpret_cast<uint64_t>(&host_VerSetConditionMask)},
         {"VerifyVersionInfoA", reinterpret_cast<uint64_t>(&host_VerifyVersionInfoA)},
         {"WaitForThreadpoolTimerCallbacks", reinterpret_cast<uint64_t>(&host_WaitForThreadpoolTimerCallbacks)},

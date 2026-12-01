@@ -15,6 +15,8 @@ void setGuestModuleRegistry(PeModuleRegistry* registry);
 PeModuleRegistry* activeGuestModuleRegistry();
 // Joins all outstanding guest-created threads after process shutdown is requested.
 bool joinGuestThreads();
+// Stops the thread pool, timer scheduler and wait monitors (S19). Idempotent.
+bool shutdownGuestThreadPools();
 
 // Records the guest PEB and main-thread TEB addresses so that threads created
 // later can inherit the process environment block (C7: TLS end to end).
