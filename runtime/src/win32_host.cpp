@@ -5744,6 +5744,9 @@ std::mutex g_envBlockMutex;
 std::vector<uint16_t> buildEnvBlockWide() {
     std::vector<uint16_t> block;
     std::lock_guard<std::mutex> lock(g_envBlockMutex);
+    if (g_envBlock.empty()) {
+        g_envBlock["PATH"] = "C:\\Windows\\System32";
+    }
     for (auto& kv : g_envBlock) {
         for (wchar_t c : kv.first) block.push_back(static_cast<uint16_t>(c));
         block.push_back('=');
@@ -7227,6 +7230,9 @@ int handlePosixFd(HandleEntry& entry) {
 std::string buildEnvBlockAnsi() {
     std::string block;
     std::lock_guard<std::mutex> lock(g_envBlockMutex);
+    if (g_envBlock.empty()) {
+        g_envBlock["PATH"] = "C:\\Windows\\System32";
+    }
     for (const auto& entry : g_envBlock) {
         block += entry.first;
         block.push_back('=');
