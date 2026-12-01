@@ -37,7 +37,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S06** Fix crypto calls that report success without working (code done, phone pending)
 - [x] **S07** Fix `GetFileInformationByHandle` (code done, phone pending)
 - [x] **S08** Fix named-pipe failure values (code done, phone pending)
-- [ ] **S09** Remove fake success from `D3DCompile`
+- [x] **S09** Remove fake success from `D3DCompile` (code done, phone pending)
 - [ ] **S10** Audit the remaining constant-return functions
 - [ ] **S11** Review handle creation with a null file name
 
