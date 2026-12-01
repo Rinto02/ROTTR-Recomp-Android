@@ -8457,6 +8457,13 @@ extern "C" uint64_t host_GetQueuedCompletionStatusEx(uint64_t, uint64_t, uint64_
     return 0;
 }
 
+extern "C" uint64_t host_GlobalMemoryStatus(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!GlobalMemoryStatus\n"); return 0;
+}
+extern "C" uint64_t host_OpenProcess(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!OpenProcess\n"); return 0;
+}
+
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
@@ -8743,6 +8750,8 @@ void registerHostModules() {
         {"HasOverlappedIoCompleted", reinterpret_cast<uint64_t>(&host_HasOverlappedIoCompleted)},
         {"MoveFileExA", reinterpret_cast<uint64_t>(&host_MoveFileExA)},
         {"RemoveDirectoryA", reinterpret_cast<uint64_t>(&host_RemoveDirectoryA)},
+        {"GlobalMemoryStatus", reinterpret_cast<uint64_t>(&host_GlobalMemoryStatus)},
+        {"OpenProcess", reinterpret_cast<uint64_t>(&host_OpenProcess)},
         {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
         {"AllocConsole", reinterpret_cast<uint64_t>(&host_AllocConsole)},
         {"AreFileApisANSI", reinterpret_cast<uint64_t>(&host_AreFileApisANSI)},

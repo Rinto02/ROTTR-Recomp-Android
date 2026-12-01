@@ -1214,6 +1214,55 @@ extern "C" uint64_t host_InternetOpenUrlA(uint64_t, uint64_t, uint64_t, uint64_t
     fprintf(stderr, "UNIMPL wininet.dll!InternetOpenUrlA\\n"); return 0;
 }
 
+extern "C" uint64_t host_wldap_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#22\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_26(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#26\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_27(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#27\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_30(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#30\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_32(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#32\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_33(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#33\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_35(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#35\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_41(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#41\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_46(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#46\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_50(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#50\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_60(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#60\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_79(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#79\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_143(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#143\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_200(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#200\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_211(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#211\n"); return 0;
+}
+extern "C" uint64_t host_wldap_ordinal_301(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL wldap32.dll!#301\n"); return 0;
+}
+
 void registerExtraHostModules() {
     HostModule combase;
     combase.name = "combase.dll";
@@ -1352,6 +1401,25 @@ void registerExtraHostModules() {
         {"ldap_sslinit", reinterpret_cast<uint64_t>(&host_ldap_sslinit)},
         {"ldap_unbind", reinterpret_cast<uint64_t>(&host_ldap_unbind)},
     };
+    wldap.exportsByOrdinal = {
+        {22, reinterpret_cast<uint64_t>(&host_wldap_ordinal_22)},
+        {26, reinterpret_cast<uint64_t>(&host_wldap_ordinal_26)},
+        {27, reinterpret_cast<uint64_t>(&host_wldap_ordinal_27)},
+        {30, reinterpret_cast<uint64_t>(&host_wldap_ordinal_30)},
+        {32, reinterpret_cast<uint64_t>(&host_wldap_ordinal_32)},
+        {33, reinterpret_cast<uint64_t>(&host_wldap_ordinal_33)},
+        {35, reinterpret_cast<uint64_t>(&host_wldap_ordinal_35)},
+        {41, reinterpret_cast<uint64_t>(&host_wldap_ordinal_41)},
+        {46, reinterpret_cast<uint64_t>(&host_wldap_ordinal_46)},
+        {50, reinterpret_cast<uint64_t>(&host_wldap_ordinal_50)},
+        {60, reinterpret_cast<uint64_t>(&host_wldap_ordinal_60)},
+        {79, reinterpret_cast<uint64_t>(&host_wldap_ordinal_79)},
+        {143, reinterpret_cast<uint64_t>(&host_wldap_ordinal_143)},
+        {200, reinterpret_cast<uint64_t>(&host_wldap_ordinal_200)},
+        {211, reinterpret_cast<uint64_t>(&host_wldap_ordinal_211)},
+        {301, reinterpret_cast<uint64_t>(&host_wldap_ordinal_301)},
+    };
+
     HostModule normaliz;
     normaliz.name = "normaliz.dll";
     normaliz.exportsByName = {

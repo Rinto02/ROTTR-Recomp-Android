@@ -558,6 +558,106 @@ extern "C" uint64_t host_WSAStringToAddressW(uint64_t AddressString, uint64_t Ad
     return kSocketError;
 }
 
+extern "C" uint64_t host_ws2_ordinal_1(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#1\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_2(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#2\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_3(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#3\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_4(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#4\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_5(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#5\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_6(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#6\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_7(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#7\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_8(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#8\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_9(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#9\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_10(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#10\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_11(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#11\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_12(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#12\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_13(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#13\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_14(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#14\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_15(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#15\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_16(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#16\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_17(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#17\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_18(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#18\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_19(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#19\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_20(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#20\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_21(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#21\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#22\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_23(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#23\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_52(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#52\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_53(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#53\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_57(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#57\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_103(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#103\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_108(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#108\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_111(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#111\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_112(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#112\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_115(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#115\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_116(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#116\n"); return 0;
+}
+extern "C" uint64_t host_ws2_ordinal_151(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL ws2_32.dll!#151\n"); return 0;
+}
+
 void registerNetHostModule() {
     HostModule module;
     module.name = "ws2_32.dll";
@@ -592,6 +692,42 @@ void registerNetHostModule() {
         {"getnameinfo", reinterpret_cast<uint64_t>(&host_getnameinfo)},
         {"WSAAddressToStringW", reinterpret_cast<uint64_t>(&host_WSAAddressToStringW)},
         {"WSAStringToAddressW", reinterpret_cast<uint64_t>(&host_WSAStringToAddressW)},
+    };
+    // Ordinal exports for WS2_32
+    module.exportsByOrdinal = {
+        {1, reinterpret_cast<uint64_t>(&host_ws2_ordinal_1)},
+        {2, reinterpret_cast<uint64_t>(&host_ws2_ordinal_2)},
+        {3, reinterpret_cast<uint64_t>(&host_ws2_ordinal_3)},
+        {4, reinterpret_cast<uint64_t>(&host_ws2_ordinal_4)},
+        {5, reinterpret_cast<uint64_t>(&host_ws2_ordinal_5)},
+        {6, reinterpret_cast<uint64_t>(&host_ws2_ordinal_6)},
+        {7, reinterpret_cast<uint64_t>(&host_ws2_ordinal_7)},
+        {8, reinterpret_cast<uint64_t>(&host_ws2_ordinal_8)},
+        {9, reinterpret_cast<uint64_t>(&host_ws2_ordinal_9)},
+        {10, reinterpret_cast<uint64_t>(&host_ws2_ordinal_10)},
+        {11, reinterpret_cast<uint64_t>(&host_ws2_ordinal_11)},
+        {12, reinterpret_cast<uint64_t>(&host_ws2_ordinal_12)},
+        {13, reinterpret_cast<uint64_t>(&host_ws2_ordinal_13)},
+        {14, reinterpret_cast<uint64_t>(&host_ws2_ordinal_14)},
+        {15, reinterpret_cast<uint64_t>(&host_ws2_ordinal_15)},
+        {16, reinterpret_cast<uint64_t>(&host_ws2_ordinal_16)},
+        {17, reinterpret_cast<uint64_t>(&host_ws2_ordinal_17)},
+        {18, reinterpret_cast<uint64_t>(&host_ws2_ordinal_18)},
+        {19, reinterpret_cast<uint64_t>(&host_ws2_ordinal_19)},
+        {20, reinterpret_cast<uint64_t>(&host_ws2_ordinal_20)},
+        {21, reinterpret_cast<uint64_t>(&host_ws2_ordinal_21)},
+        {22, reinterpret_cast<uint64_t>(&host_ws2_ordinal_22)},
+        {23, reinterpret_cast<uint64_t>(&host_ws2_ordinal_23)},
+        {52, reinterpret_cast<uint64_t>(&host_ws2_ordinal_52)},
+        {53, reinterpret_cast<uint64_t>(&host_ws2_ordinal_53)},
+        {57, reinterpret_cast<uint64_t>(&host_ws2_ordinal_57)},
+        {103, reinterpret_cast<uint64_t>(&host_ws2_ordinal_103)},
+        {108, reinterpret_cast<uint64_t>(&host_ws2_ordinal_108)},
+        {111, reinterpret_cast<uint64_t>(&host_ws2_ordinal_111)},
+        {112, reinterpret_cast<uint64_t>(&host_ws2_ordinal_112)},
+        {115, reinterpret_cast<uint64_t>(&host_ws2_ordinal_115)},
+        {116, reinterpret_cast<uint64_t>(&host_ws2_ordinal_116)},
+        {151, reinterpret_cast<uint64_t>(&host_ws2_ordinal_151)},
     };
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     hostModules().push_back(std::move(module));
