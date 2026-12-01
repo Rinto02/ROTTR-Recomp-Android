@@ -7673,6 +7673,18 @@ extern "C" uint64_t host_GetThreadPriority(uint64_t handle, uint64_t, uint64_t,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;  // THREAD_PRIORITY_NORMAL
 }
+extern "C" uint64_t host_GetThreadContext(uint64_t handle, uint64_t contextPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)handle; (void)contextPtr;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetThreadContext\n");
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+extern "C" uint64_t host_SetThreadContext(uint64_t handle, uint64_t contextPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)handle; (void)contextPtr;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadContext\n");
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
 
 // ---- Wide directory search (ucrtbase imports FindFirstFileExW) ----
 namespace {
@@ -8873,6 +8885,8 @@ void registerHostModules() {
         {"SetHandleCount", reinterpret_cast<uint64_t>(&host_SetHandleCount)},
         {"OpenThread", reinterpret_cast<uint64_t>(&host_OpenThread)},
         {"GetThreadPriority", reinterpret_cast<uint64_t>(&host_GetThreadPriority)},
+         {"GetThreadContext", reinterpret_cast<uint64_t>(&host_GetThreadContext)},
+         {"SetThreadContext", reinterpret_cast<uint64_t>(&host_SetThreadContext)},
         {"FindFirstFileW", reinterpret_cast<uint64_t>(&host_FindFirstFileW)},
         {"FindNextFileW", reinterpret_cast<uint64_t>(&host_FindNextFileW)},
         {"FindFirstFileExW", reinterpret_cast<uint64_t>(&host_FindFirstFileExW)},
