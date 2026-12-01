@@ -42,7 +42,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S11** Review handle creation with a null file name (code done, phone pending)
 
 ### Phase B. Files, saves and process startup
-- [ ] **S12** Translate Windows paths and make saves persist (code done, phone pending)
+- [x] **S12** Translate Windows paths and make saves persist (code done, phone pending)
 - [x] **S13** Add the missing file functions (code done, phone pending)
 - [ ] **S14** Complete shared-user data (code done, phone pending)
 - [ ] **S15** Complete PEB and TEB fields (code done, phone pending)
@@ -94,4 +94,4 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ### Added from device logs
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
-- [x] **S49** Remove the 4096-allocation limit in guest memory (code done, phone pending)
+- [ ] **S49** Remove the 4096-allocation limit in guest memory

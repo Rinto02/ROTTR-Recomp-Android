@@ -372,6 +372,11 @@ target_link_libraries(test_process_memory PRIVATE rottr_core)
 target_compile_options(test_process_memory PRIVATE -Wall -Wextra -Werror)
 add_test(NAME process_memory COMMAND test_process_memory)
 
+add_executable(test_s12_paths tests/test_s12_paths.cpp)
+target_link_libraries(test_s12_paths PRIVATE rottr_core)
+target_compile_options(test_s12_paths PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s12_paths COMMAND test_s12_paths)
+
 add_executable(test_win32_files tests/test_win32_files.cpp)
 target_link_libraries(test_win32_files PRIVATE rottr_core)
 target_compile_options(test_win32_files PRIVATE -Wall -Wextra -Werror)

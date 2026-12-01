@@ -2030,11 +2030,11 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
     std::string baseDir = saveDir ? saveDir : "/tmp/rottr_saves";
     if (s_translatedPath.find("C:/Users/Player/Documents") == 0)
-        s_translatedPath = baseDir + "/Documents" + s_translatedPath.substr(24);
+        s_translatedPath = baseDir + "/Documents" + s_translatedPath.substr(25);
     else if (s_translatedPath.find("C:/Users/Player/AppData/Roaming") == 0)
-        s_translatedPath = baseDir + "/AppData/Roaming" + s_translatedPath.substr(31);
+        s_translatedPath = baseDir + "/AppData/Roaming" + s_translatedPath.substr(32);
     else if (s_translatedPath.find("C:/Users/Player/AppData/Local") == 0)
-        s_translatedPath = baseDir + "/AppData/Local" + s_translatedPath.substr(29);
+        s_translatedPath = baseDir + "/AppData/Local" + s_translatedPath.substr(30);
     // Ensure parent directory exists
     {
         size_t ls = s_translatedPath.find_last_of('/');
@@ -3095,8 +3095,41 @@ uint64_t g_nextFindHandle = 0x1000000;
 extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
+    // S12: translate Windows paths to host paths.
+    static thread_local std::string s_findPath;
     const char* path = reinterpret_cast<const char*>(pathPtr);
     if (!path) return static_cast<uint64_t>(-1);
+    s_findPath = path;
+    for (char& c : s_findPath) if (c == '\\') c = '/';
+    {
+        const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
+        std::string baseDir = saveDir ? saveDir : "/tmp/rottr_saves";
+        if (s_findPath.find("C:/Users/Player/Documents") == 0)
+            s_findPath = baseDir + "/Documents" + s_findPath.substr(25);
+        else if (s_findPath.find("C:/Users/Player/AppData/Roaming") == 0)
+            s_findPath = baseDir + "/AppData/Roaming" + s_findPath.substr(32);
+        else if (s_findPath.find("C:/Users/Player/AppData/Local") == 0)
+            s_findPath = baseDir + "/AppData/Local" + s_findPath.substr(30);
+    }
+    path = s_findPath.c_str();
+    // Ensure parent directory exists
+    {
+        size_t ls = s_findPath.find_last_of('/');
+        if (ls != std::string::npos) {
+            std::string dir = s_findPath.substr(0, ls);
+            std::string cur;
+            size_t pos = 0;
+            if (!dir.empty() && dir[0] == '/') { cur = "/"; pos = 1; }
+            while (pos < dir.size()) {
+                size_t nx = dir.find('/', pos);
+                if (nx == std::string::npos) nx = dir.size();
+                if (!cur.empty() && cur.back() != '/') cur += "/";
+                cur += dir.substr(pos, nx - pos);
+                mkdir(cur.c_str(), 0777);
+                pos = nx + 1;
+            }
+        }
+    }
     bool useSaf = false;
     std::vector<std::string> safNames;
     if (rottr::saf_available()) {
