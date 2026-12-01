@@ -8763,8 +8763,24 @@ extern "C" uint64_t host_CancelWaitableTimer(uint64_t handle, uint64_t, uint64_t
     pthread_mutex_unlock(&entry->mutex);
     return 1;
 }
-extern "C" uint64_t host_SignalObjectAndWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SignalObjectAndWait\n"); return 0;
+extern "C" uint64_t host_SignalObjectAndWait(uint64_t hObjectToSignal, uint64_t hObjectToWaitOn, uint64_t dwMilliseconds, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Signal the first object (events/semaphores) then wait on the second.
+    {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_events.find(hObjectToSignal);
+        if (it != g_events.end()) {
+            pthread_mutex_lock(&it->second->mutex);
+            it->second->signaled = true;
+            pthread_cond_broadcast(&it->second->cond);
+            pthread_mutex_unlock(&it->second->mutex);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_semaphoresMutex);
+        auto it = g_semaphores.find(hObjectToSignal);
+        if (it != g_semaphores.end()) sem_post(&it->second->sem);
+    }
+    return waitForSingleObjectInternal(hObjectToWaitOn, dwMilliseconds, 0);
 }
 extern "C" uint64_t host_SubmitThreadpoolWork(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SubmitThreadpoolWork\\n"); return 0;
