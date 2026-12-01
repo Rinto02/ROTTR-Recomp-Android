@@ -27,7 +27,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 ## Checklist: every step
 
 ### Phase 0. Baseline
-- [ ] **S01** Make the `win32_crt_provider` test independent of directory order
+- [x] **S01** Make the `win32_crt_provider` test independent of directory order
 - [ ] **S02** Record the Ubuntu baseline
 - [ ] **S03** Get the phone evidence
 - [ ] **S04** Implement the real missing imports

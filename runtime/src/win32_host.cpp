@@ -2912,8 +2912,8 @@ extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
                                    uint64_t, uint64_t);
 struct FindEntry {
     DIR* dir = nullptr;
-    std::vector<std::string> safEntries;
-    size_t safIndex = 0;
+    std::vector<std::string> entries;
+    size_t entryIndex = 0;
     bool isSaf = false;
     std::string parentPath;
     std::string currentName;
@@ -2940,36 +2940,49 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
         dir = opendir(path);
         if (!dir) return static_cast<uint64_t>(-1);
     }
+    std::vector<std::string> allEntries;
+    if (useSaf) {
+        allEntries = std::move(safNames);
+    } else {
+        struct dirent* entry = nullptr;
+        while ((entry = readdir(dir)) != nullptr) {
+            if (std::strcmp(entry->d_name, ".") == 0 ||
+                std::strcmp(entry->d_name, "..") == 0)
+                continue;
+            allEntries.push_back(entry->d_name);
+        }
+        closedir(dir);
+        dir = nullptr;
+    }
+    std::sort(allEntries.begin(), allEntries.end(),
+              [](const std::string& a, const std::string& b) {
+                  std::string la = a, lb = b;
+                  std::transform(la.begin(), la.end(), la.begin(), ::tolower);
+                  std::transform(lb.begin(), lb.end(), lb.begin(), ::tolower);
+                  return la < lb;
+              });
+    std::string firstName;
+    bool firstIsDir = false;
+    if (!allEntries.empty()) {
+        firstName = allEntries[0];
+        std::string childPath = std::string(path ? path : "") + "/" + firstName;
+        uint64_t sz = 0; bool isd = false;
+        if (rottr::saf_stat(childPath, sz, isd)) firstIsDir = isd;
+        else {
+            struct stat status {};
+            firstIsDir = ::stat(childPath.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
+        }
+    }
     std::lock_guard<std::mutex> lock(g_findMutex);
     uint64_t h = g_nextFindHandle += 4;
     FindEntry fe{};
-    fe.dir = dir;
+    fe.dir = nullptr;
     fe.isSaf = useSaf;
-    fe.safEntries = std::move(safNames);
-    fe.safIndex = 0;
+    fe.entries = std::move(allEntries);
+    fe.entryIndex = 1;
     fe.parentPath = path ? path : "";
+    fe.currentName = firstName;
     g_findHandles.emplace(h, std::move(fe));
-    // Get first name.
-    std::string firstName;
-    bool firstIsDir = false;
-    if (useSaf) {
-        if (!g_findHandles[h].safEntries.empty()) {
-            firstName = g_findHandles[h].safEntries[g_findHandles[h].safIndex++];
-            // determine dir by stat
-            std::string childPath = std::string(path) + "/" + firstName;
-            uint64_t sz=0; bool isd=false;
-            if (rottr::saf_stat(childPath, sz, isd)) firstIsDir = isd;
-        }
-    } else {
-        struct dirent* entry = readdir(dir);
-        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
-                         std::strcmp(entry->d_name, "..") == 0))
-            entry = readdir(dir);
-        if (entry) {
-            firstName = entry->d_name;
-            firstIsDir = (entry->d_type == DT_DIR);
-        }
-    }
     if (firstName.empty()) {
         // no entries; keep handle but FindNext returns 0
         return h;
@@ -2999,20 +3012,14 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
     FindEntry& fe = it->second;
     std::string nextName;
     bool nextIsDir = false;
-    if (fe.isSaf) {
-        if (fe.safIndex >= fe.safEntries.size()) return 0;
-        nextName = fe.safEntries[fe.safIndex++];
-        uint64_t sz = 0; bool isd = false;
-        std::string childPath = fe.parentPath + "/" + nextName;
-        if (rottr::saf_stat(childPath, sz, isd)) nextIsDir = isd;
-    } else {
-        struct dirent* entry = readdir(fe.dir);
-        while (entry && (std::strcmp(entry->d_name, ".") == 0 ||
-                         std::strcmp(entry->d_name, "..") == 0))
-            entry = readdir(fe.dir);
-        if (!entry) return 0;
-        nextName = entry->d_name;
-        nextIsDir = (entry->d_type == DT_DIR);
+    if (fe.entryIndex >= fe.entries.size()) return 0;
+    nextName = fe.entries[fe.entryIndex++];
+    uint64_t sz = 0; bool isd = false;
+    std::string childPath = fe.parentPath + "/" + nextName;
+    if (rottr::saf_stat(childPath, sz, isd)) nextIsDir = isd;
+    else {
+        struct stat status {};
+        nextIsDir = ::stat(childPath.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
     }
     if (nextName.empty()) return 0;
     fe.currentName = nextName;
@@ -7398,27 +7405,39 @@ extern "C" uint64_t host_FindFirstFileW(uint64_t pathPtr, uint64_t findDataPtr,
             return static_cast<uint64_t>(-1);
         }
     }
-    FindEntry entry{};
-    entry.dir = dir;
-    entry.isSaf = useSaf;
-    entry.safEntries = std::move(safNames);
-    entry.parentPath = path;
-    std::string firstName;
+    std::vector<std::string> allEntries;
     if (useSaf) {
-        if (!entry.safEntries.empty()) firstName = entry.safEntries[entry.safIndex++];
+        allEntries = std::move(safNames);
     } else {
-        struct dirent* current = readdir(dir);
-        while (current != nullptr && (std::strcmp(current->d_name, ".") == 0 ||
-                                      std::strcmp(current->d_name, "..") == 0))
-            current = readdir(dir);
-        if (current != nullptr) firstName = current->d_name;
+        struct dirent* current = nullptr;
+        while ((current = readdir(dir)) != nullptr) {
+            if (std::strcmp(current->d_name, ".") == 0 ||
+                std::strcmp(current->d_name, "..") == 0)
+                continue;
+            allEntries.push_back(current->d_name);
+        }
+        closedir(dir);
+        dir = nullptr;
     }
-    if (firstName.empty()) {
-        if (dir != nullptr) closedir(dir);
-        // Windows reports an empty match set with INVALID_HANDLE_VALUE.
+    // Sort case-insensitively, as NTFS returns entries.
+    std::sort(allEntries.begin(), allEntries.end(),
+              [](const std::string& a, const std::string& b) {
+                  std::string la = a, lb = b;
+                  std::transform(la.begin(), la.end(), la.begin(), ::tolower);
+                  std::transform(lb.begin(), lb.end(), lb.begin(), ::tolower);
+                  return la < lb;
+              });
+    if (allEntries.empty()) {
         host_SetLastError(kCrtErrorFileNotFound, 0, 0, 0, 0, 0, 0, 0);
         return static_cast<uint64_t>(-1);
     }
+    FindEntry entry{};
+    entry.dir = nullptr;
+    entry.isSaf = useSaf;
+    entry.entries = std::move(allEntries);
+    entry.entryIndex = 1;  // first entry consumed below
+    entry.parentPath = path;
+    std::string firstName = entry.entries[0];
     entry.currentName = firstName;
     uint64_t handle = 0;
     {
@@ -7457,24 +7476,11 @@ extern "C" uint64_t host_FindNextFileW(uint64_t handle, uint64_t findDataPtr,
         if (it == g_findHandles.end()) return crtFail(kCrtErrorInvalidHandle);
         FindEntry& entry = it->second;
         parentPath = entry.parentPath;
-        if (entry.isSaf) {
-            if (entry.safIndex >= entry.safEntries.size()) {
-                host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NO_MORE_FILES
-                return 0;
-            }
-            nextName = entry.safEntries[entry.safIndex++];
-        } else {
-            struct dirent* current = readdir(entry.dir);
-            while (current != nullptr &&
-                   (std::strcmp(current->d_name, ".") == 0 ||
-                    std::strcmp(current->d_name, "..") == 0))
-                current = readdir(entry.dir);
-            if (current == nullptr) {
-                host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
-                return 0;
-            }
-            nextName = current->d_name;
+        if (entry.entryIndex >= entry.entries.size()) {
+            host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NO_MORE_FILES
+            return 0;
         }
+        nextName = entry.entries[entry.entryIndex++];
         entry.currentName = nextName;
     }
     const std::string childPath = joinFindPath(parentPath, nextName);
