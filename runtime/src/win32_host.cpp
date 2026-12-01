@@ -6747,17 +6747,61 @@ extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t) {
-    (void)hFile;
-
-    if (lpFileInformation != 0) {
-        // Zero-fill the BY_HANDLE_FILE_INFORMATION buffer so the guest gets
-        // defined values instead of uninitialized memory.
-        std::memset(reinterpret_cast<void*>(lpFileInformation), 0, 96);
-        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-        return 1;
+    if (lpFileInformation == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
     }
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(hFile);
+    if (it == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        return 0;
+    }
+    HandleEntry& he = it->second;
+    // BY_HANDLE_FILE_INFORMATION is 52 bytes
+    uint8_t buf[52];
+    std::memset(buf, 0, sizeof(buf));
+    // dwFileAttributes at offset 0
+    uint32_t attrs = 0x80;  // FILE_ATTRIBUTE_NORMAL
+    if (he.path.find('.') != std::string::npos) {
+        // check if directory
+    }
+    struct stat st;
+    if (::stat(he.path.c_str(), &st) == 0) {
+        if (S_ISDIR(st.st_mode)) attrs = 0x10;  // FILE_ATTRIBUTE_DIRECTORY
+    }
+    std::memcpy(buf + 0, &attrs, 4);
+    // ftCreationTime at offset 4 (FILETIME = 8 bytes) - use st_ctime
+    // ftLastAccessTime at offset 12
+    // ftLastWriteTime at offset 20
+    uint64_t writeTime = 0;
+    if (::stat(he.path.c_str(), &st) == 0) {
+        writeTime = static_cast<uint64_t>(st.st_mtime) * 10000000ULL + 116444736000000000ULL;
+    }
+    std::memcpy(buf + 20, &writeTime, 8);
+    // dwVolumeSerialNumber at offset 28
+    uint32_t serial = 0;
+    std::memcpy(buf + 28, &serial, 4);
+    // nFileSizeHigh at offset 32, nFileSizeLow at offset 36
+    uint64_t size = he.safSize;
+    if (size == 0 && !he.path.empty()) {
+        struct stat st2;
+        if (::stat(he.path.c_str(), &st2) == 0) size = st2.st_size;
+    }
+    uint32_t sizeHigh = static_cast<uint32_t>(size >> 32);
+    uint32_t sizeLow = static_cast<uint32_t>(size & 0xFFFFFFFF);
+    std::memcpy(buf + 32, &sizeHigh, 4);
+    std::memcpy(buf + 36, &sizeLow, 4);
+    // nNumberOfLinks at offset 40
+    uint32_t links = 1;
+    std::memcpy(buf + 40, &links, 4);
+    // nFileIndexHigh at offset 44, nFileIndexLow at offset 48
+    uint32_t indexLow = static_cast<uint32_t>(hFile & 0xFFFFFFFF);
+    std::memcpy(buf + 48, &indexLow, 4);
+
+    std::memcpy(reinterpret_cast<void*>(lpFileInformation), buf, sizeof(buf));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
                                                    uint64_t lpFileName,
