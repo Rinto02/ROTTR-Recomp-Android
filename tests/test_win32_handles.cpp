@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 
 extern "C" {
 uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
@@ -36,7 +38,10 @@ int main() {
         return 1;
 
     // Create a real file handle for CloseHandle testing.
-    const char* tmpPath = "/data/data/com.termux/files/usr/tmp/rottr-test/handle_test.txt";
+    const char* envTmp = std::getenv("ROTTR_TEST_TMP");
+    std::string tmpDir = envTmp ? envTmp : "/tmp";
+    std::string tmpPathStr = tmpDir + "/rottr_handle_test.txt";
+    const char* tmpPath = tmpPathStr.c_str();
     FILE* f = std::fopen(tmpPath, "wb");
     if (f) { std::fclose(f); }
     h = host_CreateFileA(reinterpret_cast<uint64_t>(tmpPath), 0x80000000ULL, 0, 0, 3, 0, 0, 0);
