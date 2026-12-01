@@ -1,3 +1,4 @@
+#include <sched.h>
 // Host implementations of Windows API functions callable from guest code
 // via the x64 call bridge. These run on the host and follow the HostProc
 // signature: (rcx, rdx, r8, r9, a5, a6, a7, a8) -> rax.
@@ -8500,11 +8501,23 @@ extern "C" uint64_t host_GlobalLock(uint64_t, uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_GlobalUnlock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!GlobalUnlock\\n"); return 0;
 }
-extern "C" uint64_t host_InitOnceBeginInitialize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!InitOnceBeginInitialize\\n"); return 0;
+extern "C" uint64_t host_InitOnceBeginInitialize(uint64_t ptr, uint64_t, uint64_t, uint64_t,
+                                               uint64_t pending, uint64_t, uint64_t, uint64_t) {
+    if (!ptr) return 0;
+    volatile uint32_t* p = reinterpret_cast<volatile uint32_t*>(ptr);
+    if (*p & 1u) {
+        if (pending) *reinterpret_cast<void**>(pending) = nullptr;
+        return 0;
+    }
+    if (pending) *reinterpret_cast<void**>(pending) = reinterpret_cast<void*>(ptr);
+    return 1;
 }
-extern "C" uint64_t host_InitOnceComplete(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!InitOnceComplete\\n"); return 0;
+extern "C" uint64_t host_InitOnceComplete(uint64_t ptr, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!ptr) return 0;
+    volatile uint32_t* p = reinterpret_cast<volatile uint32_t*>(ptr);
+    *p |= 1u;
+    return 1;
 }
 extern "C" uint64_t host_InitializeCriticalSectionEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!InitializeCriticalSectionEx\\n"); return 0;
@@ -8594,7 +8607,8 @@ extern "C" uint64_t host_SubmitThreadpoolWork(uint64_t, uint64_t, uint64_t, uint
     fprintf(stderr, "UNIMPL kernel32.dll!SubmitThreadpoolWork\\n"); return 0;
 }
 extern "C" uint64_t host_SwitchToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SwitchToThread\\n"); return 0;
+    sched_yield();
+    return 1;
 }
 extern "C" uint64_t host_TerminateThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!TerminateThread\\n"); return 0;
