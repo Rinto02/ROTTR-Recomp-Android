@@ -6,7 +6,7 @@ What is left to implement in the code, in working order. The checklist and progr
 Audited at commit `a651c74` (app code same as `f871281`) on 1 Dec 2026:
 - The old Markdown files in Git history were used to find candidate gaps. Where they disagreed with the code, the code won.
 - Function presence was checked against the export table of a compiled x86-64 host build. Android-only graphics, audio and input modules were checked by reading source.
-- Host tests on that build: 53 registered, 8 skipped, 44 passed, 1 failed (see S01).
+- Host tests on that build: 52 registered, 8 skipped, 43 passed, 1 failed (see S01).
 - Constant results for `timeGetTime`, `BCryptCreateHash` and `BCryptDecrypt` were confirmed by calling them. Other behaviour findings come from reading the code.
 
 **Limits:** this isn't proof that nothing else is missing. Function names below come from the old plans; the game's real list is on the phone (S04). Items based on "no match found" come from text searches. Finishing every step doesn't guarantee that the game boots. The order is a judgement; a phone boot report overrides it.
