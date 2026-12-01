@@ -1,6 +1,7 @@
 // Roadmap step 32: Implement handles.
 // Pass: invalid and closed handles return correct errors.
 #include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 
 extern "C" {
@@ -28,8 +29,17 @@ int main() {
                 "CloseHandle on invalid handle must return FALSE"))
         return 1;
 
-    // Create a handle.
+    // Null name must fail with INVALID_HANDLE_VALUE.
     h = host_CreateFileA(0, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(h == static_cast<uint64_t>(-1),
+                "CreateFileA with a null name must return INVALID_HANDLE_VALUE"))
+        return 1;
+
+    // Create a real file handle for CloseHandle testing.
+    const char* tmpPath = "/data/data/com.termux/files/usr/tmp/rottr-test/handle_test.txt";
+    FILE* f = std::fopen(tmpPath, "wb");
+    if (f) { std::fclose(f); }
+    h = host_CreateFileA(reinterpret_cast<uint64_t>(tmpPath), 0x80000000ULL, 0, 0, 3, 0, 0, 0);
     if (!expect(h != 0 && h != static_cast<uint64_t>(-1),
                 "CreateFileA must return a valid handle"))
         return 1;

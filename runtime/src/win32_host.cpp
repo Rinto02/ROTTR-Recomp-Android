@@ -1882,7 +1882,10 @@ extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
     (void)share; (void)sa;
     (void)disp; (void)flags; (void)templateFile;
     const char* path = reinterpret_cast<const char*>(namePtr);
-    if (!path) return allocHandle(1); // file handle without opening a file
+    if (!path) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return static_cast<uint64_t>(-1);  // INVALID_HANDLE_VALUE
+    }
     const bool readable = access == 0 ||
         (access & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
     const bool writable =

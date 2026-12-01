@@ -38,8 +38,8 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S07** Fix `GetFileInformationByHandle` (code done, phone pending)
 - [x] **S08** Fix named-pipe failure values (code done, phone pending)
 - [x] **S09** Remove fake success from `D3DCompile` (code done, phone pending)
-- [ ] **S10** Audit the remaining constant-return functions
-- [ ] **S11** Review handle creation with a null file name
+- [x] **S10** Audit the remaining constant-return functions (code done, phone pending)
+- [x] **S11** Review handle creation with a null file name (code done, phone pending)
 
 ### Phase B. Files, saves and process startup
 - [ ] **S12** Translate Windows paths and make saves persist
