@@ -27,7 +27,8 @@ struct rottr_guest_mem {
     size_t region_count;
 };
 
-/* Set while a game process owns the guest address space. */
+/* Hook implemented in win32_host.cpp; may be absent in some builds. */
+extern void rottr_heap_release_guest_memory(void *mem);
 static rottr_guest_mem *g_process_mem;
 
 /* Address of the most recently consumed guard page. The guest exception
@@ -282,6 +283,8 @@ void rottr_guest_release(rottr_guest_mem *mem)
         g_process_mem = NULL;
     }
     table_unlock();
+    /* Release any heap arenas backed by this guest memory. */
+    rottr_heap_release_guest_memory(mem);
     if (mem->base != NULL) {
         munmap(mem->base, mem->size);
     }

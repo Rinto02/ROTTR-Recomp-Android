@@ -1040,6 +1040,36 @@ void releaseHeapAllocation(uint64_t address, const HeapAllocation& allocation) {
         std::free(reinterpret_cast<void*>(address));
     }
 }
+
+extern "C" void rottr_heap_release_guest_memory(void* memPtr) {
+    rottr_guest_mem* mem = reinterpret_cast<rottr_guest_mem*>(memPtr);
+    std::lock_guard<std::mutex> lk(g_heapsMutex);
+    for (auto& kv : g_heaps) {
+        auto& entry = *kv.second;
+        std::lock_guard<std::mutex> lk2(entry.mutex);
+        // remove allocations backed by this memory
+        for (auto it = entry.allocations.begin(); it != entry.allocations.end(); ) {
+            if (it->second.memory == mem) it = entry.allocations.erase(it);
+            else ++it;
+        }
+        // remove arenas and their free blocks
+        for (auto& arena : entry.arenas) {
+            if (arena.memory != mem) continue;
+            // erase free blocks within arena range
+            for (auto fit = entry.freeBlocks.begin(); fit != entry.freeBlocks.end(); ) {
+                if (fit->first >= arena.base && fit->first < arena.base + arena.size)
+                    fit = entry.freeBlocks.erase(fit);
+                else ++fit;
+            }
+        }
+        entry.arenas.erase(
+            std::remove_if(entry.arenas.begin(), entry.arenas.end(),
+                           [mem](const HeapEntry::ArenaInfo& a) {
+                               return a.memory == mem;
+                           }),
+            entry.arenas.end());
+    }
+}
 uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
                            uint64_t creditBytes = 0) {
     if (bytes > static_cast<uint64_t>(std::numeric_limits<size_t>::max()) ||
@@ -1064,7 +1094,7 @@ uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
                 uintptr_t block = it->first;
                 size_t blockSz = it->second;
                 it = heap.freeBlocks.erase(it);
-                if (blockSz > aligned + 32) {
+                if (blockSz > aligned) {
                     heap.freeBlocks.emplace(block + aligned, blockSz - aligned);
                 }
                 address = reinterpret_cast<void*>(block);
