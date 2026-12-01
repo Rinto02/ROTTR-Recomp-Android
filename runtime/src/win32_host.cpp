@@ -8464,6 +8464,15 @@ extern "C" uint64_t host_OpenProcess(uint64_t, uint64_t, uint64_t, uint64_t, uin
     fprintf(stderr, "UNIMPL kernel32.dll!OpenProcess\n"); return 0;
 }
 
+extern "C" uint64_t host_GetVersion(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Windows 10.0.19045
+    return (19045ULL << 16) | 10ULL;
+}
+extern "C" uint64_t host_OpenFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!OpenFile\n");
+    return static_cast<uint64_t>(-1);  // HFILE_ERROR
+}
+
 void registerHostModules() {
     HostModule k32;
     k32.name = "kernel32.dll";
@@ -8752,6 +8761,8 @@ void registerHostModules() {
         {"RemoveDirectoryA", reinterpret_cast<uint64_t>(&host_RemoveDirectoryA)},
         {"GlobalMemoryStatus", reinterpret_cast<uint64_t>(&host_GlobalMemoryStatus)},
         {"OpenProcess", reinterpret_cast<uint64_t>(&host_OpenProcess)},
+        {"GetVersion", reinterpret_cast<uint64_t>(&host_GetVersion)},
+        {"OpenFile", reinterpret_cast<uint64_t>(&host_OpenFile)},
         {"GetThreadId", reinterpret_cast<uint64_t>(&host_GetThreadId)},
         {"AllocConsole", reinterpret_cast<uint64_t>(&host_AllocConsole)},
         {"AreFileApisANSI", reinterpret_cast<uint64_t>(&host_AreFileApisANSI)},
