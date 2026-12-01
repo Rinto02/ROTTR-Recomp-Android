@@ -440,14 +440,12 @@ std::string attempt_guest_startup(GuestImageState& state,
     // Windows address 0x7FFE0000 so guest code reading that address works.
     void* kuserSharedData = rottr_guest_reserve_region(state.memory.get(),
             reinterpret_cast<void*>(0x7FFE0000ULL), kPageSize);
-    bool kuserCommitted = false;
     if (kuserSharedData != nullptr) {
         const size_t committed = (kPageSize + ROTTR_GUEST_PAGE_SIZE - 1U) &
                 ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
         if (rottr_guest_commit_pages(state.memory.get(),
                 reinterpret_cast<uintptr_t>(kuserSharedData), committed) == 0) {
             state.processRegions.push_back(kuserSharedData);
-            kuserCommitted = true;
         } else {
             kuserSharedData = nullptr;
         }
