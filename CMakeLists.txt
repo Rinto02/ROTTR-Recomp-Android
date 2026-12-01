@@ -164,6 +164,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_interpreter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_bridge.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/boot_report.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/kuser_shared.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/census.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/pe_inspect.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
@@ -315,6 +316,11 @@ add_executable(test_x64_interpreter tests/test_x64_interpreter.cpp)
 target_link_libraries(test_x64_interpreter PRIVATE rottr_core)
 target_compile_options(test_x64_interpreter PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_interpreter COMMAND test_x64_interpreter)
+
+add_executable(test_kuser_shared tests/test_kuser_shared.cpp)
+target_link_libraries(test_kuser_shared PRIVATE rottr_core)
+target_compile_options(test_kuser_shared PRIVATE -Wall -Wextra -Werror)
+add_test(NAME kuser_shared COMMAND test_kuser_shared)
 
 add_executable(test_x64_exec tests/test_x64_exec.cpp)
 target_link_libraries(test_x64_exec PRIVATE rottr_core)

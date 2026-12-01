@@ -89,6 +89,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `runtime/src/jni_bridge.cpp`, `guest_mem.c`, `x64_exec.cpp`
 - **Do:** A page is allocated at another address with fields written once. Guest code reading the fixed Windows address `0x7FFE0000` has no mapping. Provide that guest address (mapping or executor address translation) and keep tick, interrupt and system time updated. Check each field offset against the Windows layout while doing this.
 - **Done when:** A guest-code test reads `0x7FFE0000` and sees time advance.
+- **Result:** `runtime/src/kuser_shared.cpp` now owns the page. Fields use the Windows 10 x64 offsets (previously the OS version and processor fields landed inside `NtSystemRoot`), and an updater thread refreshes the tick count, interrupt time, system time and time-zone bias every 15 ms. `tests/test_kuser_shared.cpp` reads `NtMajorVersion` and `TickCountLow` from guest code at the fixed address and sees the tick advance.
 
 ### S15. Complete PEB and TEB fields
 - **Where:** `runtime/src/jni_bridge.cpp`, `pe_loader.cpp`, `win32_host.cpp`

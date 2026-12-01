@@ -29,6 +29,7 @@
 
 #include "rottr/guest_mem.h"
 #include "rottr/boot_report.h"
+#include "rottr/kuser_shared.h"
 #include "rottr/census.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
@@ -83,6 +84,8 @@ struct GuestImageState {
     std::vector<void*> processRegions;
 
     ~GuestImageState() {
+        // Stop the KUSER_SHARED_DATA updater before the page is unmapped.
+        rottr::setKuserSharedDataPage(0, 0);
         rottr::resetGuestHeaps();
         rottr::setGuestProcessCommandLine(0, 0);
         rottr::setGuestProcessEnvironment(0, 0);
@@ -620,53 +623,20 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail = "Could not initialize guest TEB stack bounds.";
         return "Guest process startup failed: could not initialize TEB stack bounds.\n";
     }
-    // K2.2: KUSER_SHARED_DATA - fill fields guest code commonly reads.
+    // S14: KUSER_SHARED_DATA, written at the documented Windows 10 x64
+    // offsets and kept current by its own updater.
     {
-        uint32_t tickCountLow = static_cast<uint32_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch())
-                        .count());
-        uint32_t tickCountMultiplier = 1;
-        uint64_t interruptTime = 0;
-        uint64_t systemTime = 0;
-        uint32_t timeZoneBias = 0;
-        uint16_t imageNumber = 0;
-        uint16_t processorArchitecture = 9;  // PROCESSOR_ARCHITECTURE_AMD64
-        uint16_t processorLevel = 6;
-        uint16_t processorRevision = 0x6300;
-        uint8_t processorFeatures[64] = {0};
-        processorFeatures[0] = 1;  // PF_FLOATING_POINT_EMULATED (not set)
-        processorFeatures[1] = 1;  // PF_COMPARE_EXCHANGE_DOUBLE
-        uint32_t majorVersion = 10;
-        uint32_t minorVersion = 0;
-        uint32_t buildNumber = 19045;
-        uint32_t csdVersion = 0;
-        uint32_t platformId = 2;  // VER_PLATFORM_WIN32_NT
-
-        auto writeField = [&](uint64_t offset, const void* data, size_t size) {
-            return rottr_guest_write(state.memory.get(),
-                                     kuserSharedDataAddress + offset,
-                                     data, size) == 0;
-        };
-        if (!writeField(0x000, &tickCountLow, sizeof(tickCountLow)) ||
-            !writeField(0x004, &tickCountMultiplier, sizeof(tickCountMultiplier)) ||
-            !writeField(0x008, &interruptTime, sizeof(interruptTime)) ||
-            !writeField(0x010, &systemTime, sizeof(systemTime)) ||
-            !writeField(0x020, &timeZoneBias, sizeof(timeZoneBias)) ||
-            !writeField(0x02C, &imageNumber, sizeof(imageNumber)) ||
-            !writeField(0x02E, &processorArchitecture, sizeof(processorArchitecture)) ||
-            !writeField(0x030, &processorLevel, sizeof(processorLevel)) ||
-            !writeField(0x032, &processorRevision, sizeof(processorRevision)) ||
-            !writeField(0x034, processorFeatures, sizeof(processorFeatures)) ||
-            !writeField(0x074, &majorVersion, sizeof(majorVersion)) ||
-            !writeField(0x078, &minorVersion, sizeof(minorVersion)) ||
-            !writeField(0x07C, &buildNumber, sizeof(buildNumber)) ||
-            !writeField(0x080, &csdVersion, sizeof(csdVersion)) ||
-            !writeField(0x084, &platformId, sizeof(platformId))) {
+        std::vector<uint8_t> sharedData(kuser_shared::kPageSize, 0);
+        rottr::kuserSharedDataInit(sharedData.data(), sharedData.size());
+        if (rottr_guest_write(state.memory.get(), kuserSharedDataAddress,
+                              sharedData.data(), sharedData.size()) != 0) {
             reportData.stopReason = "guest_process_setup_failed";
             reportData.detail = "Could not initialize KUSER_SHARED_DATA.";
             return "Guest process startup failed: could not initialize KUSER_SHARED_DATA.\n";
         }
+        if (kuserSharedDataAddress == rottr::kuser_shared::kBaseAddress)
+            rottr::setKuserSharedDataPage(kuserSharedDataAddress,
+                                         sharedData.size());
     }
     // C7: publish the process environment and the guest command-line buffers.
     rottr::setGuestProcessEnvironment(pebAddress, tebAddress);
