@@ -94,3 +94,4 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ### Added from device logs
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
+- [ ] **S49** Remove the 4096-allocation limit in guest memory

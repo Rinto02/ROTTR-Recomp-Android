@@ -272,6 +272,13 @@ These functions exist but return false or dead values. They can mislead the game
 - **Do:** Repeat the boot loop until the menu is visible and responds to input.
 - **Done when:** Boot report, log and screenshot from the phone.
 
+## Added from device logs
+
+### S49. Remove the 4096-allocation limit in guest memory
+- **Where:** `runtime/src/guest_mem.c` (`ROTTR_MAX_REGIONS`), `runtime/src/win32_host.cpp` (`allocateHeapBlock`)
+- **Do:** Each guest `HeapAlloc` takes its own 64 KB-aligned region, and the region table holds 4096. A local probe confirmed that small allocation number 4097 fails; DLLs, stacks and `VirtualAlloc` share the same table. Add a real guest heap that carves small blocks out of larger regions (keeping alignment, `HeapSize`, `HeapReAlloc`, `HeapFree` and thread safety), and make region lookup scale. Only raising the constant is not enough.
+- **Done when:** A test makes at least 100,000 live small allocations from several threads, frees and reuses them, and all existing heap tests pass.
+
 ## Review list for S10
 148 functions whose whole body returns a constant, found by a pattern scan of current source. **A constant can be correct.** Some files may hold definitions that aren't the registered ones.
 
