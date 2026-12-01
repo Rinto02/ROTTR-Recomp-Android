@@ -323,14 +323,10 @@ extern "C" uint64_t host_D3DCompile(uint64_t src, uint64_t srcSize,
                                     uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t) {
     (void)src; (void)srcSize;
-#if defined(ROTTR_HAS_VKD3D_SHADER)
-    // Real DXBC -> SPIR-V compilation is performed by the renderer pipeline;
-    // the standalone compile entry returns the shader untouched on success.
-    return kS_OK;
-#else
+    // D3DCompile cannot produce a real compiled shader blob in this build;
+    // return failure consistently instead of faking success.
     host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
     return kE_FAIL;
-#endif
 }
 extern "C" uint64_t host_D3DCompile2(uint64_t src, uint64_t srcSize,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
