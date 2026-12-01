@@ -8,8 +8,7 @@ wineprefix/
 *.apk
 *.log
 logs/
-bin_input/*
-!bin_input/README.md
+bin_input/
 generated/
 build/
 __pycache__/
