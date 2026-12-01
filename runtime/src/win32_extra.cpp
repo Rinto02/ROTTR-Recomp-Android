@@ -73,7 +73,8 @@ extern "C" uint64_t host_SafeArrayDestroy(uint64_t, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_BCryptOpenAlgorithmProvider(uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t) {
-    return 0;  // STATUS_SUCCESS
+    fprintf(stderr, "UNIMPL bcrypt.dll!BCryptOpenAlgorithmProvider\n");
+    return 0xC00000BB;  // STATUS_NOT_SUPPORTED
 }
 extern "C" uint64_t host_BCryptCloseAlgorithmProvider(uint64_t, uint64_t, uint64_t,
                                                       uint64_t, uint64_t, uint64_t,
@@ -97,7 +98,8 @@ extern "C" uint64_t host_BCryptGenRandom(uint64_t, uint64_t, uint64_t buffer,
 }
 extern "C" uint64_t host_BCryptCreateHash(uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+    fprintf(stderr, "UNIMPL bcrypt.dll!BCryptCreateHash\n");
+    return 0xC00000BB;  // STATUS_NOT_SUPPORTED
 }
 extern "C" uint64_t host_BCryptHashData(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
