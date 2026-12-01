@@ -32,7 +32,7 @@ check_env() {
 check_files() {
     echo "== repository files"
     local f
-    for f in ROTTR_MASTER_PLAN.md CMakeLists.txt cmake/DxvkNative.cmake \
+    for f in ROTTR_MASTER_PLAN.md AGENTS.md IMPLEMENTATION_STEPS.md CMakeLists.txt cmake/DxvkNative.cmake \
              cmake/patch_dxvk.cmake cmake/android-arm64.meson.cross.in \
              android/build.gradle android/gradlew \
              android/src/main/cpp/CMakeLists.txt \
@@ -42,8 +42,8 @@ check_files() {
         [ -s "$f" ] && ok "$f" || bad "$f missing or empty"
     done
     local extra
-    extra=$(git ls-files '*.md' | grep -vx 'ROTTR_MASTER_PLAN.md' || true)
-    [ -z "$extra" ] && ok "only one tracked .md file" \
+    extra=$(git ls-files '*.md' | grep -vxE '(ROTTR_MASTER_PLAN|AGENTS|IMPLEMENTATION_STEPS)\.md' || true)
+    [ -z "$extra" ] && ok "no extra tracked .md files" \
         || bad "extra .md files: $(echo "$extra" | tr '\n' ' ')"
     # Every runtime source must be named in CMakeLists.txt, or it is not linked.
     local src missing=""
