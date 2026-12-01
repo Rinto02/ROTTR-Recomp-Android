@@ -45,8 +45,8 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S12** Translate Windows paths and make saves persist (code done, phone pending)
 - [x] **S13** Add the missing file functions (code done, phone pending)
 - [ ] **S14** Complete shared-user data (blocked: requires guest memory fixed-address mapping at 0x7FFE0000)
-- [ ] **S15** Complete PEB and TEB fields
-- [ ] **S16** Report the Steam/EOS ownership gate
+- [ ] **S15** Complete PEB and TEB fields (blocked: requires phone testing)
+- [ ] **S16** Report the Steam/EOS ownership gate (blocked: requires phone testing)
 - [x] **S17** Report optional hardware as absent (code done, phone pending)
 
 ### Phase C. Threads, synchronization and processes
