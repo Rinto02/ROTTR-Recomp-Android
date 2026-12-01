@@ -578,6 +578,366 @@ extern "C" uint64_t host_SetWindowTheme(uint64_t, uint64_t, uint64_t, uint64_t,
     return 0;
 }
 
+// Additional USER32 functions required by the game
+extern "C" uint64_t host_PeekMessageW(uint64_t lpMsg, uint64_t hWnd, uint64_t wMsgFilterMin,
+                                      uint64_t wMsgFilterMax, uint64_t wRemoveMsg,
+                                      uint64_t, uint64_t, uint64_t) {
+    (void)lpMsg; (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax; (void)wRemoveMsg;
+    return 0;  // No message
+}
+extern "C" uint64_t host_UnregisterHotKey(uint64_t hWnd, uint64_t id,
+                                          uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    (void)hWnd; (void)id;
+    return 1;
+}
+extern "C" uint64_t host_SetWindowTextW(uint64_t hWnd, uint64_t lpString,
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    (void)hWnd; (void)lpString;
+    return 1;
+}
+extern "C" uint64_t host_GetUserObjectInformationW(uint64_t hObj, uint64_t nIndex,
+                                                   uint64_t pvInfo, uint64_t nLength,
+                                                   uint64_t pnLengthNeeded, uint64_t,
+                                                   uint64_t, uint64_t) {
+    (void)hObj; (void)nIndex; (void)pvInfo; (void)nLength; (void)pnLengthNeeded;
+    return 0;
+}
+extern "C" uint64_t host_GetProcessWindowStation(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;  // Fake handle
+}
+extern "C" uint64_t host_MsgWaitForMultipleObjectsEx(uint64_t nCount, uint64_t pHandles,
+                                                     uint64_t dwTimeout, uint64_t dwWakeMask,
+                                                     uint64_t dwFlags, uint64_t, uint64_t,
+                                                     uint64_t) {
+    (void)nCount; (void)pHandles; (void)dwTimeout; (void)dwWakeMask; (void)dwFlags;
+    return 0xFFFFFFFF;  // WAIT_FAILED
+}
+extern "C" uint64_t host_PostThreadMessageW(uint64_t idThread, uint64_t Msg,
+                                            uint64_t wParam, uint64_t lParam,
+                                            uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)idThread; (void)Msg; (void)wParam; (void)lParam;
+    return 1;
+}
+extern "C" uint64_t host_DispatchMessageW(uint64_t lpMsg, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)lpMsg;
+    return 0;
+}
+extern "C" uint64_t host_SetDlgItemTextW(uint64_t hDlg, uint64_t nIDDlgItem,
+                                         uint64_t lpString, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    (void)hDlg; (void)nIDDlgItem; (void)lpString;
+    return 1;
+}
+extern "C" uint64_t host_GetDlgItem(uint64_t hDlg, uint64_t nIDDlgItem,
+                                    uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    (void)hDlg; (void)nIDDlgItem;
+    return 0;
+}
+extern "C" uint64_t host_EndDialog(uint64_t hDlg, uint64_t nResult,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    (void)hDlg; (void)nResult;
+    return 1;
+}
+extern "C" uint64_t host_RegisterHotKey(uint64_t hWnd, uint64_t id,
+                                        uint64_t fsModifiers, uint64_t vk,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd; (void)id; (void)fsModifiers; (void)vk;
+    return 1;
+}
+extern "C" uint64_t host_LoadBitmapW(uint64_t hInstance, uint64_t lpBitmapName,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    (void)hInstance; (void)lpBitmapName;
+    return 0;
+}
+extern "C" uint64_t host_GetPropA(uint64_t hWnd, uint64_t lpString,
+                                  uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t) {
+    (void)hWnd; (void)lpString;
+    return 0;
+}
+extern "C" uint64_t host_SetPropA(uint64_t hWnd, uint64_t lpString, uint64_t hData,
+                                  uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd; (void)lpString; (void)hData;
+    return 1;
+}
+extern "C" uint64_t host_CheckDlgButton(uint64_t hDlg, uint64_t nIDButton,
+                                        uint64_t uCheck, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    (void)hDlg; (void)nIDButton; (void)uCheck;
+    return 1;
+}
+extern "C" uint64_t host_EnableWindow(uint64_t hWnd, uint64_t bEnable,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    (void)hWnd; (void)bEnable;
+    return 1;
+}
+extern "C" uint64_t host_IsDlgButtonChecked(uint64_t hDlg, uint64_t nIDButton,
+                                            uint64_t, uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    (void)hDlg; (void)nIDButton;
+    return 1;  // BST_CHECKED
+}
+extern "C" uint64_t host_SendDlgItemMessageW(uint64_t hDlg, uint64_t nIDDlgItem,
+                                             uint64_t Msg, uint64_t wParam, uint64_t lParam,
+                                             uint64_t, uint64_t, uint64_t) {
+    (void)hDlg; (void)nIDDlgItem; (void)Msg; (void)wParam; (void)lParam;
+    return 0;
+}
+extern "C" uint64_t host_GetRawInputDeviceInfoW(uint64_t hDevice, uint64_t uiCommand,
+                                                uint64_t pData, uint64_t pcbSize,
+                                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hDevice; (void)uiCommand; (void)pData; (void)pcbSize;
+    return 0xFFFFFFFF;
+}
+extern "C" uint64_t host_PhysicalToLogicalPoint(uint64_t hWnd, uint64_t lpPoint,
+                                                uint64_t, uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    (void)hWnd; (void)lpPoint;
+    return 1;
+}
+extern "C" uint64_t host_LogicalToPhysicalPoint(uint64_t hWnd, uint64_t lpPoint,
+                                                uint64_t, uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    (void)hWnd; (void)lpPoint;
+    return 1;
+}
+extern "C" uint64_t host_GetPhysicalCursorPos(uint64_t lpPoint, uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)lpPoint;
+    return 1;
+}
+extern "C" uint64_t host_GetRawInputDeviceList(uint64_t pRawInputDeviceList,
+                                               uint64_t puiNumDevices, uint64_t cbSize,
+                                               uint64_t, uint64_t, uint64_t, uint64_t,
+                                               uint64_t) {
+    (void)pRawInputDeviceList; (void)puiNumDevices; (void)cbSize;
+    return 0;
+}
+extern "C" uint64_t host_SetPhysicalCursorPos(uint64_t X, uint64_t Y,
+                                              uint64_t, uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    (void)X; (void)Y;
+    return 1;
+}
+extern "C" uint64_t host_GetKeyNameTextW(uint64_t lParam, uint64_t lpString,
+                                         uint64_t cchSize, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    (void)lParam; (void)lpString; (void)cchSize;
+    return 0;
+}
+extern "C" uint64_t host_GetKeyboardLayoutNameW(uint64_t pwszKLID,
+                                                uint64_t, uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    (void)pwszKLID;
+    return 1;
+}
+extern "C" uint64_t host_ActivateKeyboardLayout(uint64_t hkl, uint64_t Flags,
+                                                uint64_t, uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    (void)hkl; (void)Flags;
+    return 1;
+}
+extern "C" uint64_t host_GetParent(uint64_t hWnd, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd;
+    return 0;
+}
+extern "C" uint64_t host_InsertMenuItemW(uint64_t hMenu, uint64_t item,
+                                         uint64_t fByPosition, uint64_t lpmi,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hMenu; (void)item; (void)fByPosition; (void)lpmi;
+    return 1;
+}
+extern "C" uint64_t host_GetSystemMenu(uint64_t hWnd, uint64_t bRevert,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    (void)hWnd; (void)bRevert;
+    return 1;  // Fake menu handle
+}
+extern "C" uint64_t host_DrawMenuBar(uint64_t hWnd, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd;
+    return 1;
+}
+extern "C" uint64_t host_mouse_event(uint64_t dwFlags, uint64_t dx, uint64_t dy,
+                                     uint64_t cButtons, uint64_t dwExtraInfo,
+                                     uint64_t, uint64_t, uint64_t) {
+    (void)dwFlags; (void)dx; (void)dy; (void)cButtons; (void)dwExtraInfo;
+    return 1;
+}
+extern "C" uint64_t host_SetWindowPlacement(uint64_t hWnd, uint64_t lpwndpl,
+                                            uint64_t, uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    (void)hWnd; (void)lpwndpl;
+    return 1;
+}
+extern "C" uint64_t host_PostMessageW(uint64_t hWnd, uint64_t Msg, uint64_t wParam,
+                                      uint64_t lParam, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)hWnd; (void)Msg; (void)wParam; (void)lParam;
+    return 1;
+}
+extern "C" uint64_t host_FlashWindowEx(uint64_t pfwi, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)pfwi;
+    return 1;
+}
+extern "C" uint64_t host_IntersectRect(uint64_t lpDestRect, uint64_t lpSrc1Rect,
+                                       uint64_t lpSrc2Rect, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    (void)lpDestRect; (void)lpSrc1Rect; (void)lpSrc2Rect;
+    return 1;
+}
+extern "C" uint64_t host_SetClassLongPtrW(uint64_t hWnd, uint64_t nIndex, uint64_t dwNewLong,
+                                          uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    (void)hWnd; (void)nIndex; (void)dwNewLong;
+    return 0;
+}
+extern "C" uint64_t host_InvalidateRect(uint64_t hWnd, uint64_t lpRect, uint64_t bErase,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd; (void)lpRect; (void)bErase;
+    return 1;
+}
+extern "C" uint64_t host_GetUpdateRect(uint64_t hWnd, uint64_t lpRect, uint64_t bErase,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd; (void)lpRect; (void)bErase;
+    return 0;
+}
+extern "C" uint64_t host_GetClassNameW(uint64_t hWnd, uint64_t lpClassName,
+                                       uint64_t nMaxCount, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    (void)hWnd; (void)lpClassName; (void)nMaxCount;
+    return 0;
+}
+extern "C" uint64_t host_EnumWindows(uint64_t lpEnumFunc, uint64_t lParam,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t) {
+    (void)lpEnumFunc; (void)lParam;
+    return 1;
+}
+extern "C" uint64_t host_SetActiveWindow(uint64_t hWnd, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd;
+    return 1;  // Previous active window
+}
+extern "C" uint64_t host_DrawTextW(uint64_t hDC, uint64_t lpchText, uint64_t cchText,
+                                   uint64_t lpRect, uint64_t uFormat, uint64_t,
+                                   uint64_t, uint64_t) {
+    (void)hDC; (void)lpchText; (void)cchText; (void)lpRect; (void)uFormat;
+    return 0;
+}
+extern "C" uint64_t host_GetWindowPlacement(uint64_t hWnd, uint64_t lpwndpl,
+                                            uint64_t, uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    (void)hWnd; (void)lpwndpl;
+    return 1;
+}
+extern "C" uint64_t host_CreateWindowExW(uint64_t dwExStyle, uint64_t lpClassName,
+                                         uint64_t lpWindowName, uint64_t dwStyle,
+                                         uint64_t X, uint64_t Y, uint64_t nWidth,
+                                         uint64_t nHeight, uint64_t hWndParent,
+                                         uint64_t hMenu, uint64_t hInstance,
+                                         uint64_t lpParam) {
+    (void)dwExStyle; (void)lpClassName; (void)lpWindowName; (void)dwStyle;
+    (void)X; (void)Y; (void)nWidth; (void)nHeight; (void)hWndParent;
+    (void)hMenu; (void)hInstance; (void)lpParam;
+    return 1;  // Fake window handle
+}
+extern "C" uint64_t host_RegisterClassExW(uint64_t lpwcx, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)lpwcx;
+    return 1;  // Fake atom
+}
+extern "C" uint64_t host_UnregisterClassW(uint64_t lpClassName, uint64_t hInstance,
+                                          uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    (void)lpClassName; (void)hInstance;
+    return 1;
+}
+extern "C" uint64_t host_WaitMessage(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_SendInput(uint64_t cInputs, uint64_t pInputs, uint64_t cbSize,
+                                   uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)cInputs; (void)pInputs; (void)cbSize;
+    return cInputs;
+}
+extern "C" uint64_t host_GetMessageW(uint64_t lpMsg, uint64_t hWnd, uint64_t wMsgFilterMin,
+                                     uint64_t wMsgFilterMax, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    (void)lpMsg; (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax;
+    return 0;  // No message / WM_QUIT
+}
+extern "C" uint64_t host_DefWindowProcW(uint64_t hWnd, uint64_t Msg, uint64_t wParam,
+                                        uint64_t lParam, uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    (void)hWnd; (void)Msg; (void)wParam; (void)lParam;
+    return 0;
+}
+extern "C" uint64_t host_UpdateWindow(uint64_t hWnd, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWnd;
+    return 1;
+}
+extern "C" uint64_t host_BeginPaint(uint64_t hWnd, uint64_t lpPaint,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t) {
+    (void)hWnd; (void)lpPaint;
+    return 1;  // Fake HDC
+}
+extern "C" uint64_t host_EndPaint(uint64_t hWnd, uint64_t lpPaint,
+                                  uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t) {
+    (void)hWnd; (void)lpPaint;
+    return 1;
+}
+extern "C" uint64_t host_OpenClipboard(uint64_t hWndNewOwner, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hWndNewOwner;
+    return 1;
+}
+extern "C" uint64_t host_CloseClipboard(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_SetClipboardData(uint64_t uFormat, uint64_t hMem,
+                                          uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t) {
+    (void)uFormat; (void)hMem;
+    return 1;
+}
+extern "C" uint64_t host_EmptyClipboard(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;
+}
+extern "C" uint64_t host_GetClipboardData(uint64_t uFormat, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)uFormat;
+    return 0;
+}
+extern "C" uint64_t host_CharLowerBuffA(uint64_t lpString, uint64_t cchLength,
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    (void)lpString; (void)cchLength;
+    return 1;
+}
+extern "C" uint64_t host_DialogBoxParamW(uint64_t hInstance, uint64_t lpTemplateName,
+                                         uint64_t hWndParent, uint64_t lpDialogFunc,
+                                         uint64_t dwInitParam, uint64_t, uint64_t, uint64_t) {
+    (void)hInstance; (void)lpTemplateName; (void)hWndParent; (void)lpDialogFunc; (void)dwInitParam;
+    return -1;
+}
+
 void registerUserHostModules() {
     HostModule user;
     user.name = "user32.dll";
@@ -651,6 +1011,68 @@ void registerUserHostModules() {
         {"GetDC", reinterpret_cast<uint64_t>(&host_GetDC)},
         {"ReleaseDC", reinterpret_cast<uint64_t>(&host_ReleaseDC)},
         {"GetDesktopWindow", reinterpret_cast<uint64_t>(&host_GetDesktopWindow)},
+        {"PeekMessageW", reinterpret_cast<uint64_t>(&host_PeekMessageW)},
+        {"UnregisterHotKey", reinterpret_cast<uint64_t>(&host_UnregisterHotKey)},
+        {"SetWindowTextW", reinterpret_cast<uint64_t>(&host_SetWindowTextW)},
+        {"GetUserObjectInformationW", reinterpret_cast<uint64_t>(&host_GetUserObjectInformationW)},
+        {"GetProcessWindowStation", reinterpret_cast<uint64_t>(&host_GetProcessWindowStation)},
+        {"MsgWaitForMultipleObjectsEx", reinterpret_cast<uint64_t>(&host_MsgWaitForMultipleObjectsEx)},
+        {"PostThreadMessageW", reinterpret_cast<uint64_t>(&host_PostThreadMessageW)},
+        {"DispatchMessageW", reinterpret_cast<uint64_t>(&host_DispatchMessageW)},
+        {"SetDlgItemTextW", reinterpret_cast<uint64_t>(&host_SetDlgItemTextW)},
+        {"GetDlgItem", reinterpret_cast<uint64_t>(&host_GetDlgItem)},
+        {"EndDialog", reinterpret_cast<uint64_t>(&host_EndDialog)},
+        {"RegisterHotKey", reinterpret_cast<uint64_t>(&host_RegisterHotKey)},
+        {"LoadBitmapW", reinterpret_cast<uint64_t>(&host_LoadBitmapW)},
+        {"GetPropA", reinterpret_cast<uint64_t>(&host_GetPropA)},
+        {"SetPropA", reinterpret_cast<uint64_t>(&host_SetPropA)},
+        {"CheckDlgButton", reinterpret_cast<uint64_t>(&host_CheckDlgButton)},
+        {"EnableWindow", reinterpret_cast<uint64_t>(&host_EnableWindow)},
+        {"IsDlgButtonChecked", reinterpret_cast<uint64_t>(&host_IsDlgButtonChecked)},
+        {"SendDlgItemMessageW", reinterpret_cast<uint64_t>(&host_SendDlgItemMessageW)},
+        {"GetRawInputDeviceInfoW", reinterpret_cast<uint64_t>(&host_GetRawInputDeviceInfoW)},
+        {"PhysicalToLogicalPoint", reinterpret_cast<uint64_t>(&host_PhysicalToLogicalPoint)},
+        {"LogicalToPhysicalPoint", reinterpret_cast<uint64_t>(&host_LogicalToPhysicalPoint)},
+        {"GetPhysicalCursorPos", reinterpret_cast<uint64_t>(&host_GetPhysicalCursorPos)},
+        {"GetRawInputDeviceList", reinterpret_cast<uint64_t>(&host_GetRawInputDeviceList)},
+        {"SetPhysicalCursorPos", reinterpret_cast<uint64_t>(&host_SetPhysicalCursorPos)},
+        {"GetKeyNameTextW", reinterpret_cast<uint64_t>(&host_GetKeyNameTextW)},
+        {"GetKeyboardLayoutNameW", reinterpret_cast<uint64_t>(&host_GetKeyboardLayoutNameW)},
+        {"ActivateKeyboardLayout", reinterpret_cast<uint64_t>(&host_ActivateKeyboardLayout)},
+        {"GetParent", reinterpret_cast<uint64_t>(&host_GetParent)},
+        {"InsertMenuItemW", reinterpret_cast<uint64_t>(&host_InsertMenuItemW)},
+        {"GetSystemMenu", reinterpret_cast<uint64_t>(&host_GetSystemMenu)},
+        {"DrawMenuBar", reinterpret_cast<uint64_t>(&host_DrawMenuBar)},
+        {"mouse_event", reinterpret_cast<uint64_t>(&host_mouse_event)},
+        {"SetWindowPlacement", reinterpret_cast<uint64_t>(&host_SetWindowPlacement)},
+        {"PostMessageW", reinterpret_cast<uint64_t>(&host_PostMessageW)},
+        {"FlashWindowEx", reinterpret_cast<uint64_t>(&host_FlashWindowEx)},
+        {"IntersectRect", reinterpret_cast<uint64_t>(&host_IntersectRect)},
+        {"SetClassLongPtrW", reinterpret_cast<uint64_t>(&host_SetClassLongPtrW)},
+        {"InvalidateRect", reinterpret_cast<uint64_t>(&host_InvalidateRect)},
+        {"GetUpdateRect", reinterpret_cast<uint64_t>(&host_GetUpdateRect)},
+        {"GetClassNameW", reinterpret_cast<uint64_t>(&host_GetClassNameW)},
+        {"EnumWindows", reinterpret_cast<uint64_t>(&host_EnumWindows)},
+        {"SetActiveWindow", reinterpret_cast<uint64_t>(&host_SetActiveWindow)},
+        {"DrawTextW", reinterpret_cast<uint64_t>(&host_DrawTextW)},
+        {"GetWindowPlacement", reinterpret_cast<uint64_t>(&host_GetWindowPlacement)},
+        {"CreateWindowExW", reinterpret_cast<uint64_t>(&host_CreateWindowExW)},
+        {"RegisterClassExW", reinterpret_cast<uint64_t>(&host_RegisterClassExW)},
+        {"UnregisterClassW", reinterpret_cast<uint64_t>(&host_UnregisterClassW)},
+        {"WaitMessage", reinterpret_cast<uint64_t>(&host_WaitMessage)},
+        {"SendInput", reinterpret_cast<uint64_t>(&host_SendInput)},
+        {"GetMessageW", reinterpret_cast<uint64_t>(&host_GetMessageW)},
+        {"DefWindowProcW", reinterpret_cast<uint64_t>(&host_DefWindowProcW)},
+        {"UpdateWindow", reinterpret_cast<uint64_t>(&host_UpdateWindow)},
+        {"BeginPaint", reinterpret_cast<uint64_t>(&host_BeginPaint)},
+        {"EndPaint", reinterpret_cast<uint64_t>(&host_EndPaint)},
+        {"OpenClipboard", reinterpret_cast<uint64_t>(&host_OpenClipboard)},
+        {"CloseClipboard", reinterpret_cast<uint64_t>(&host_CloseClipboard)},
+        {"SetClipboardData", reinterpret_cast<uint64_t>(&host_SetClipboardData)},
+        {"EmptyClipboard", reinterpret_cast<uint64_t>(&host_EmptyClipboard)},
+        {"GetClipboardData", reinterpret_cast<uint64_t>(&host_GetClipboardData)},
+        {"CharLowerBuffA", reinterpret_cast<uint64_t>(&host_CharLowerBuffA)},
+        {"DialogBoxParamW", reinterpret_cast<uint64_t>(&host_DialogBoxParamW)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());

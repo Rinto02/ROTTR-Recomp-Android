@@ -18,6 +18,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/eventfd.h>
 
 namespace rottr {
 namespace {
@@ -357,6 +358,206 @@ extern "C" uint64_t host_inet_ntoa(uint64_t address, uint64_t, uint64_t, uint64_
     return reinterpret_cast<uint64_t>(buffer);
 }
 
+// Additional WS2_32 functions required by the game
+extern "C" uint64_t host_WSACreateEvent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Create a manual-reset event using eventfd
+    int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (fd < 0) {
+        g_wsaError = kWsaEinval;
+        return kInvalidSocket;
+    }
+    g_wsaError = 0;
+    return static_cast<uint64_t>(fd);
+}
+
+extern "C" uint64_t host_WSACloseEvent(uint64_t hEvent, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hEvent == kInvalidSocket) {
+        g_wsaError = kWsaEinval;
+        return kSocketError;
+    }
+    int result = ::close(static_cast<int>(hEvent));
+    if (result != 0) g_wsaError = wsaFromErrno(errno);
+    return result == 0 ? 0 : kSocketError;
+}
+
+extern "C" uint64_t host_WSAEventSelect(uint64_t socketHandle, uint64_t hEvent,
+                                        uint64_t lNetworkEvents, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    (void)hEvent; (void)lNetworkEvents;
+    if (socketHandle == kInvalidSocket) {
+        g_wsaError = kWsaEnotsock;
+        return kSocketError;
+    }
+    // For now, just return success - full implementation would need epoll/kqueue integration
+    g_wsaError = 0;
+    return 0;
+}
+
+extern "C" uint64_t host_WSAEnumNetworkEvents(uint64_t socketHandle, uint64_t hEvent,
+                                              uint64_t lpNetworkEvents, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    (void)hEvent;
+    if (socketHandle == kInvalidSocket) {
+        g_wsaError = kWsaEnotsock;
+        return kSocketError;
+    }
+    // Return no events for now
+    if (lpNetworkEvents) {
+        std::memset(reinterpret_cast<void*>(lpNetworkEvents), 0, 32);  // WSANETWORKEVENTS size
+    }
+    g_wsaError = 0;
+    return 0;
+}
+
+extern "C" uint64_t host_WSAResetEvent(uint64_t hEvent, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hEvent == kInvalidSocket) {
+        g_wsaError = kWsaEinval;
+        return kSocketError;
+    }
+    // Read the eventfd to reset it
+    uint64_t value;
+    ssize_t result = ::read(static_cast<int>(hEvent), &value, sizeof(value));
+    if (result < 0 && errno != EAGAIN) {
+        g_wsaError = wsaFromErrno(errno);
+        return kSocketError;
+    }
+    g_wsaError = 0;
+    return 0;
+}
+
+extern "C" uint64_t host_WSASetEvent(uint64_t hEvent, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hEvent == kInvalidSocket) {
+        g_wsaError = kWsaEinval;
+        return kSocketError;
+    }
+    // Write to eventfd to signal it
+    uint64_t value = 1;
+    ssize_t result = ::write(static_cast<int>(hEvent), &value, sizeof(value));
+    if (result < 0) {
+        g_wsaError = wsaFromErrno(errno);
+        return kSocketError;
+    }
+    g_wsaError = 0;
+    return 0;
+}
+
+extern "C" uint64_t host_WSAWaitForMultipleEvents(uint64_t cEvents, uint64_t lphEvents,
+                                                  uint64_t fWaitAll, uint64_t dwTimeout,
+                                                  uint64_t fAlertable, uint64_t, uint64_t,
+                                                  uint64_t) {
+    (void)fWaitAll; (void)fAlertable; (void)lphEvents;
+    if (cEvents == 0 || cEvents > 64) {
+        g_wsaError = kWsaEinval;
+        return 0xFFFFFFFF;  // WSA_WAIT_FAILED
+    }
+    // For now, just return timeout
+    if (dwTimeout == 0xFFFFFFFF) {
+        // Infinite wait - not implemented
+        g_wsaError = kWsaEinval;
+        return 0xFFFFFFFF;
+    }
+    g_wsaError = kWsaEtimeout;
+    return 0xFFFFFFFF;  // WSA_WAIT_TIMEOUT
+}
+
+extern "C" uint64_t host_WSAIoctl(uint64_t socketHandle, uint64_t dwIoControlCode,
+                                  uint64_t lpvInBuffer, uint64_t cbInBuffer,
+                                  uint64_t lpvOutBuffer, uint64_t cbOutBuffer,
+                                  uint64_t lpcbBytesReturned, uint64_t lpOverlapped,
+                                  uint64_t lpCompletionRoutine) {
+    (void)socketHandle; (void)dwIoControlCode; (void)lpvInBuffer; (void)cbInBuffer;
+    (void)lpvOutBuffer; (void)cbOutBuffer; (void)lpcbBytesReturned;
+    (void)lpOverlapped; (void)lpCompletionRoutine;
+    g_wsaError = kWsaEinval;
+    return kSocketError;
+}
+
+extern "C" uint64_t host_inet_ntop(uint64_t af, uint64_t src, uint64_t dst,
+                                   uint64_t size, uint64_t, uint64_t, uint64_t,
+                                   uint64_t) {
+    if (src == 0 || dst == 0 || size == 0) {
+        g_wsaError = kWsaEinval;
+        return 0;
+    }
+    const void* srcAddr = reinterpret_cast<const void*>(src);
+    char* dstStr = reinterpret_cast<char*>(dst);
+    const char* result = inet_ntop(static_cast<int>(af), srcAddr, dstStr, static_cast<socklen_t>(size));
+    if (result == nullptr) {
+        g_wsaError = wsaFromErrno(errno);
+        return 0;
+    }
+    g_wsaError = 0;
+    return reinterpret_cast<uint64_t>(dstStr);
+}
+
+extern "C" uint64_t host_inet_pton(uint64_t af, uint64_t src, uint64_t dst,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t) {
+    if (src == 0 || dst == 0) {
+        g_wsaError = kWsaEinval;
+        return 0;
+    }
+    const char* srcStr = reinterpret_cast<const char*>(src);
+    void* dstAddr = reinterpret_cast<void*>(dst);
+    int result = inet_pton(static_cast<int>(af), srcStr, dstAddr);
+    if (result <= 0) {
+        g_wsaError = (result == 0) ? kWsaEhostNotFound : wsaFromErrno(errno);
+        return 0;
+    }
+    g_wsaError = 0;
+    return 1;
+}
+
+extern "C" uint64_t host_getnameinfo(uint64_t sa, uint64_t salen, uint64_t host,
+                                     uint64_t hostlen, uint64_t serv, uint64_t servlen,
+                                     uint64_t flags, uint64_t) {
+    if (sa == 0 || salen == 0) {
+        g_wsaError = kWsaEinval;
+        return kWsaEinval;
+    }
+    sockaddr* addr = reinterpret_cast<sockaddr*>(sa);
+    char hostBuf[256] = {0};
+    char servBuf[32] = {0};
+    int result = ::getnameinfo(addr, static_cast<socklen_t>(salen),
+                               hostBuf, sizeof(hostBuf),
+                               servBuf, sizeof(servBuf),
+                               static_cast<int>(flags));
+    if (result != 0) {
+        g_wsaError = kWsaEhostNotFound;
+        return kWsaEhostNotFound;
+    }
+    if (host && hostlen > 0) {
+        std::strncpy(reinterpret_cast<char*>(host), hostBuf, static_cast<size_t>(hostlen) - 1);
+    }
+    if (serv && servlen > 0) {
+        std::strncpy(reinterpret_cast<char*>(serv), servBuf, static_cast<size_t>(servlen) - 1);
+    }
+    g_wsaError = 0;
+    return 0;
+}
+
+extern "C" uint64_t host_WSAAddressToStringW(uint64_t lpsaAddress, uint64_t dwAddressLength,
+                                             uint64_t, uint64_t lpszAddressString,
+                                             uint64_t lpdwAddressStringLength,
+                                             uint64_t, uint64_t, uint64_t) {
+    (void)lpsaAddress; (void)dwAddressLength; (void)lpszAddressString; (void)lpdwAddressStringLength;
+    g_wsaError = kWsaEinval;
+    return kSocketError;
+}
+
+extern "C" uint64_t host_WSAStringToAddressW(uint64_t AddressString, uint64_t AddressFamily,
+                                             uint64_t, uint64_t lpAddress,
+                                             uint64_t lpAddressLength, uint64_t, uint64_t,
+                                             uint64_t) {
+    (void)AddressString; (void)AddressFamily; (void)lpAddress; (void)lpAddressLength;
+    g_wsaError = kWsaEinval;
+    return kSocketError;
+}
+
 void registerNetHostModule() {
     HostModule module;
     module.name = "ws2_32.dll";
@@ -378,6 +579,19 @@ void registerNetHostModule() {
         {"ntohl", reinterpret_cast<uint64_t>(&host_ntohl)},
         {"inet_addr", reinterpret_cast<uint64_t>(&host_inet_addr)},
         {"inet_ntoa", reinterpret_cast<uint64_t>(&host_inet_ntoa)},
+        {"WSACreateEvent", reinterpret_cast<uint64_t>(&host_WSACreateEvent)},
+        {"WSACloseEvent", reinterpret_cast<uint64_t>(&host_WSACloseEvent)},
+        {"WSAEventSelect", reinterpret_cast<uint64_t>(&host_WSAEventSelect)},
+        {"WSAEnumNetworkEvents", reinterpret_cast<uint64_t>(&host_WSAEnumNetworkEvents)},
+        {"WSAResetEvent", reinterpret_cast<uint64_t>(&host_WSAResetEvent)},
+        {"WSASetEvent", reinterpret_cast<uint64_t>(&host_WSASetEvent)},
+        {"WSAWaitForMultipleEvents", reinterpret_cast<uint64_t>(&host_WSAWaitForMultipleEvents)},
+        {"WSAIoctl", reinterpret_cast<uint64_t>(&host_WSAIoctl)},
+        {"inet_ntop", reinterpret_cast<uint64_t>(&host_inet_ntop)},
+        {"inet_pton", reinterpret_cast<uint64_t>(&host_inet_pton)},
+        {"getnameinfo", reinterpret_cast<uint64_t>(&host_getnameinfo)},
+        {"WSAAddressToStringW", reinterpret_cast<uint64_t>(&host_WSAAddressToStringW)},
+        {"WSAStringToAddressW", reinterpret_cast<uint64_t>(&host_WSAStringToAddressW)},
     };
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     hostModules().push_back(std::move(module));

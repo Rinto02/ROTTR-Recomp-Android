@@ -162,6 +162,136 @@ extern "C" uint64_t host_CryptStringToBinaryW(uint64_t, uint64_t, uint64_t, uint
                                               uint64_t) {
     return fail(87);
 }
+
+// Additional CRYPT32 functions required by the game
+extern "C" uint64_t host_CertGetCertificateContextProperty(uint64_t pCertContext,
+                                                           uint64_t dwPropId,
+                                                           uint64_t pvData,
+                                                           uint64_t pcbData,
+                                                           uint64_t, uint64_t, uint64_t,
+                                                           uint64_t) {
+    (void)pCertContext; (void)dwPropId; (void)pvData; (void)pcbData;
+    return fail(87);
+}
+extern "C" uint64_t host_CertDuplicateCertificateContext(uint64_t pCertContext,
+                                                         uint64_t, uint64_t, uint64_t,
+                                                         uint64_t, uint64_t, uint64_t,
+                                                         uint64_t) {
+    (void)pCertContext;
+    return pCertContext;  // Return same context (simplified)
+}
+extern "C" uint64_t host_CertEnumCertificatesInStore(uint64_t hCertStore,
+                                                     uint64_t pPrevCertContext,
+                                                     uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t) {
+    (void)hCertStore; (void)pPrevCertContext;
+    return 0;  // No more certificates
+}
+extern "C" uint64_t host_CertOpenSystemStoreW(uint64_t hProv, uint64_t szSubsystemProtocol,
+                                              uint64_t, uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    (void)hProv; (void)szSubsystemProtocol;
+    return 1;  // Fake store handle
+}
+extern "C" uint64_t host_CertFreeCertificateContext(uint64_t pCertContext,
+                                                    uint64_t, uint64_t, uint64_t,
+                                                    uint64_t, uint64_t, uint64_t,
+                                                    uint64_t) {
+    (void)pCertContext;
+    return 1;
+}
+extern "C" uint64_t host_CryptQueryObject(uint64_t dwObjectType, uint64_t pvObject,
+                                          uint64_t dwExpectedContentTypeFlags,
+                                          uint64_t dwExpectedFormatTypeFlags,
+                                          uint64_t dwFlags, uint64_t pdwMsgAndCertEncodingType,
+                                          uint64_t pdwContentType, uint64_t pdwFormatType,
+                                          uint64_t phCertStore, uint64_t phMsg,
+                                          uint64_t ppvContext, uint64_t, uint64_t) {
+    (void)dwObjectType; (void)pvObject; (void)dwExpectedContentTypeFlags;
+    (void)dwExpectedFormatTypeFlags; (void)dwFlags;
+    (void)pdwMsgAndCertEncodingType; (void)pdwContentType; (void)pdwFormatType;
+    (void)phCertStore; (void)phMsg; (void)ppvContext;
+    return fail(87);
+}
+extern "C" uint64_t host_CertGetNameStringW(uint64_t pCertContext, uint64_t dwType,
+                                            uint64_t dwFlags, uint64_t pvTypePara,
+                                            uint64_t pszNameString, uint64_t cchNameString,
+                                            uint64_t, uint64_t) {
+    (void)pCertContext; (void)dwType; (void)dwFlags; (void)pvTypePara;
+    (void)pszNameString; (void)cchNameString;
+    return 0;
+}
+extern "C" uint64_t host_CertFindCertificateInStore(uint64_t hCertStore,
+                                                    uint64_t dwCertEncodingType,
+                                                    uint64_t dwFindFlags,
+                                                    uint64_t dwFindType,
+                                                    uint64_t pvFindPara,
+                                                    uint64_t pPrevCertContext,
+                                                    uint64_t, uint64_t) {
+    (void)hCertStore; (void)dwCertEncodingType; (void)dwFindFlags;
+    (void)dwFindType; (void)pvFindPara; (void)pPrevCertContext;
+    return 0;  // Not found
+}
+extern "C" uint64_t host_CryptMsgGetParam(uint64_t hCryptMsg, uint64_t dwParamType,
+                                          uint64_t dwIndex, uint64_t pvData,
+                                          uint64_t pcbData, uint64_t, uint64_t, uint64_t) {
+    (void)hCryptMsg; (void)dwParamType; (void)dwIndex; (void)pvData; (void)pcbData;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptMsgClose(uint64_t hCryptMsg, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hCryptMsg;
+    return 1;
+}
+extern "C" uint64_t host_CertCreateCertificateContext(uint64_t dwCertEncodingType,
+                                                      uint64_t pbCertEncoded,
+                                                      uint64_t cbCertEncoded,
+                                                      uint64_t, uint64_t, uint64_t,
+                                                      uint64_t, uint64_t) {
+    (void)dwCertEncodingType; (void)pbCertEncoded; (void)cbCertEncoded;
+    return 1;  // Fake context
+}
+extern "C" uint64_t host_CertAddEncodedCertificateToStore(uint64_t hCertStore,
+                                                          uint64_t dwCertEncodingType,
+                                                          uint64_t pbCertEncoded,
+                                                          uint64_t cbCertEncoded,
+                                                          uint64_t dwAddDisposition,
+                                                          uint64_t ppCertContext,
+                                                          uint64_t, uint64_t) {
+    (void)hCertStore; (void)dwCertEncodingType; (void)pbCertEncoded;
+    (void)cbCertEncoded; (void)dwAddDisposition; (void)ppCertContext;
+    return fail(87);
+}
+extern "C" uint64_t host_CertFreeCertificateChain(uint64_t pChainContext,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t) {
+    (void)pChainContext;
+    return 1;
+}
+extern "C" uint64_t host_CertGetCertificateChain(uint64_t hChainEngine,
+                                                 uint64_t pCertContext,
+                                                 uint64_t pTime,
+                                                 uint64_t hAdditionalStore,
+                                                 uint64_t pPara,
+                                                 uint64_t dwFlags,
+                                                 uint64_t pvReserved,
+                                                 uint64_t ppChainContext,
+                                                 uint64_t, uint64_t) {
+    (void)hChainEngine; (void)pCertContext; (void)pTime; (void)hAdditionalStore;
+    (void)pPara; (void)dwFlags; (void)pvReserved; (void)ppChainContext;
+    return fail(87);
+}
+extern "C" uint64_t host_CertVerifyCertificateChainPolicy(uint64_t pszPolicyOID,
+                                                          uint64_t pChainContext,
+                                                          uint64_t pPolicyPara,
+                                                          uint64_t pvReserved,
+                                                          uint64_t, uint64_t, uint64_t,
+                                                          uint64_t) {
+    (void)pszPolicyOID; (void)pChainContext; (void)pPolicyPara; (void)pvReserved;
+    return fail(87);
+}
+
 extern "C" uint64_t host_WinVerifyTrust(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
     // K4.3: WinVerifyTrust must never report trust without verifying it.
@@ -171,6 +301,260 @@ extern "C" uint64_t host_CryptRetrieveObjectByUrl(uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
     return fail(87);
+}
+
+// ---- advapi32 ----
+extern "C" uint64_t host_SystemFunction036(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);  // ERROR_INVALID_PARAMETER
+}
+extern "C" uint64_t host_CredDeleteW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);
+}
+extern "C" uint64_t host_CredFree(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0;
+}
+extern "C" uint64_t host_CredReadW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);
+}
+extern "C" uint64_t host_CredWriteW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);
+}
+extern "C" uint64_t host_GetUserNameW(uint64_t lpBuffer, uint64_t pcbBuffer,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    if (lpBuffer && pcbBuffer) {
+        const char* name = "android";
+        size_t len = std::strlen(name);
+        if (*reinterpret_cast<uint32_t*>(pcbBuffer) > len) {
+            std::memcpy(reinterpret_cast<void*>(lpBuffer), name, len + 1);
+            *reinterpret_cast<uint32_t*>(pcbBuffer) = static_cast<uint32_t>(len + 1);
+            return 1;
+        }
+        *reinterpret_cast<uint32_t*>(pcbBuffer) = static_cast<uint32_t>(len + 1);
+    }
+    return fail(122);  // ERROR_INSUFFICIENT_BUFFER
+}
+extern "C" uint64_t host_OpenProcessToken(uint64_t ProcessHandle, uint64_t DesiredAccess,
+                                          uint64_t TokenHandle, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    (void)ProcessHandle; (void)DesiredAccess;
+    if (TokenHandle) {
+        *reinterpret_cast<uint64_t*>(TokenHandle) = 1;  // Fake token handle
+    }
+    return 1;
+}
+extern "C" uint64_t host_RegQueryValueExW(uint64_t hKey, uint64_t lpValueName,
+                                          uint64_t lpReserved, uint64_t lpType,
+                                          uint64_t lpData, uint64_t lpcbData,
+                                          uint64_t, uint64_t) {
+    (void)hKey; (void)lpValueName; (void)lpReserved; (void)lpData;
+    if (lpType) *reinterpret_cast<uint32_t*>(lpType) = 1;  // REG_SZ
+    if (lpcbData) *reinterpret_cast<uint32_t*>(lpcbData) = 0;
+    return 2;  // ERROR_FILE_NOT_FOUND
+}
+extern "C" uint64_t host_AdjustTokenPrivileges(uint64_t TokenHandle, uint64_t DisableAllPrivileges,
+                                               uint64_t NewState, uint64_t BufferLength,
+                                               uint64_t PreviousState, uint64_t ReturnLength,
+                                               uint64_t, uint64_t) {
+    (void)TokenHandle; (void)DisableAllPrivileges; (void)NewState; (void)BufferLength;
+    (void)PreviousState; (void)ReturnLength;
+    return 1;
+}
+extern "C" uint64_t host_RegisterEventSourceW(uint64_t lpUNCServerName, uint64_t lpSourceName,
+                                              uint64_t, uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    (void)lpUNCServerName; (void)lpSourceName;
+    return 1;  // Fake event source handle
+}
+extern "C" uint64_t host_ReportEventW(uint64_t hEventLog, uint64_t wType, uint64_t wCategory,
+                                      uint64_t dwEventID, uint64_t lpUserSid, uint64_t wNumStrings,
+                                      uint64_t dwDataSize, uint64_t lpStrings, uint64_t lpRawData,
+                                      uint64_t, uint64_t, uint64_t) {
+    (void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID; (void)lpUserSid;
+    (void)wNumStrings; (void)dwDataSize; (void)lpStrings; (void)lpRawData;
+    return 1;
+}
+extern "C" uint64_t host_DeregisterEventSource(uint64_t hEventLog, uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hEventLog;
+    return 1;
+}
+extern "C" uint64_t host_RegOpenKeyExW(uint64_t hKey, uint64_t lpSubKey, uint64_t ulOptions,
+                                       uint64_t samDesired, uint64_t phkResult,
+                                       uint64_t, uint64_t, uint64_t) {
+    (void)hKey; (void)lpSubKey; (void)ulOptions; (void)samDesired;
+    if (phkResult) *reinterpret_cast<uint64_t*>(phkResult) = 1;
+    return 2;  // ERROR_FILE_NOT_FOUND
+}
+extern "C" uint64_t host_RegSetValueExW(uint64_t hKey, uint64_t lpValueName, uint64_t Reserved,
+                                        uint64_t dwType, uint64_t lpData, uint64_t cbData,
+                                        uint64_t, uint64_t) {
+    (void)hKey; (void)lpValueName; (void)Reserved; (void)dwType; (void)lpData; (void)cbData;
+    return 0;
+}
+extern "C" uint64_t host_RegCreateKeyExW(uint64_t hKey, uint64_t lpSubKey, uint64_t Reserved,
+                                         uint64_t lpClass, uint64_t dwOptions, uint64_t samDesired,
+                                         uint64_t lpSecurityAttributes, uint64_t phkResult,
+                                         uint64_t lpdwDisposition, uint64_t, uint64_t) {
+    (void)hKey; (void)lpSubKey; (void)Reserved; (void)lpClass; (void)dwOptions;
+    (void)samDesired; (void)lpSecurityAttributes;
+    if (phkResult) *reinterpret_cast<uint64_t*>(phkResult) = 1;
+    if (lpdwDisposition) *reinterpret_cast<uint32_t*>(lpdwDisposition) = 1;  // REG_CREATED_NEW_KEY
+    return 0;
+}
+extern "C" uint64_t host_CryptEnumProvidersW(uint64_t dwIndex, uint64_t pdwReserved,
+                                             uint64_t dwFlags, uint64_t pdwProvType,
+                                             uint64_t pszProvName, uint64_t pcbProvName,
+                                             uint64_t, uint64_t) {
+    (void)dwIndex; (void)pdwReserved; (void)dwFlags; (void)pdwProvType;
+    (void)pszProvName; (void)pcbProvName;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptSignHashW(uint64_t hHash, uint64_t dwKeySpec, uint64_t sDescription,
+                                        uint64_t dwFlags, uint64_t pbSignature, uint64_t pdwSigLen,
+                                        uint64_t, uint64_t) {
+    (void)hHash; (void)dwKeySpec; (void)sDescription; (void)dwFlags; (void)pbSignature; (void)pdwSigLen;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptDestroyHash(uint64_t hHash, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hHash;
+    return 1;
+}
+extern "C" uint64_t host_CryptCreateHash(uint64_t hProv, uint64_t Algid, uint64_t hKey,
+                                         uint64_t dwFlags, uint64_t phHash, uint64_t, uint64_t,
+                                         uint64_t) {
+    (void)hProv; (void)Algid; (void)hKey; (void)dwFlags;
+    if (phHash) *reinterpret_cast<uint64_t*>(phHash) = 1;
+    return 1;
+}
+extern "C" uint64_t host_CryptDecrypt(uint64_t hKey, uint64_t hHash, uint64_t Final,
+                                      uint64_t dwFlags, uint64_t pbData, uint64_t pdwDataLen,
+                                      uint64_t, uint64_t) {
+    (void)hKey; (void)hHash; (void)Final; (void)dwFlags; (void)pbData; (void)pdwDataLen;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptExportKey(uint64_t hKey, uint64_t hExpKey, uint64_t dwBlobType,
+                                        uint64_t dwFlags, uint64_t pbData, uint64_t pdwDataLen,
+                                        uint64_t, uint64_t) {
+    (void)hKey; (void)hExpKey; (void)dwBlobType; (void)dwFlags; (void)pbData; (void)pdwDataLen;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptGetUserKey(uint64_t hProv, uint64_t dwKeySpec, uint64_t phUserKey,
+                                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hProv; (void)dwKeySpec;
+    if (phUserKey) *reinterpret_cast<uint64_t*>(phUserKey) = 1;
+    return 1;
+}
+extern "C" uint64_t host_CryptGetProvParam(uint64_t hProv, uint64_t dwParam, uint64_t pbData,
+                                           uint64_t pdwDataLen, uint64_t dwFlags,
+                                           uint64_t, uint64_t, uint64_t) {
+    (void)hProv; (void)dwParam; (void)pbData; (void)pdwDataLen; (void)dwFlags;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptSetHashParam(uint64_t hHash, uint64_t dwParam, uint64_t pbData,
+                                           uint64_t dwFlags, uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    (void)hHash; (void)dwParam; (void)pbData; (void)dwFlags;
+    return fail(87);
+}
+extern "C" uint64_t host_CryptDestroyKey(uint64_t hKey, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hKey;
+    return 1;
+}
+extern "C" uint64_t host_CryptReleaseContext(uint64_t hProv, uint64_t dwFlags,
+                                             uint64_t, uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    (void)hProv; (void)dwFlags;
+    return 1;
+}
+extern "C" uint64_t host_CryptAcquireContextW(uint64_t phProv, uint64_t pszContainer,
+                                              uint64_t pszProvider, uint64_t dwProvType,
+                                              uint64_t dwFlags, uint64_t, uint64_t, uint64_t) {
+    (void)pszContainer; (void)pszProvider; (void)dwProvType; (void)dwFlags;
+    if (phProv) *reinterpret_cast<uint64_t*>(phProv) = 1;
+    return 1;
+}
+extern "C" uint64_t host_LookupPrivilegeValueA(uint64_t lpSystemName, uint64_t lpName,
+                                               uint64_t lpLuid, uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    (void)lpSystemName; (void)lpName;
+    if (lpLuid) {
+        *reinterpret_cast<uint64_t*>(lpLuid) = 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CryptAcquireContextA(uint64_t phProv, uint64_t pszContainer,
+                                              uint64_t pszProvider, uint64_t dwProvType,
+                                              uint64_t dwFlags, uint64_t, uint64_t, uint64_t) {
+    (void)pszContainer; (void)pszProvider; (void)dwProvType; (void)dwFlags;
+    if (phProv) *reinterpret_cast<uint64_t*>(phProv) = 1;
+    return 1;
+}
+extern "C" uint64_t host_CryptGenRandom(uint64_t hProv, uint64_t dwLen, uint64_t pbBuffer,
+                                        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hProv;
+    if (dwLen > 0 && pbBuffer) {
+        // Fill with random data from /dev/urandom
+        FILE* urandom = std::fopen("/dev/urandom", "rb");
+        if (urandom) {
+            std::fread(reinterpret_cast<void*>(pbBuffer), 1, static_cast<size_t>(dwLen), urandom);
+            std::fclose(urandom);
+        }
+    }
+    return 1;
+}
+extern "C" uint64_t host_RegEnumKeyA(uint64_t hKey, uint64_t dwIndex, uint64_t lpName,
+                                     uint64_t cchName, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hKey; (void)dwIndex; (void)lpName; (void)cchName;
+    return 259;  // ERROR_NO_MORE_ITEMS
+}
+extern "C" uint64_t host_RegOpenKeyA(uint64_t hKey, uint64_t lpSubKey, uint64_t phkResult,
+                                     uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hKey; (void)lpSubKey;
+    if (phkResult) *reinterpret_cast<uint64_t*>(phkResult) = 1;
+    return 2;  // ERROR_FILE_NOT_FOUND
+}
+extern "C" uint64_t host_BuildSecurityDescriptorW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);
+}
+extern "C" uint64_t host_BuildExplicitAccessWithNameW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    return fail(87);
+}
+extern "C" uint64_t host_ConvertStringSecurityDescriptorToSecurityDescriptorW(uint64_t, uint64_t,
+                                                                              uint64_t, uint64_t,
+                                                                              uint64_t, uint64_t,
+                                                                              uint64_t, uint64_t) {
+    return fail(87);
+}
+
+// ---- iphlpapi ----
+extern "C" uint64_t host_GetAdaptersInfo(uint64_t pAdapterInfo, uint64_t pOutBufLen,
+                                         uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    (void)pAdapterInfo; (void)pOutBufLen;
+    return 111;  // ERROR_BUFFER_OVERFLOW
+}
+extern "C" uint64_t host_GetAdaptersAddresses(uint64_t Family, uint64_t Flags,
+                                              uint64_t Reserved, uint64_t AdapterAddresses,
+                                              uint64_t SizePointer, uint64_t, uint64_t,
+                                              uint64_t) {
+    (void)Family; (void)Flags; (void)Reserved; (void)AdapterAddresses; (void)SizePointer;
+    return 111;  // ERROR_BUFFER_OVERFLOW
+}
+extern "C" uint64_t host_GetIpForwardTable(uint64_t pIpForwardTable, uint64_t pdwSize,
+                                           uint64_t bOrder, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    (void)pIpForwardTable; (void)pdwSize; (void)bOrder;
+    return 111;  // ERROR_BUFFER_OVERFLOW
 }
 
 // ---- secur32 ----
@@ -361,6 +745,185 @@ extern "C" uint64_t host_PlaySoundW(uint64_t, uint64_t, uint64_t, uint64_t, uint
     return 1;
 }
 
+// Additional WINMM functions required by the game
+extern "C" uint64_t host_waveOutPause(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwo;
+    return 0;  // MMSYSERR_NOERROR
+}
+extern "C" uint64_t host_waveOutUnprepareHeader(uint64_t hwo, uint64_t lpwavhdr,
+                                                uint64_t cbwh, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    (void)hwo; (void)lpwavhdr; (void)cbwh;
+    return 0;
+}
+extern "C" uint64_t host_waveOutRestart(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwo;
+    return 0;
+}
+extern "C" uint64_t host_waveOutReset(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwo;
+    return 0;
+}
+extern "C" uint64_t host_waveOutPrepareHeader(uint64_t hwo, uint64_t lpwavhdr,
+                                              uint64_t cbwh, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    (void)hwo; (void)lpwavhdr; (void)cbwh;
+    return 0;
+}
+extern "C" uint64_t host_timeSetEvent(uint64_t uDelay, uint64_t uResolution,
+                                      uint64_t lpTimeProc, uint64_t dwUser,
+                                      uint64_t fuEvent, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)uDelay; (void)uResolution; (void)lpTimeProc; (void)dwUser; (void)fuEvent;
+    return 1;  // Return a timer ID
+}
+extern "C" uint64_t host_timeKillEvent(uint64_t uTimerID, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)uTimerID;
+    return 0;
+}
+extern "C" uint64_t host_mixerGetDevCapsW(uint64_t uMxId, uint64_t pmxcaps,
+                                          uint64_t cbmxcaps, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    (void)uMxId; (void)pmxcaps; (void)cbmxcaps;
+    return 0;  // MMSYSERR_NOERROR
+}
+extern "C" uint64_t host_waveOutGetDevCapsA(uint64_t uDeviceID, uint64_t pwoc,
+                                            uint64_t cbwoc, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    (void)uDeviceID; (void)pwoc; (void)cbwoc;
+    return 0;
+}
+extern "C" uint64_t host_waveOutGetDevCapsW(uint64_t uDeviceID, uint64_t pwoc,
+                                            uint64_t cbwoc, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    (void)uDeviceID; (void)pwoc; (void)cbwoc;
+    return 0;
+}
+extern "C" uint64_t host_waveOutGetPosition(uint64_t hwo, uint64_t pmmt,
+                                            uint64_t cbmmt, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    (void)hwo; (void)pmmt; (void)cbmmt;
+    if (pmmt) {
+        // Zero out the MMTIME structure
+        std::memset(reinterpret_cast<void*>(pmmt), 0, static_cast<size_t>(cbmmt));
+    }
+    return 0;
+}
+extern "C" uint64_t host_mixerSetControlDetails(uint64_t hmx, uint64_t pmxcd,
+                                                uint64_t fdwDetails, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    (void)hmx; (void)pmxcd; (void)fdwDetails;
+    return 0;
+}
+extern "C" uint64_t host_waveInGetDevCapsA(uint64_t uDeviceID, uint64_t pwic,
+                                           uint64_t cbwic, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    (void)uDeviceID; (void)pwic; (void)cbwic;
+    return 0;
+}
+extern "C" uint64_t host_waveInOpen(uint64_t phwi, uint64_t uDeviceID,
+                                    uint64_t pwfx, uint64_t dwCallback,
+                                    uint64_t dwCallbackInstance, uint64_t fdwOpen,
+                                    uint64_t, uint64_t) {
+    (void)uDeviceID; (void)pwfx; (void)dwCallback; (void)dwCallbackInstance; (void)fdwOpen;
+    if (phwi) {
+        *reinterpret_cast<uint64_t*>(phwi) = 1;  // Fake handle
+    }
+    return 0;
+}
+extern "C" uint64_t host_waveInGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;  // Report 1 input device
+}
+extern "C" uint64_t host_waveInGetDevCapsW(uint64_t uDeviceID, uint64_t pwic,
+                                           uint64_t cbwic, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    (void)uDeviceID; (void)pwic; (void)cbwic;
+    return 0;
+}
+extern "C" uint64_t host_waveInMessage(uint64_t hwi, uint64_t uMsg,
+                                       uint64_t dw1, uint64_t dw2,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwi; (void)uMsg; (void)dw1; (void)dw2;
+    return 0;
+}
+extern "C" uint64_t host_waveInAddBuffer(uint64_t hwi, uint64_t pwh,
+                                         uint64_t cbwh, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    (void)hwi; (void)pwh; (void)cbwh;
+    return 0;
+}
+extern "C" uint64_t host_waveInUnprepareHeader(uint64_t hwi, uint64_t pwh,
+                                               uint64_t cbwh, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t) {
+    (void)hwi; (void)pwh; (void)cbwh;
+    return 0;
+}
+extern "C" uint64_t host_waveInPrepareHeader(uint64_t hwi, uint64_t pwh,
+                                             uint64_t cbwh, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    (void)hwi; (void)pwh; (void)cbwh;
+    return 0;
+}
+extern "C" uint64_t host_waveInStart(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwi;
+    return 0;
+}
+extern "C" uint64_t host_waveInReset(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwi;
+    return 0;
+}
+extern "C" uint64_t host_mixerGetControlDetailsW(uint64_t hmxobj, uint64_t pmxcd,
+                                                 uint64_t fdwDetails, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t) {
+    (void)hmxobj; (void)pmxcd; (void)fdwDetails;
+    return 0;
+}
+extern "C" uint64_t host_mixerGetLineControlsW(uint64_t hmxobj, uint64_t pmxlc,
+                                               uint64_t fdwControls, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t) {
+    (void)hmxobj; (void)pmxlc; (void)fdwControls;
+    return 0;
+}
+extern "C" uint64_t host_mixerGetLineInfoW(uint64_t hmxobj, uint64_t pmxl,
+                                           uint64_t fdwInfo, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    (void)hmxobj; (void)pmxl; (void)fdwInfo;
+    return 0;
+}
+extern "C" uint64_t host_mixerOpen(uint64_t phmx, uint64_t uMxId,
+                                   uint64_t dwCallback, uint64_t dwInstance,
+                                   uint64_t fdwOpen, uint64_t, uint64_t, uint64_t) {
+    (void)uMxId; (void)dwCallback; (void)dwInstance; (void)fdwOpen;
+    if (phmx) {
+        *reinterpret_cast<uint64_t*>(phmx) = 1;  // Fake handle
+    }
+    return 0;
+}
+extern "C" uint64_t host_timeGetDevCaps(uint64_t ptc, uint64_t cbtc,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t) {
+    (void)ptc; (void)cbtc;
+    if (ptc && cbtc >= 8) {
+        // TIMECAPS structure: wPeriodMin, wPeriodMax
+        uint16_t* caps = reinterpret_cast<uint16_t*>(ptc);
+        caps[0] = 1;  // wPeriodMin = 1ms
+        caps[1] = 1000;  // wPeriodMax = 1000ms
+    }
+    return 0;
+}
+extern "C" uint64_t host_waveInClose(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hwi;
+    return 0;
+}
+
 // ---- imm32 ----
 extern "C" uint64_t host_ImmGetContext(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
@@ -519,6 +1082,21 @@ void registerExtraHostModules() {
         {"CertOpenStore", reinterpret_cast<uint64_t>(&host_CertOpenStore)},
         {"CertCloseStore", reinterpret_cast<uint64_t>(&host_CertCloseStore)},
         {"CryptStringToBinaryW", reinterpret_cast<uint64_t>(&host_CryptStringToBinaryW)},
+        {"CertGetCertificateContextProperty", reinterpret_cast<uint64_t>(&host_CertGetCertificateContextProperty)},
+        {"CertDuplicateCertificateContext", reinterpret_cast<uint64_t>(&host_CertDuplicateCertificateContext)},
+        {"CertEnumCertificatesInStore", reinterpret_cast<uint64_t>(&host_CertEnumCertificatesInStore)},
+        {"CertOpenSystemStoreW", reinterpret_cast<uint64_t>(&host_CertOpenSystemStoreW)},
+        {"CertFreeCertificateContext", reinterpret_cast<uint64_t>(&host_CertFreeCertificateContext)},
+        {"CryptQueryObject", reinterpret_cast<uint64_t>(&host_CryptQueryObject)},
+        {"CertGetNameStringW", reinterpret_cast<uint64_t>(&host_CertGetNameStringW)},
+        {"CertFindCertificateInStore", reinterpret_cast<uint64_t>(&host_CertFindCertificateInStore)},
+        {"CryptMsgGetParam", reinterpret_cast<uint64_t>(&host_CryptMsgGetParam)},
+        {"CryptMsgClose", reinterpret_cast<uint64_t>(&host_CryptMsgClose)},
+        {"CertCreateCertificateContext", reinterpret_cast<uint64_t>(&host_CertCreateCertificateContext)},
+        {"CertAddEncodedCertificateToStore", reinterpret_cast<uint64_t>(&host_CertAddEncodedCertificateToStore)},
+        {"CertFreeCertificateChain", reinterpret_cast<uint64_t>(&host_CertFreeCertificateChain)},
+        {"CertGetCertificateChain", reinterpret_cast<uint64_t>(&host_CertGetCertificateChain)},
+        {"CertVerifyCertificateChainPolicy", reinterpret_cast<uint64_t>(&host_CertVerifyCertificateChainPolicy)},
     };
     HostModule wintrust;
     wintrust.name = "wintrust.dll";
@@ -538,6 +1116,52 @@ void registerExtraHostModules() {
         {"AcceptSecurityContextW", reinterpret_cast<uint64_t>(&host_AcceptSecurityContextW)},
         {"DeleteSecurityContext", reinterpret_cast<uint64_t>(&host_DeleteSecurityContext)},
         {"FreeCredentialsHandle", reinterpret_cast<uint64_t>(&host_FreeCredentialsHandle)},
+    };
+    HostModule advapi32;
+    advapi32.name = "advapi32.dll";
+    advapi32.exportsByName = {
+        {"SystemFunction036", reinterpret_cast<uint64_t>(&host_SystemFunction036)},
+        {"CredDeleteW", reinterpret_cast<uint64_t>(&host_CredDeleteW)},
+        {"CredFree", reinterpret_cast<uint64_t>(&host_CredFree)},
+        {"CredReadW", reinterpret_cast<uint64_t>(&host_CredReadW)},
+        {"CredWriteW", reinterpret_cast<uint64_t>(&host_CredWriteW)},
+        {"GetUserNameW", reinterpret_cast<uint64_t>(&host_GetUserNameW)},
+        {"OpenProcessToken", reinterpret_cast<uint64_t>(&host_OpenProcessToken)},
+        {"RegQueryValueExW", reinterpret_cast<uint64_t>(&host_RegQueryValueExW)},
+        {"AdjustTokenPrivileges", reinterpret_cast<uint64_t>(&host_AdjustTokenPrivileges)},
+        {"RegisterEventSourceW", reinterpret_cast<uint64_t>(&host_RegisterEventSourceW)},
+        {"ReportEventW", reinterpret_cast<uint64_t>(&host_ReportEventW)},
+        {"DeregisterEventSource", reinterpret_cast<uint64_t>(&host_DeregisterEventSource)},
+        {"RegOpenKeyExW", reinterpret_cast<uint64_t>(&host_RegOpenKeyExW)},
+        {"RegSetValueExW", reinterpret_cast<uint64_t>(&host_RegSetValueExW)},
+        {"RegCreateKeyExW", reinterpret_cast<uint64_t>(&host_RegCreateKeyExW)},
+        {"CryptEnumProvidersW", reinterpret_cast<uint64_t>(&host_CryptEnumProvidersW)},
+        {"CryptSignHashW", reinterpret_cast<uint64_t>(&host_CryptSignHashW)},
+        {"CryptDestroyHash", reinterpret_cast<uint64_t>(&host_CryptDestroyHash)},
+        {"CryptCreateHash", reinterpret_cast<uint64_t>(&host_CryptCreateHash)},
+        {"CryptDecrypt", reinterpret_cast<uint64_t>(&host_CryptDecrypt)},
+        {"CryptExportKey", reinterpret_cast<uint64_t>(&host_CryptExportKey)},
+        {"CryptGetUserKey", reinterpret_cast<uint64_t>(&host_CryptGetUserKey)},
+        {"CryptGetProvParam", reinterpret_cast<uint64_t>(&host_CryptGetProvParam)},
+        {"CryptSetHashParam", reinterpret_cast<uint64_t>(&host_CryptSetHashParam)},
+        {"CryptDestroyKey", reinterpret_cast<uint64_t>(&host_CryptDestroyKey)},
+        {"CryptReleaseContext", reinterpret_cast<uint64_t>(&host_CryptReleaseContext)},
+        {"CryptAcquireContextW", reinterpret_cast<uint64_t>(&host_CryptAcquireContextW)},
+        {"LookupPrivilegeValueA", reinterpret_cast<uint64_t>(&host_LookupPrivilegeValueA)},
+        {"CryptAcquireContextA", reinterpret_cast<uint64_t>(&host_CryptAcquireContextA)},
+        {"CryptGenRandom", reinterpret_cast<uint64_t>(&host_CryptGenRandom)},
+        {"RegEnumKeyA", reinterpret_cast<uint64_t>(&host_RegEnumKeyA)},
+        {"RegOpenKeyA", reinterpret_cast<uint64_t>(&host_RegOpenKeyA)},
+        {"BuildSecurityDescriptorW", reinterpret_cast<uint64_t>(&host_BuildSecurityDescriptorW)},
+        {"BuildExplicitAccessWithNameW", reinterpret_cast<uint64_t>(&host_BuildExplicitAccessWithNameW)},
+        {"ConvertStringSecurityDescriptorToSecurityDescriptorW", reinterpret_cast<uint64_t>(&host_ConvertStringSecurityDescriptorToSecurityDescriptorW)},
+    };
+    HostModule iphlpapi;
+    iphlpapi.name = "iphlpapi.dll";
+    iphlpapi.exportsByName = {
+        {"GetAdaptersInfo", reinterpret_cast<uint64_t>(&host_GetAdaptersInfo)},
+        {"GetAdaptersAddresses", reinterpret_cast<uint64_t>(&host_GetAdaptersAddresses)},
+        {"GetIpForwardTable", reinterpret_cast<uint64_t>(&host_GetIpForwardTable)},
     };
     HostModule wldap;
     wldap.name = "wldap32.dll";
@@ -635,6 +1259,34 @@ void registerExtraHostModules() {
         {"timeBeginPeriod", reinterpret_cast<uint64_t>(&host_timeBeginPeriod)},
         {"timeEndPeriod", reinterpret_cast<uint64_t>(&host_timeEndPeriod)},
         {"PlaySoundW", reinterpret_cast<uint64_t>(&host_PlaySoundW)},
+        {"waveOutPause", reinterpret_cast<uint64_t>(&host_waveOutPause)},
+        {"waveOutUnprepareHeader", reinterpret_cast<uint64_t>(&host_waveOutUnprepareHeader)},
+        {"waveOutRestart", reinterpret_cast<uint64_t>(&host_waveOutRestart)},
+        {"waveOutReset", reinterpret_cast<uint64_t>(&host_waveOutReset)},
+        {"waveOutPrepareHeader", reinterpret_cast<uint64_t>(&host_waveOutPrepareHeader)},
+        {"timeSetEvent", reinterpret_cast<uint64_t>(&host_timeSetEvent)},
+        {"timeKillEvent", reinterpret_cast<uint64_t>(&host_timeKillEvent)},
+        {"mixerGetDevCapsW", reinterpret_cast<uint64_t>(&host_mixerGetDevCapsW)},
+        {"waveOutGetDevCapsA", reinterpret_cast<uint64_t>(&host_waveOutGetDevCapsA)},
+        {"waveOutGetDevCapsW", reinterpret_cast<uint64_t>(&host_waveOutGetDevCapsW)},
+        {"waveOutGetPosition", reinterpret_cast<uint64_t>(&host_waveOutGetPosition)},
+        {"mixerSetControlDetails", reinterpret_cast<uint64_t>(&host_mixerSetControlDetails)},
+        {"waveInGetDevCapsA", reinterpret_cast<uint64_t>(&host_waveInGetDevCapsA)},
+        {"waveInOpen", reinterpret_cast<uint64_t>(&host_waveInOpen)},
+        {"waveInGetNumDevs", reinterpret_cast<uint64_t>(&host_waveInGetNumDevs)},
+        {"waveInGetDevCapsW", reinterpret_cast<uint64_t>(&host_waveInGetDevCapsW)},
+        {"waveInMessage", reinterpret_cast<uint64_t>(&host_waveInMessage)},
+        {"waveInAddBuffer", reinterpret_cast<uint64_t>(&host_waveInAddBuffer)},
+        {"waveInUnprepareHeader", reinterpret_cast<uint64_t>(&host_waveInUnprepareHeader)},
+        {"waveInPrepareHeader", reinterpret_cast<uint64_t>(&host_waveInPrepareHeader)},
+        {"waveInStart", reinterpret_cast<uint64_t>(&host_waveInStart)},
+        {"waveInReset", reinterpret_cast<uint64_t>(&host_waveInReset)},
+        {"mixerGetControlDetailsW", reinterpret_cast<uint64_t>(&host_mixerGetControlDetailsW)},
+        {"mixerGetLineControlsW", reinterpret_cast<uint64_t>(&host_mixerGetLineControlsW)},
+        {"mixerGetLineInfoW", reinterpret_cast<uint64_t>(&host_mixerGetLineInfoW)},
+        {"mixerOpen", reinterpret_cast<uint64_t>(&host_mixerOpen)},
+        {"timeGetDevCaps", reinterpret_cast<uint64_t>(&host_timeGetDevCaps)},
+        {"waveInClose", reinterpret_cast<uint64_t>(&host_waveInClose)},
     };
     HostModule imm32;
     imm32.name = "imm32.dll";
@@ -687,6 +1339,8 @@ void registerExtraHostModules() {
     hostModules().push_back(std::move(wintrust));
     hostModules().push_back(std::move(cryptnet));
     hostModules().push_back(std::move(secur32));
+    hostModules().push_back(std::move(advapi32));
+    hostModules().push_back(std::move(iphlpapi));
     hostModules().push_back(std::move(wldap));
     hostModules().push_back(std::move(normaliz));
     hostModules().push_back(std::move(psapi));

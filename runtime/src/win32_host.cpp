@@ -279,6 +279,13 @@ bool copyWidePath(uint64_t pathAddress, std::string& path) {
     }
     return true;
 }
+bool copyAnsiPath(uint64_t pathAddress, std::string& path) {
+    if (pathAddress == 0 || !copyGuestString(pathAddress, path)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
+        return false;
+    }
+    return true;
+}
 uint32_t win32FileError(int error) {
     switch (error) {
         case ENOENT: return 2;  // ERROR_FILE_NOT_FOUND
@@ -1973,6 +1980,17 @@ extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0;
+    if (mkdir(path.c_str(), 0777) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CreateDirectoryA(uint64_t pathPtr, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::string path;
+    if (!copyAnsiPath(pathPtr, path)) return 0;
     if (mkdir(path.c_str(), 0777) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
@@ -6078,6 +6096,24 @@ extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferL
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return static_cast<uint64_t>(fileNameLen);
 }
+extern "C" uint64_t host_GetFullPathNameA(uint64_t lpFileName, uint64_t nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
+    const char* fileName = reinterpret_cast<const char*>(lpFileName);
+    if (fileName == nullptr || fileName[0] == '\0') {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    size_t fileNameLen = strlen(fileName);
+    if (lpBuffer != 0 && nBufferLength > 0) {
+        size_t copyLen = fileNameLen < static_cast<size_t>(nBufferLength - 1) ? fileNameLen : nBufferLength - 1;
+        memcpy(reinterpret_cast<char*>(lpBuffer), fileName, copyLen);
+        reinterpret_cast<char*>(lpBuffer)[copyLen] = '\0';
+    }
+    if (lpFilePart != 0) {
+        *lpFilePart = 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(fileNameLen);
+}
 
 extern "C" uint64_t host_GetLongPathNameA(uint64_t lpszShortPath, uint64_t lpszLongPath, uint64_t cchLong) {
     return host_GetLongPathNameW(lpszShortPath, lpszLongPath, cchLong);
@@ -7739,6 +7775,26 @@ extern "C" uint64_t host_MoveFileExW(uint64_t existingPtr, uint64_t newPathPtr,
     std::string existing;
     std::string newPath;
     if (!copyWidePath(existingPtr, existing) || !copyWidePath(newPathPtr, newPath))
+        return 0;
+    if ((flags & kReplaceExisting) != 0) {
+        (void)unlink(newPath.c_str());
+    } else if (access(newPath.c_str(), F_OK) == 0) {
+        return crtFail(kCrtErrorAlreadyExists);
+    }
+    if (std::rename(existing.c_str(), newPath.c_str()) != 0)
+        return crtFail(win32FileError(errno));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_MoveFileExA(uint64_t existingPtr, uint64_t newPathPtr,
+                                     uint64_t flags, uint64_t,
+                                     uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kReplaceExisting = 0x1;
+    constexpr uint64_t kDelayUntilReboot = 0x4;
+    if ((flags & kDelayUntilReboot) != 0) return crtFail(kCrtErrorCallNotImplemented);
+    std::string existing;
+    std::string newPath;
+    if (!copyAnsiPath(existingPtr, existing) || !copyAnsiPath(newPathPtr, newPath))
         return 0;
     if ((flags & kReplaceExisting) != 0) {
         (void)unlink(newPath.c_str());
