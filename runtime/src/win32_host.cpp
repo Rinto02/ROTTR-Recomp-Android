@@ -769,6 +769,29 @@ struct EventEntry {
 };
 std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 std::mutex g_eventsMutex;
+// ---- Waitable timers ----
+struct TimerEntry {
+    bool manualReset = false;
+    bool signaled = false;
+    pthread_mutex_t mutex{};
+    pthread_cond_t cond{};
+    bool mutexInitialized = false;
+    bool condInitialized = false;
+    bool canceled = false;
+    uint64_t generation = 0;
+    std::chrono::steady_clock::time_point due{};
+    uint32_t periodMs = 0;
+    std::thread worker;
+    bool workerRunning = false;
+    ~TimerEntry() {
+        canceled = true;
+        if (worker.joinable()) worker.join();
+        if (condInitialized) pthread_cond_destroy(&cond);
+        if (mutexInitialized) pthread_mutex_destroy(&mutex);
+    }
+};
+std::map<uint64_t, std::shared_ptr<TimerEntry>> g_timers;
+std::mutex g_timersMutex;
 // ---- Mutexes ----
 struct MutexEntry {
     pthread_mutex_t native{};
@@ -4628,6 +4651,36 @@ static uint64_t waitForSingleObjectInternal(uint64_t handle, uint64_t timeout,
             return apcsRan ? kWaitIoCompletion : 0ULL; // WAIT_OBJECT_0
         }
     }
+    // Try waitable timer
+    {
+        std::shared_ptr<TimerEntry> entry;
+        {
+            std::lock_guard<std::mutex> lock(g_timersMutex);
+            auto it = g_timers.find(handle);
+            if (it != g_timers.end()) entry = it->second;
+        }
+        if (entry) {
+            pthread_mutex_lock(&entry->mutex);
+            while (!entry->signaled) {
+                if (timeout == 0 || x64ExecutionStopRequested()) {
+                    pthread_mutex_unlock(&entry->mutex);
+                    return (timeout == 0) ? 0x102ULL : 0x102ULL;
+                }
+                timespec wakeAt{};
+                clock_gettime(CLOCK_REALTIME, &wakeAt);
+                wakeAt.tv_nsec += 50000000L;
+                if (wakeAt.tv_nsec >= 1000000000L) { ++wakeAt.tv_sec; wakeAt.tv_nsec -= 1000000000L; }
+                const int wr = pthread_cond_timedwait(&entry->cond, &entry->mutex, &wakeAt);
+                if (wr == ETIMEDOUT) {
+                    if (x64ExecutionStopRequested()) { pthread_mutex_unlock(&entry->mutex); return 0x102ULL; }
+                    continue;
+                }
+            }
+            if (!entry->manualReset) entry->signaled = false;
+            pthread_mutex_unlock(&entry->mutex);
+            return 0ULL;
+        }
+    }
     // Try mutex
     {
         std::shared_ptr<MutexEntry> entry;
@@ -4765,6 +4818,16 @@ int peekHandleSignaled(uint64_t handle) {
             }
             if (errno == EAGAIN) return 0;
             return -1;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_timersMutex);
+        auto it = g_timers.find(handle);
+        if (it != g_timers.end()) {
+            pthread_mutex_lock(&it->second->mutex);
+            const bool sig = it->second->signaled;
+            pthread_mutex_unlock(&it->second->mutex);
+            return sig ? 1 : 0;
         }
     }
     {
@@ -8432,8 +8495,36 @@ extern "C" uint64_t host_CreateTimerQueueTimer(uint64_t, uint64_t, uint64_t, uin
 extern "C" uint64_t host_CreateToolhelp32Snapshot(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateToolhelp32Snapshot\\n"); return 0;
 }
-extern "C" uint64_t host_CreateWaitableTimerA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateWaitableTimerA\\n"); return 0;
+extern "C" uint64_t host_CreateWaitableTimerA(uint64_t attributes, uint64_t manualReset, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)attributes; (void)name;
+    auto entry = std::make_shared<TimerEntry>();
+    pthread_mutexattr_t ma;
+    pthread_mutexattr_init(&ma);
+    pthread_mutex_init(&entry->mutex, &ma);
+    pthread_mutexattr_destroy(&ma);
+    entry->mutexInitialized = true;
+    pthread_cond_init(&entry->cond, nullptr);
+    entry->condInitialized = true;
+    entry->manualReset = manualReset != 0;
+    const uint64_t h = allocHandle(5);
+    std::lock_guard<std::mutex> lock(g_timersMutex);
+    g_timers.emplace(h, entry);
+    return h;
+}
+extern "C" uint64_t host_CreateWaitableTimerW(uint64_t a, uint64_t manualReset, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return host_CreateWaitableTimerA(a, manualReset, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CreateWaitableTimerExW(uint64_t a, uint64_t name, uint64_t flags, uint64_t access, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)name; (void)flags; (void)access;
+    uint64_t manualReset = (flags & 0x2) ? 1 : 0; // CREATE_WAITABLE_TIMER_MANUAL_RESET
+    return host_CreateWaitableTimerA(a, manualReset, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_OpenWaitableTimerA(uint64_t desiredAccess, uint64_t inheritHandle, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)desiredAccess; (void)inheritHandle; (void)name;
+    return host_CreateWaitableTimerA(0, 0, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_OpenWaitableTimerW(uint64_t a, uint64_t b, uint64_t c, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return host_OpenWaitableTimerA(a, b, c, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!DebugBreak\\n"); return 0;
@@ -8606,11 +8697,74 @@ extern "C" uint64_t host_SetThreadpoolTimer(uint64_t, uint64_t, uint64_t, uint64
 extern "C" uint64_t host_SetThreadpoolWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SetThreadpoolWait\\n"); return 0;
 }
-extern "C" uint64_t host_SetWaitableTimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetWaitableTimer\\n"); return 0;
+extern "C" uint64_t host_SetWaitableTimer(uint64_t handle, int64_t dueTime, int64_t period, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<TimerEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_timersMutex);
+        auto it = g_timers.find(handle);
+        if (it == g_timers.end()) return 0;
+        entry = it->second;
+    }
+    // cancel previous worker
+    {
+        pthread_mutex_lock(&entry->mutex);
+        entry->canceled = true;
+        entry->generation++;
+        uint64_t gen = entry->generation;
+        pthread_mutex_unlock(&entry->mutex);
+        if (entry->worker.joinable()) entry->worker.join();
+        pthread_mutex_lock(&entry->mutex);
+        entry->canceled = false;
+        entry->signaled = false;
+        entry->periodMs = period > 0 ? static_cast<uint32_t>(period) : 0;
+        // convert due time to delay
+        long long delayNs;
+        if (dueTime < 0) delayNs = (-dueTime) * 100LL;
+        else delayNs = dueTime * 100LL;
+        if (delayNs < 0) delayNs = 0;
+        entry->due = std::chrono::steady_clock::now() + std::chrono::nanoseconds(delayNs);
+        uint64_t myGen = gen;
+        entry->worker = std::thread([entry, myGen]() mutable {
+            while (!entry->canceled) {
+                pthread_mutex_lock(&entry->mutex);
+                auto due = entry->due;
+                pthread_mutex_unlock(&entry->mutex);
+                std::this_thread::sleep_until(due);
+                pthread_mutex_lock(&entry->mutex);
+                if (entry->canceled || entry->generation != myGen) { pthread_mutex_unlock(&entry->mutex); break; }
+                entry->signaled = true;
+                pthread_cond_broadcast(&entry->cond);
+                if (entry->periodMs == 0) { pthread_mutex_unlock(&entry->mutex); break; }
+                entry->due = std::chrono::steady_clock::now() + std::chrono::milliseconds(entry->periodMs);
+                myGen = entry->generation;
+                pthread_mutex_unlock(&entry->mutex);
+            }
+        });
+        entry->workerRunning = true;
+    }
+    return 1;
+}
+extern "C" uint64_t host_CancelWaitableTimer(uint64_t handle, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<TimerEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_timersMutex);
+        auto it = g_timers.find(handle);
+        if (it == g_timers.end()) return 0;
+        entry = it->second;
+    }
+    pthread_mutex_lock(&entry->mutex);
+    entry->canceled = true;
+    entry->generation++;
+    pthread_mutex_unlock(&entry->mutex);
+    if (entry->worker.joinable()) entry->worker.join();
+    pthread_mutex_lock(&entry->mutex);
+    entry->workerRunning = false;
+    entry->signaled = false;
+    pthread_mutex_unlock(&entry->mutex);
+    return 1;
 }
 extern "C" uint64_t host_SignalObjectAndWait(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SignalObjectAndWait\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SignalObjectAndWait\n"); return 0;
 }
 extern "C" uint64_t host_SubmitThreadpoolWork(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SubmitThreadpoolWork\\n"); return 0;
@@ -9002,6 +9156,11 @@ void registerHostModules() {
         {"CreateTimerQueueTimer", reinterpret_cast<uint64_t>(&host_CreateTimerQueueTimer)},
         {"CreateToolhelp32Snapshot", reinterpret_cast<uint64_t>(&host_CreateToolhelp32Snapshot)},
         {"CreateWaitableTimerA", reinterpret_cast<uint64_t>(&host_CreateWaitableTimerA)},
+         {"CreateWaitableTimerW", reinterpret_cast<uint64_t>(&host_CreateWaitableTimerW)},
+         {"CreateWaitableTimerExW", reinterpret_cast<uint64_t>(&host_CreateWaitableTimerExW)},
+         {"OpenWaitableTimerA", reinterpret_cast<uint64_t>(&host_OpenWaitableTimerA)},
+         {"OpenWaitableTimerW", reinterpret_cast<uint64_t>(&host_OpenWaitableTimerW)},
+         {"CancelWaitableTimer", reinterpret_cast<uint64_t>(&host_CancelWaitableTimer)},
         {"DebugBreak", reinterpret_cast<uint64_t>(&host_DebugBreak)},
         {"DeleteTimerQueueTimer", reinterpret_cast<uint64_t>(&host_DeleteTimerQueueTimer)},
         {"ExpandEnvironmentStringsA", reinterpret_cast<uint64_t>(&host_ExpandEnvironmentStringsA)},
