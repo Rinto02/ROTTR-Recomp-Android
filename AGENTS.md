@@ -34,8 +34,8 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ### Phase A. Wrong results in existing code
 - [x] **S05** Make `timeGetTime` a real clock (code done, phone pending)
-- [ ] **S06** Fix crypto calls that report success without working
-- [ ] **S07** Fix `GetFileInformationByHandle`
+- [x] **S06** Fix crypto calls that report success without working (code done, phone pending)
+- [x] **S07** Fix `GetFileInformationByHandle` (code done, phone pending)
 - [ ] **S08** Fix named-pipe failure values
 - [ ] **S09** Remove fake success from `D3DCompile`
 - [ ] **S10** Audit the remaining constant-return functions
