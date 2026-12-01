@@ -436,12 +436,26 @@ std::string attempt_guest_startup(GuestImageState& state,
     void* commandLineAnsiBuffer = allocate_guest_region(state, kPageSize);
     void* environment = allocate_guest_region(state, kPageSize);
     void* threadStartStub = allocate_guest_region(state, kPageSize);
-    // K2.2: KUSER_SHARED_DATA page (guest-side system shared data). Allocate a
-    // committed page and fill the fields guest code commonly reads (tick count,
-    // version, processor features). The real Windows address 0x7FFE0000 cannot
-    // be used because the guest reservation base is chosen by mmap; the address
-    // below is the actual guest virtual address of the page.
-    void* kuserSharedData = allocate_guest_region(state, kPageSize);
+    // K2.2 / S14: KUSER_SHARED_DATA page. Try to place it at the fixed
+    // Windows address 0x7FFE0000 so guest code reading that address works.
+    void* kuserSharedData = rottr_guest_reserve_region(state.memory.get(),
+            reinterpret_cast<void*>(0x7FFE0000ULL), kPageSize);
+    bool kuserCommitted = false;
+    if (kuserSharedData != nullptr) {
+        const size_t committed = (kPageSize + ROTTR_GUEST_PAGE_SIZE - 1U) &
+                ~(static_cast<size_t>(ROTTR_GUEST_PAGE_SIZE) - 1U);
+        if (rottr_guest_commit_pages(state.memory.get(),
+                reinterpret_cast<uintptr_t>(kuserSharedData), committed) == 0) {
+            state.processRegions.push_back(kuserSharedData);
+            kuserCommitted = true;
+        } else {
+            kuserSharedData = nullptr;
+        }
+    }
+    if (kuserSharedData == nullptr) {
+        // Fall back to a random address.
+        kuserSharedData = allocate_guest_region(state, kPageSize);
+    }
     const size_t loaderDataSize = state.modules->pebLoaderDataSize();
     void* loaderData = loaderDataSize == 0 ? nullptr :
             allocate_guest_region(state, loaderDataSize);
