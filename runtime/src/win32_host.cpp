@@ -8614,12 +8614,19 @@ struct GuestWorker {
                           sizeof(kGuestReturnSentinel));
         rottr_cpu_reset(&cpu, entry, stackTop);
         cpu.gsBase = reinterpret_cast<uint64_t>(teb);
-        cpu.gpr[1] = a1;
-        cpu.gpr[2] = a2;
-        cpu.gpr[3] = a3;
-        cpu.gpr[4] = a4;
+        // Win64 argument registers, same slots the bridge uses. gpr[4] is RSP
+        // and must keep the stack pointer rottr_cpu_reset installed.
+        cpu.gpr[1] = a1;   // RCX
+        cpu.gpr[2] = a2;   // RDX
+        cpu.gpr[9] = a3;   // R8
+        cpu.gpr[10] = a4;  // R9
         const X64RunResult result = runX64Backend(cpu, guest, UINT64_MAX);
-        return result.reason == X64StopReason::Returned ? cpu.gpr[0] : 0ULL;
+        // Returning from the callback retires into the sentinel; the executor
+        // reports that either as Returned or as an invalid fetch at it.
+        if (result.reason == X64StopReason::Returned ||
+            cpu.rip == kGuestReturnSentinel)
+            return cpu.gpr[0];
+        return 0ULL;
     }
 
     void end() {
@@ -9427,6 +9434,16 @@ bool shutdownGuestThreadPools() {
     }
     return true;
 }
+
+namespace {
+// A joinable std::thread left at process exit aborts the process, so the pools
+// are stopped even when the guest never asked. joinGuestThreads already does
+// this on the normal path; this covers host-only test binaries and crashes.
+struct ThreadPoolExitGuard {
+    ~ThreadPoolExitGuard() { shutdownGuestThreadPools(); }
+};
+ThreadPoolExitGuard g_threadPoolExitGuard;
+}  // namespace
 
 extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!AllocConsole\\n"); return 0;

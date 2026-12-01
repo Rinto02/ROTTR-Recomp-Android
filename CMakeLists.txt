@@ -483,6 +483,11 @@ target_link_libraries(test_win32_sync PRIVATE rottr_core)
 target_compile_options(test_win32_sync PRIVATE -Wall -Wextra -Werror -pthread)
 add_test(NAME win32_sync COMMAND test_win32_sync)
 
+add_executable(test_win32_threadpool tests/test_win32_threadpool.cpp)
+target_link_libraries(test_win32_threadpool PRIVATE rottr_core)
+target_compile_options(test_win32_threadpool PRIVATE -Wall -Wextra -Werror -pthread)
+add_test(NAME win32_threadpool COMMAND test_win32_threadpool)
+
 add_executable(test_win32_threads tests/test_win32_threads.cpp)
 target_link_libraries(test_win32_threads PRIVATE rottr_core)
 target_compile_options(test_win32_threads PRIVATE -Wall -Wextra -Werror -pthread)
