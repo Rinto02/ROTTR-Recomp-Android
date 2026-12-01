@@ -1008,12 +1008,10 @@ struct HeapEntry {
     uint64_t allocatedBytes = 0;
     std::map<uint64_t, HeapAllocation> allocations;
     std::mutex mutex;
-    // S49: carve small allocations out of a single large guest region.
-    rottr_guest_mem* arenaMemory = nullptr;
-    uintptr_t arenaBase = 0;
-    size_t arenaSize = 0;
-    size_t arenaBump = 0;
-    std::vector<std::pair<uintptr_t, size_t>> arenaFree;
+    // S49: arenas for carving small allocations.
+    struct ArenaInfo { rottr_guest_mem* memory = nullptr; uintptr_t base = 0; size_t size = 0; size_t bump = 0; };
+    std::vector<ArenaInfo> arenas;
+    std::map<uintptr_t, size_t> freeBlocks;
 };
 std::mutex g_heapsMutex;
 std::map<uint64_t, std::shared_ptr<HeapEntry>> g_heaps;
@@ -1055,44 +1053,79 @@ uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
     const X64GuestMemory* guest = activeGuestMemory();
     void* address = nullptr;
     HeapAllocation allocation;
-    // S49: for small allocations, carve from a per-heap arena so we don't
-    // consume one 64 KB region (and region-table slot) per allocation.
+    // S49: for small allocations, carve from per-heap arenas. Reuse freed
+    // blocks (splitting) before bumping or creating new arenas.
     if (size <= 4096 && guest != nullptr && guest->allocator != nullptr) {
-        if (heap.arenaMemory == nullptr) {
-            const size_t arenaBytes = 16ULL * 1024 * 1024;
-            void* p = rottr_guest_reserve_region(guest->allocator, nullptr, arenaBytes);
-            if (p != nullptr) {
-                if (rottr_guest_commit_pages(guest->allocator,
-                        reinterpret_cast<uintptr_t>(p), arenaBytes) == 0) {
-                    heap.arenaMemory = guest->allocator;
-                    heap.arenaBase = reinterpret_cast<uintptr_t>(p);
-                    heap.arenaSize = arenaBytes;
-                    heap.arenaBump = 0;
-                } else {
-                    (void)rottr_guest_release_region(guest->allocator, p, 0);
+        size_t aligned = (size + 15) & ~static_cast<size_t>(15);
+        if (aligned < size) aligned = size;
+        // First-fit search in free blocks.
+        for (auto it = heap.freeBlocks.begin(); it != heap.freeBlocks.end(); ) {
+            if (it->second >= aligned) {
+                uintptr_t block = it->first;
+                size_t blockSz = it->second;
+                it = heap.freeBlocks.erase(it);
+                if (blockSz > aligned + 32) {
+                    heap.freeBlocks.emplace(block + aligned, blockSz - aligned);
                 }
-            }
-        }
-        if (heap.arenaMemory != nullptr) {
-            size_t aligned = (size + 15) & ~static_cast<size_t>(15);
-            if (aligned < size) aligned = size;
-            size_t off = heap.arenaBump;
-            off = (off + 15) & ~static_cast<size_t>(15);
-            if (off + aligned <= heap.arenaSize) {
-                uintptr_t block = heap.arenaBase + off;
-                heap.arenaBump = off + aligned;
                 address = reinterpret_cast<void*>(block);
                 allocation.size = size;
                 allocation.capacity = aligned;
                 allocation.guest = true;
-                allocation.memory = heap.arenaMemory;
+                allocation.memory = guest->allocator;
+                heap.allocations.emplace(reinterpret_cast<uint64_t>(address), allocation);
+                heap.allocatedBytes += aligned;
+                if ((flags & 0x8U) != 0) std::memset(address, 0, size);
+                return reinterpret_cast<uint64_t>(address);
+            } else {
+                ++it;
+            }
+        }
+        // Find an arena with enough bump space.
+        for (auto& arena : heap.arenas) {
+            size_t off = arena.bump;
+            off = (off + 15) & ~static_cast<size_t>(15);
+            if (off + aligned <= arena.size) {
+                uintptr_t block = arena.base + off;
+                arena.bump = off + aligned;
+                address = reinterpret_cast<void*>(block);
+                allocation.size = size;
+                allocation.capacity = aligned;
+                allocation.guest = true;
+                allocation.memory = arena.memory;
                 heap.allocations.emplace(reinterpret_cast<uint64_t>(address), allocation);
                 heap.allocatedBytes += aligned;
                 if ((flags & 0x8U) != 0) std::memset(address, 0, size);
                 return reinterpret_cast<uint64_t>(address);
             }
-            // arena full: fall through to region-per-allocation
         }
+        // Create a new arena.
+        const size_t arenaBytes = 16ULL * 1024 * 1024;
+        void* p = rottr_guest_reserve_region(guest->allocator, nullptr, arenaBytes);
+        if (p != nullptr && rottr_guest_commit_pages(guest->allocator,
+                reinterpret_cast<uintptr_t>(p), arenaBytes) == 0) {
+            HeapEntry::ArenaInfo arena;
+            arena.memory = guest->allocator;
+            arena.base = reinterpret_cast<uintptr_t>(p);
+            arena.size = arenaBytes;
+            arena.bump = 0;
+            heap.arenas.push_back(arena);
+            size_t off = 0;
+            off = (off + 15) & ~static_cast<size_t>(15);
+            uintptr_t block = heap.arenas.back().base + off;
+            heap.arenas.back().bump = off + aligned;
+            address = reinterpret_cast<void*>(block);
+            allocation.size = size;
+            allocation.capacity = aligned;
+            allocation.guest = true;
+            allocation.memory = guest->allocator;
+            heap.allocations.emplace(reinterpret_cast<uint64_t>(address), allocation);
+            heap.allocatedBytes += aligned;
+            if ((flags & 0x8U) != 0) std::memset(address, 0, size);
+            return reinterpret_cast<uint64_t>(address);
+        } else if (p != nullptr) {
+            (void)rottr_guest_release_region(guest->allocator, p, 0);
+        }
+        // arena creation failed: fall through to region-per-allocation
     }
     if (address == nullptr && guest != nullptr && guest->allocator != nullptr) {
         address = rottr_guest_reserve_region(guest->allocator, nullptr, size);
@@ -1136,10 +1169,31 @@ bool freeHeapBlock(HeapEntry& heap, uint64_t address) {
     auto it = heap.allocations.find(address);
     if (it == heap.allocations.end()) return false;
     HeapAllocation alloc = it->second;
-    if (alloc.guest && alloc.memory != nullptr && alloc.memory == heap.arenaMemory &&
-        address >= heap.arenaBase && address < heap.arenaBase + heap.arenaSize) {
-        // S49: return carved block to arena free list.
-        heap.arenaFree.emplace_back(address, alloc.capacity ? alloc.capacity : alloc.size);
+    // S49: arena blocks go to free list with coalescing; never release region.
+    bool inArena = false;
+    for (auto& arena : heap.arenas) {
+        if (address >= arena.base && address < arena.base + arena.size) { inArena = true; break; }
+    }
+    if (inArena) {
+        uintptr_t addr = address;
+        size_t sz = alloc.capacity ? alloc.capacity : alloc.size;
+        // coalesce with previous
+        auto pit = heap.freeBlocks.lower_bound(addr);
+        if (pit != heap.freeBlocks.begin()) {
+            auto pit2 = std::prev(pit);
+            if (pit2->first + pit2->second == addr) {
+                sz += pit2->second;
+                addr = pit2->first;
+                heap.freeBlocks.erase(pit2);
+            }
+        }
+        // coalesce with next
+        auto nit2 = heap.freeBlocks.find(addr + sz);
+        if (nit2 != heap.freeBlocks.end()) {
+            sz += nit2->second;
+            heap.freeBlocks.erase(nit2);
+        }
+        heap.freeBlocks.emplace(addr, sz);
     } else {
         releaseHeapAllocation(address, alloc);
     }
@@ -3701,9 +3755,22 @@ extern "C" uint64_t host_HeapDestroy(uint64_t heap, uint64_t, uint64_t,
     std::lock_guard<std::mutex> lock(entry->mutex);
     entry->destroyed = true;
     for (const auto& allocation : entry->allocations)
-        releaseHeapAllocation(allocation.first, allocation.second);
+        if (!allocation.second.guest || allocation.second.memory == nullptr ||
+            std::none_of(entry->arenas.begin(), entry->arenas.end(),
+                         [&](const HeapEntry::ArenaInfo& a) {
+                             return allocation.first >= a.base &&
+                                    allocation.first < a.base + a.size;
+                         }))
+            releaseHeapAllocation(allocation.first, allocation.second);
     entry->allocations.clear();
     entry->allocatedBytes = 0;
+    for (auto& arena : entry->arenas) {
+        if (arena.memory != nullptr)
+            (void)rottr_guest_release_region(arena.memory,
+                    reinterpret_cast<void*>(arena.base), 0);
+    }
+    entry->arenas.clear();
+    entry->freeBlocks.clear();
     return 1;
 }
 extern "C" uint64_t host_HeapAlloc(uint64_t heap, uint64_t flags,
