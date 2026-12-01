@@ -229,6 +229,10 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
         void *raw = mmap((void*)0x10000000ULL, raw_size, PROT_NONE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (raw == MAP_FAILED) {
+            raw = mmap((void*)0x10000000ULL, raw_size, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        }
+        if (raw == MAP_FAILED || (uintptr_t)raw > 0x7FFE0000ULL) {
             raw = mmap(NULL, raw_size, PROT_NONE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         }
