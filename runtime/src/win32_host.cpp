@@ -10310,6 +10310,8 @@ void registerHostModules() {
          {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
          {"CreateSemaphoreW", reinterpret_cast<uint64_t>(&host_CreateSemaphoreW)},
          {"CreateSemaphoreExW", reinterpret_cast<uint64_t>(&host_CreateSemaphoreExW)},
+         {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
+         {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
         {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
         {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
         {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},

@@ -1,0 +1,127 @@
+// Covers the executor that runX64Backend uses for the game (ROTTR_X64_EXEC).
+// The other x64 tests drive runX64Interpreter, the fallback backend, so without
+// this file a device-only gap in the play path stays invisible.
+#include "rottr/x64_exec.h"
+#include "rottr/x64_runtime.h"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+bool expect(bool condition, const char* message) {
+    if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
+    return condition;
+}
+}
+
+int main() {
+    if (!expect(rottr::x64ExecIsDefaultBackend(),
+                "runX64Backend must dispatch to the executor in this build"))
+        return 1;
+
+    std::array<uint8_t, 256> memory{};
+    rottr::X64GuestMemory guest{0x1000, memory.data(), memory.size(), true, true};
+    rottr_cpu cpu{};
+
+    // mov rax, 7; mov rcx, 5; add rax, rcx; hlt
+    {
+        constexpr uint8_t code[] = {
+            0x48,0xb8,7,0,0,0,0,0,0,0,
+            0x48,0xb9,5,0,0,0,0,0,0,0,
+            0x48,0x01,0xc8,
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "executor must run MOV/ADD and stop at HLT") ||
+            !expect(cpu.gpr[0] == 12, "executor ADD must produce 12"))
+            return 1;
+    }
+
+    // The instruction from the device log, where bink2w64.dll's TLS callback
+    // stopped: 45 88 7b 08 = `mov byte ptr [r11+8], r15b`, followed by the
+    // low-byte register moves that share the same GPR8 mapping.
+    {
+        constexpr uint8_t code[] = {
+            0x49,0xbb,0xe0,0x10,0,0,0,0,0,0,                  // mov r11, 0x10e0
+            0x49,0xbf,0x88,0x77,0x66,0x55,0x44,0x33,0x22,0x11,// mov r15, 0x1122334455667788
+            0x45,0x88,0x7b,0x08,                              // mov [r11+8], r15b
+            0x48,0xbb,0xd0,0x10,0,0,0,0,0,0,                  // mov rbx, 0x10d0
+            0x40,0xb6,0x7f,                                   // mov sil, 0x7f
+            0x40,0x88,0xf7,                                   // mov dil, sil
+            0x40,0x88,0x3b,                                   // mov [rbx], dil
+            0x49,0xbc,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,// mov r12, 0xaaaa...
+            0x40,0xb4,0x11,                                   // mov spl, 0x11
+            0x41,0x88,0xe4,                                   // mov r12b, spl
+            0x45,0x8a,0x73,0x08,                              // mov r14b, [r11+8]
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 32);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "8-bit register moves must execute in the executor"))
+            return 1;
+        if (!expect(memory[0xe8] == 0x88,
+                    "mov [r11+8], r15b must store R15's low byte"))
+            return 1;
+        if (!expect(memory[0xd0] == 0x7f,
+                    "SIL/DIL moves must map to RSI/RDI"))
+            return 1;
+        if (!expect(cpu.gpr[6] == 0x7f && cpu.gpr[7] == 0x7f,
+                    "byte moves into SIL and DIL must not write R8/R9"))
+            return 1;
+        if (!expect(cpu.gpr[12] == 0xaaaaaaaaaaaaaa11ULL,
+                    "mov r12b, spl must read RSP's low byte and preserve R12"))
+            return 1;
+        if (!expect(cpu.gpr[4] == 0x1011,
+                    "mov spl, imm8 must write only RSP's low byte"))
+            return 1;
+        if (!expect(cpu.gpr[14] == 0x88,
+                    "mov r14b, [r11+8] must load a byte into R14B"))
+            return 1;
+    }
+
+    // mov ah, 0x12 must write bits 8-15 of RAX, not SPL.
+    {
+        constexpr uint8_t code[] = {
+            0x48,0xb8,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11, // mov rax, 0x1111...
+            0xb4,0x12,                                          // mov ah, 0x12
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "high-byte register moves must execute") ||
+            !expect(cpu.gpr[0] == 0x1111111111111211ULL,
+                    "mov ah, imm8 must write bits 8-15 of RAX") ||
+            !expect(cpu.gpr[4] == 0x1080,
+                    "mov ah must not touch RSP"))
+            return 1;
+    }
+
+    // A malformed byte still reports the exact fault address instead of
+    // silently continuing.
+    {
+        memory.fill(0);
+        memory[0] = 0x0f;
+        memory[1] = 0x0b;  // ud2
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 4);
+        if (!expect(result.reason == rottr::X64StopReason::UnsupportedInstruction &&
+                    result.faultAddress == 0x1000,
+                    "executor must report UD2 as an unsupported instruction"))
+            return 1;
+    }
+
+    std::puts("OK");
+    return 0;
+}

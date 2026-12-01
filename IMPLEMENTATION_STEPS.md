@@ -175,6 +175,12 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `x64_decode.cpp`, `x64_exec.cpp`
 - **Do:** Take each one from the boot report or `census.json`. `census.cpp` support flags may be stale; verify in the executor.
 - **Done when:** Test per instruction.
+- **Device result (ROTTR_20261201_234313.log):** bink2w64.dll's TLS callback stopped at `bink2w64.dll!0x398cf` on `45 88 7b 08` = `mov byte ptr [r11+8], r15b`. `gprInfo` rejected every GPR8 id above 15, so `r12b`-`r15b` were "unsupported" and `spl`/`bpl`/`sil`/`dil` silently wrote `r8`-`r11`. Both are fixed and covered by `tests/test_x64_exec.cpp` and `tests/test_x64_interpreter.cpp`.
+
+### S50. Cover the play-path executor in the tests
+- **Where:** `tests/x64_test_runner.h`, `tests/test_x64_exec.cpp`
+- **Do:** Every x64 test called `runX64Interpreter` (the fallback backend), while `runX64Backend` dispatches to `runX64Exec` because `ROTTR_X64_EXEC` is ON. S30's gap lived only in the untested play path.
+- **Done when:** Tests run the backend the game uses. `tests/test_x64_exec.cpp` does this for the device instruction, byte registers, high-byte registers, ALU and the unsupported-instruction report.
 
 ### S31. Speed up the interpreter
 - **Where:** `x64_exec.cpp`, `guest_mem.c`

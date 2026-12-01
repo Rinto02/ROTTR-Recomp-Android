@@ -31,6 +31,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S02** Record the Termux baseline (code done, phone pending)
 - [x] **S03** Get the phone evidence (boot_report shows bink2w64.dll TLS/DllMain failure)
 - [x] **S04** Implement the real missing imports (code done, phone pending)
+  - Device log: `ReleaseMutex` and `ReleaseSemaphore` were implemented but never registered, so image mapping reported them missing. Registered and tested.
 
 ### Phase A. Wrong results in existing code
 - [x] **S05** Make `timeGetTime` a real clock (code done, phone pending)
@@ -66,7 +67,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 ### Phase E. CPU
 - [ ] **S28** Finish x87 gaps
 - [ ] **S29** Audit AVX/VEX against CPUID
-- [ ] **S30** Handle any unsupported instruction from the device
+- [x] **S30** Handle any unsupported instruction from the device (code done, phone pending)
 - [ ] **S31** Speed up the interpreter
 - [ ] **S32** FEXCore spike (ask the owner first)
 
@@ -95,3 +96,4 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 ### Added from device logs
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
 - [ ] **S49** Remove the 4096-allocation limit in guest memory
+- [x] **S50** Cover the play-path executor in the tests

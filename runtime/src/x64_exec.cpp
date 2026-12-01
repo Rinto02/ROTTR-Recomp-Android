@@ -347,31 +347,41 @@ bool atomicCompareExchange(void* p, uint64_t expected, uint64_t desired,
 }
 
 // Maps a general-purpose Zydis register to its cpu.gpr slot, bit shift and width.
+//
+// The GPR8 class has 20 ids, not 16: AL..BL (0-3), AH..BH (4-7), SPL, BPL, SIL,
+// DIL (8-11) and R8B..R15B (12-19). The low-byte registers SP/BP/SI/DI and the
+// REX registers R8..R15 all share the same slot as their 64-bit counterpart, so
+// the id always loses 4 before indexing gpr[]; AL..BL keep their own id.
 bool gprInfo(ZydisRegister reg, unsigned& index, unsigned& shift, size_t& bytes) {
     const ZyanI8 id = ZydisRegisterGetId(reg);
-    if (id < 0 || id > 15) return false;
+    if (id < 0) return false;
     shift = 0;
     switch (ZydisRegisterGetClass(reg)) {
         case ZYDIS_REGCLASS_GPR64:
+            if (id > 15) return false;
             bytes = 8;
             index = static_cast<unsigned>(id);
             return true;
         case ZYDIS_REGCLASS_GPR32:
+            if (id > 15) return false;
             bytes = 4;
             index = static_cast<unsigned>(id);
             return true;
         case ZYDIS_REGCLASS_GPR16:
+            if (id > 15) return false;
             bytes = 2;
             index = static_cast<unsigned>(id);
             return true;
         case ZYDIS_REGCLASS_GPR8:
+            if (id > 19) return false;
             bytes = 1;
-            if (reg == ZYDIS_REGISTER_AH || reg == ZYDIS_REGISTER_CH ||
-                reg == ZYDIS_REGISTER_DH || reg == ZYDIS_REGISTER_BH) {
-                index = static_cast<unsigned>(id) - 4U;
+            if (id < 4) {
+                index = static_cast<unsigned>(id);          // AL, CL, DL, BL
+            } else if (id < 8) {
+                index = static_cast<unsigned>(id) - 4U;     // AH..BH: bits 8-15
                 shift = 8;
             } else {
-                index = static_cast<unsigned>(id);
+                index = static_cast<unsigned>(id) - 4U;     // SP/BP/SI/DI, R8..R15
             }
             return true;
         default:

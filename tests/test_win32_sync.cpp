@@ -1,6 +1,8 @@
 // Roadmap step 37: Implement events, mutexes, semaphores, critical sections,
 // SRW locks, condition variables and waits.
 // Pass: stress test runs with no deadlock and correct synchronization.
+#include "rottr/x64_bridge.h"
+
 #include <cstdio>
 #include <cstdint>
 #include <pthread.h>
@@ -1021,6 +1023,67 @@ int main() {
     rottr::host_CloseHandle(manualTimer, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(namedTimer1, 0, 0, 0, 0, 0, 0, 0);
     rottr::host_CloseHandle(namedTimer2, 0, 0, 0, 0, 0, 0, 0);
+
+    // ---- ReleaseMutex / ReleaseSemaphore (reported missing by the device) ----
+    // These implementations existed but were never registered, so the guest
+    // import resolver reported them missing during image mapping.
+    {
+        rottr::registerHostModules();
+        if (!expect(rottr::resolveHostExport("kernel32.dll", "ReleaseMutex", 0,
+                                             false) != 0 &&
+                            rottr::resolveHostExport(
+                                    "kernel32.dll", "ReleaseSemaphore", 0,
+                                    false) != 0,
+                    "ReleaseMutex and ReleaseSemaphore must resolve from kernel32.dll"))
+            return 1;
+
+        const uint64_t countSem = rottr::host_CreateSemaphoreW(
+                0, 1, 4, 0, 0, 0, 0, 0);
+        uint32_t previous = 0xdeadbeefU;
+        if (!expect(countSem != 0, "CreateSemaphoreW must return a handle") ||
+            !expect(rottr::host_ReleaseSemaphore(
+                            countSem, 2,
+                            reinterpret_cast<uint64_t>(&previous), 0, 0, 0, 0,
+                            0) == 1,
+                    "ReleaseSemaphore must succeed below the maximum count") ||
+            !expect(previous == 1,
+                    "ReleaseSemaphore must report the previous count"))
+            return 1;
+        for (int i = 0; i < 3; ++i) {
+            if (!expect(rottr::host_WaitForSingleObject(
+                                countSem, 0, 0, 0, 0, 0, 0, 0) == kWaitObject0,
+                        "each released count must be waitable"))
+                return 1;
+        }
+        if (!expect(rottr::host_WaitForSingleObject(countSem, 0, 0, 0, 0, 0, 0,
+                                                    0) == kWaitTimeout,
+                    "a drained semaphore must time out") ||
+            !expect(rottr::host_ReleaseSemaphore(
+                            countSem, 5, 0, 0, 0, 0, 0, 0) == 0,
+                    "ReleaseSemaphore must refuse to exceed the maximum count") ||
+            !expect(rottr::host_ReleaseSemaphore(
+                            countSem, 0xffff, 0, 0, 0, 0, 0, 0) == 0,
+                    "ReleaseSemaphore must refuse an over-maximum release"))
+            return 1;
+        rottr::host_CloseHandle(countSem, 0, 0, 0, 0, 0, 0, 0);
+
+        const uint64_t ownedMutex = rottr::host_CreateMutexW(0, 1, 0, 0, 0, 0, 0,
+                                                             0);
+        if (!expect(ownedMutex != 0,
+                    "CreateMutexW must return an initially-owned handle") ||
+            !expect(rottr::host_ReleaseMutex(ownedMutex, 0, 0, 0, 0, 0, 0, 0) ==
+                            1,
+                    "ReleaseMutex must release a mutex owned by this thread") ||
+            !expect(rottr::host_ReleaseMutex(ownedMutex, 0, 0, 0, 0, 0, 0, 0) ==
+                            0 &&
+                            rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                    288,
+                    "releasing an unowned mutex must fail with ERROR_NOT_OWNER") ||
+            !expect(rottr::host_ReleaseMutex(0x1234, 0, 0, 0, 0, 0, 0, 0) == 0,
+                    "releasing an invalid mutex handle must fail"))
+            return 1;
+        rottr::host_CloseHandle(ownedMutex, 0, 0, 0, 0, 0, 0, 0);
+    }
 
     // ---- Cleanup ----
     rottr::host_DeleteCriticalSection(g_cs, 0, 0, 0, 0, 0, 0, 0);

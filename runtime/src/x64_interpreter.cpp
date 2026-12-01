@@ -490,6 +490,34 @@ bool executeInstruction(rottr_cpu& cpu, const X64GuestMemory& memory,
         return writeOperandSized(memory, cpu, rm, opSize, src);
     }
 
+    // ---- MOV: 88 /r (mov r/m8, r8) and 8A /r (mov r8, r/m8) ----
+    // Byte registers share the 64-bit register slots, except AH..BH which
+    // occupy bits 8-15 and only exist without a REX prefix.
+    if (opcode == 0x88 || opcode == 0x8a) {
+        uint8_t modrm = 0;
+        if (!decoder.byte(modrm)) return false;
+        RmOperand rm;
+        if (!decodeRmOperand(decoder, cpu, modrm, rex.b, rex.x, rm, segBase)) return false;
+        const unsigned slot = ((modrm >> 3) & 7) | (rex.r << 3);
+        unsigned index = slot;
+        unsigned shift = 0;
+        if (!rex.present && slot >= 4 && slot < 8) {
+            index = slot - 4U;
+            shift = 8;
+        }
+        const RmOperand registerOperand{true, index, 0};
+        if (opcode == 0x88) {
+            const uint64_t src = (reg(cpu, index) >> shift) & 0xffULL;
+            return writeOperandSized(memory, cpu, rm, 1, src);
+        }
+        uint64_t src = 0;
+        if (!readOperandSized(memory, cpu, rm, 1, src)) return false;
+        if (shift == 0) return writeOperandSized(memory, cpu, registerOperand, 1, src);
+        uint64_t& dst = reg(cpu, index);
+        dst = (dst & ~0xff00ULL) | ((src & 0xffULL) << 8U);
+        return true;
+    }
+
     // ---- MOV: 8B /r (mov r64, r/m64) ----
     if (opcode == 0x8b) {
         uint8_t modrm = 0;

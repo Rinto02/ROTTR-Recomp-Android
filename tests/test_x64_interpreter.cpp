@@ -869,6 +869,40 @@ int main() {
                 "BSF/BSR must find set-bit indices and preserve destinations for zero inputs"))
         return 1;
 
+    // Eight-bit registers. The GPR8 class has 20 ids: AL..BH, SPL/BPL/SIL/DIL
+    // (which alias RSP/RBP/RSI/RDI) and R8B..R15B. The device log stopped on
+    // "45 88 7b 08" = `mov byte ptr [r11+8], r15b`, so cover the low-byte,
+    // REX and byte-in-memory forms together.
+    constexpr uint8_t byteRegisterProgram[] = {
+        0x49,0xbb,0xe0,0x10,0,0,0,0,0,0,                  // mov r11, 0x10e0
+        0x49,0xbf,0x88,0x77,0x66,0x55,0x44,0x33,0x22,0x11,// mov r15, 0x1122334455667788
+        0x45,0x88,0x7b,0x08,                              // mov [r11+8], r15b
+        0x48,0xbb,0xd0,0x10,0,0,0,0,0,0,                  // mov rbx, 0x10d0
+        0x40,0xb6,0x7f,                                   // mov sil, 0x7f
+        0x40,0x88,0xf7,                                   // mov dil, sil
+        0x40,0x88,0x3b,                                   // mov [rbx], dil
+        0x49,0xbc,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa,// mov r12, 0xaaaa...
+        0x40,0xb4,0x11,                                   // mov spl, 0x11
+        0x41,0x88,0xe4,                                   // mov r12b, spl
+        0xf4
+    };
+    memory.fill(0);
+    std::memcpy(memory.data(), byteRegisterProgram, sizeof(byteRegisterProgram));
+    rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+    result = runX64ForTest(cpu, guest, 32);
+    if (!expect(result.reason == rottr::X64StopReason::Halted,
+                "8-bit register forms must execute instead of reporting an unsupported instruction") ||
+        !expect(memory[0xe8] == 0x88, "mov [r11+8], r15b must store the low byte of R15") ||
+        !expect(memory[0xd0] == 0x7f, "SIL/DIL moves must address RSI/RDI") ||
+        !expect(cpu.gpr[6] == 0x7f && cpu.gpr[7] == 0x7f,
+                "byte moves into SIL and DIL must not write R8/R9") ||
+        !expect(cpu.gpr[12] == 0xaaaaaaaaaaaaaa11ULL,
+                "mov r12b, spl must read RSP's low byte and preserve R12's upper bits") ||
+        !expect(cpu.gpr[4] == 0x1011,
+                "mov spl, imm8 must write RSP's low byte only")) {
+        return 1;
+    }
+
     std::puts("OK");
     return 0;
 }
