@@ -8393,14 +8393,23 @@ extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_CreateHardLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateHardLinkW\\n"); return 0;
 }
-extern "C" uint64_t host_CreateMutexW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateMutexW\\n"); return 0;
+extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return host_CreateMutexA(sa, initialOwner, 0, 0, 0, 0, 0, 0);
 }
-extern "C" uint64_t host_CreateSemaphoreExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateSemaphoreExW\\n"); return 0;
+extern "C" uint64_t host_CreateMutexExW(uint64_t sa, uint64_t name, uint64_t initialOwner, uint64_t flags, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)name; (void)flags;
+    return host_CreateMutexA(sa, initialOwner, 0, 0, 0, 0, 0, 0);
 }
-extern "C" uint64_t host_CreateSemaphoreW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateSemaphoreW\\n"); return 0;
+extern "C" uint64_t host_OpenMutexW(uint64_t desiredAccess, uint64_t inheritHandle, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)desiredAccess; (void)inheritHandle; (void)name;
+    return host_CreateMutexA(0, 0, 0, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CreateSemaphoreW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return host_CreateSemaphoreA(sa, initialCount, maxCount, 0, 0, 0, 0, 0);
+}
+extern "C" uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount, uint64_t maxCount, uint64_t, uint64_t flags, uint64_t, uint64_t, uint64_t) {
+    (void)flags;
+    return host_CreateSemaphoreA(sa, initialCount, maxCount, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_CreateSymbolicLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!CreateSymbolicLinkW\\n"); return 0;
@@ -8907,10 +8916,13 @@ void registerHostModules() {
         {"WaitForSingleObjectEx", reinterpret_cast<uint64_t>(&host_WaitForSingleObjectEx)},
         {"WaitForMultipleObjects", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjects)},
         {"WaitForMultipleObjectsEx", reinterpret_cast<uint64_t>(&host_WaitForMultipleObjectsEx)},
-        {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
-        {"ReleaseMutex", reinterpret_cast<uint64_t>(&host_ReleaseMutex)},
-        {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
-        {"ReleaseSemaphore", reinterpret_cast<uint64_t>(&host_ReleaseSemaphore)},
+         {"CreateMutexA", reinterpret_cast<uint64_t>(&host_CreateMutexA)},
+         {"CreateMutexW", reinterpret_cast<uint64_t>(&host_CreateMutexW)},
+         {"CreateMutexExW", reinterpret_cast<uint64_t>(&host_CreateMutexExW)},
+         {"OpenMutexW", reinterpret_cast<uint64_t>(&host_OpenMutexW)},
+         {"CreateSemaphoreA", reinterpret_cast<uint64_t>(&host_CreateSemaphoreA)},
+         {"CreateSemaphoreW", reinterpret_cast<uint64_t>(&host_CreateSemaphoreW)},
+         {"CreateSemaphoreExW", reinterpret_cast<uint64_t>(&host_CreateSemaphoreExW)},
         {"TlsAlloc", reinterpret_cast<uint64_t>(&host_TlsAlloc)},
         {"TlsGetValue", reinterpret_cast<uint64_t>(&host_TlsGetValue)},
         {"TlsSetValue", reinterpret_cast<uint64_t>(&host_TlsSetValue)},
