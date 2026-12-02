@@ -62,6 +62,9 @@ std::string lower(std::string value) {
 std::string registryPath() {
     const char* env = std::getenv("ROTTR_REGISTRY_FILE");
     if (env != nullptr && env[0] != '\0') return env;
+    const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
+    if (saveDir != nullptr && saveDir[0] != '\0')
+        return std::string(saveDir) + "/registry.bin";
     const char* home = std::getenv("HOME");
     if (home != nullptr && home[0] != '\0') return std::string(home) + "/.rottr_registry.bin";
     return "/tmp/rottr_registry.bin";

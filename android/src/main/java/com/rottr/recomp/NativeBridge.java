@@ -73,6 +73,12 @@ public final class NativeBridge {
             nativeSetDxvkShaderCachePath(path);
     }
 
+    /** Stores saves and registry data in this app-private directory. */
+    public static void setSaveDirectory(String path) {
+        if (sNativeAvailable && path != null && !path.isEmpty())
+            nativeSetSaveDirectory(path);
+    }
+
     /** Stops rendering. The surface is no longer used once this returns. */
     public static void releaseSurface() {
         if (sNativeAvailable) nativeReleaseSurface();
@@ -125,6 +131,7 @@ public final class NativeBridge {
     private static native long nativeGuestIps();
     private static native boolean nativeGuestSwapchainActive();
     private static native void nativeSetDxvkShaderCachePath(String path);
+    private static native void nativeSetSaveDirectory(String path);
     private static native void nativeInitTouchControls(int width, int height);
     private static native void nativeTouchDown(int pointerId, int x, int y);
     private static native void nativeTouchMove(int pointerId, int x, int y);

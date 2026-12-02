@@ -1667,6 +1667,20 @@ Java_com_rottr_recomp_NativeBridge_nativeSetDxvkShaderCachePath(
 }
 
 JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetSaveDirectory(
+        JNIEnv* env, jclass, jstring path) {
+    if (path == nullptr) return;
+    const char* utfPath = env->GetStringUTFChars(path, nullptr);
+    if (utfPath == nullptr) return;
+    const std::string directory(utfPath);
+    rottr::saf_make_parent_directories(directory + "/probe");
+    rottr::saf_set_save_root(directory);
+    LOGI("S12 save root: %s (overlay %s)", rottr::saf_save_root().c_str(),
+         rottr::saf_overlay_root().c_str());
+    env->ReleaseStringUTFChars(path, utfPath);
+}
+
+JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level) {
     rottr::x64ThreadDecodeCache().releaseMemory();
     LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);

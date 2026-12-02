@@ -248,7 +248,7 @@ uint64_t allocHandle(uint64_t type) {
     g_handles.emplace(h, std::move(entry));
     return h;
 }
-uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
+[[maybe_unused]] uint64_t allocFileHandle(const char* path, const char* mode, bool readable,
                          bool writable) {
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     uint64_t h = g_nextHandle += 4;
@@ -2353,108 +2353,151 @@ extern "C" uint64_t host_VirtualQuery(uint64_t addr, uint64_t bufferPtr,
     }
     return static_cast<uint64_t>(result);
 }
+namespace {
+uint64_t allocOpenedFileHandle(FILE* file, const std::string& path,
+                               bool readable, bool writable) {
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    uint64_t handle = g_nextHandle += 4;
+    HandleEntry entry{};
+    entry.type = 1;
+    entry.readable = readable;
+    entry.writable = writable;
+    entry.file = file;
+    entry.path = path;
+    g_handles.emplace(handle, std::move(entry));
+    return handle;
+}
+
+FILE* openWithDisposition(const std::string& path, uint32_t disposition,
+                          bool readable, bool writable, int& error) {
+    const char* createMode = (readable && writable) ? "w+b" : "wb";
+    const char* openMode = readable ? "r+b" : "r+b";
+    if (!writable) openMode = "rb";
+    FILE* file = nullptr;
+    error = 0;
+    switch (disposition) {
+        case 1:  // CREATE_NEW
+            if (::access(path.c_str(), F_OK) == 0) {
+                error = 80;  // ERROR_FILE_EXISTS
+                return nullptr;
+            }
+            file = std::fopen(path.c_str(), createMode);
+            break;
+        case 2:  // CREATE_ALWAYS
+            file = std::fopen(path.c_str(), createMode);
+            break;
+        case 5:  // TRUNCATE_EXISTING
+            file = std::fopen(path.c_str(), openMode);
+            if (file != nullptr &&
+                (!writable || ftruncate(fileno(file), 0) != 0)) {
+                std::fclose(file);
+                file = nullptr;
+                error = 5;
+                return nullptr;
+            }
+            if (file != nullptr) std::rewind(file);
+            break;
+        case 4:  // OPEN_ALWAYS
+            file = std::fopen(path.c_str(), openMode);
+            if (file == nullptr) file = std::fopen(path.c_str(), createMode);
+            break;
+        case 3:  // OPEN_EXISTING
+        default:
+            file = std::fopen(path.c_str(), openMode);
+            break;
+    }
+    if (file == nullptr && error == 0) {
+        error = errno == ENOENT ? 2 : (errno == EACCES || errno == EPERM ? 5 : 1);
+    }
+    return file;
+}
+
+std::string findCaseInsensitivePath(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    const std::string directory = slash == std::string::npos
+            ? std::string(".") : path.substr(0, slash + 1);
+    const std::string name = slash == std::string::npos
+            ? path : path.substr(slash + 1);
+    DIR* dir = opendir(directory.c_str());
+    if (dir == nullptr) return {};
+    std::string match;
+    while (struct dirent* entry = readdir(dir)) {
+        if (entry->d_name[0] == '\0') continue;
+        if (strcasecmp(entry->d_name, name.c_str()) == 0) {
+            match = directory;
+            if (!match.empty() && match.back() != '/' && match.back() != '\\')
+                match += "/";
+            match += entry->d_name;
+            break;
+        }
+    }
+    closedir(dir);
+    return match;
+}
+}  // namespace
+
 extern "C" uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
                                      uint64_t share, uint64_t sa,
                                      uint64_t disp, uint64_t flags,
                                      uint64_t templateFile, uint64_t) {
-    (void)share; (void)sa;
-    (void)disp; (void)flags; (void)templateFile;
-    const char* path = reinterpret_cast<const char*>(namePtr);
-    if (!path) {
+    (void)share; (void)sa; (void)flags; (void)templateFile;
+    const char* guestPath = reinterpret_cast<const char*>(namePtr);
+    if (!guestPath) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
         return static_cast<uint64_t>(-1);  // INVALID_HANDLE_VALUE
     }
-    // S12: translate Windows paths to host paths.
-    static thread_local std::string s_translatedPath;
-    s_translatedPath = path;
-    for (char& c : s_translatedPath) if (c == '\\') c = '/';
-    const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
-    std::string baseDir = saveDir ? saveDir : "/tmp/rottr_saves";
-    if (s_translatedPath.find("C:/Users/Player/Documents") == 0)
-        s_translatedPath = baseDir + "/Documents" + s_translatedPath.substr(25);
-    else if (s_translatedPath.find("C:/Users/Player/AppData/Roaming") == 0)
-        s_translatedPath = baseDir + "/AppData/Roaming" + s_translatedPath.substr(32);
-    else if (s_translatedPath.find("C:/Users/Player/AppData/Local") == 0)
-        s_translatedPath = baseDir + "/AppData/Local" + s_translatedPath.substr(30);
-    // Ensure parent directory exists
-    {
-        size_t ls = s_translatedPath.find_last_of('/');
-        if (ls != std::string::npos) {
-            std::string dir = s_translatedPath.substr(0, ls);
-            std::string cur;
-            size_t pos = 0;
-            if (!dir.empty() && dir[0] == '/') { cur = "/"; pos = 1; }
-            while (pos < dir.size()) {
-                size_t nx = dir.find('/', pos);
-                if (nx == std::string::npos) nx = dir.size();
-                if (!cur.empty() && cur.back() != '/') cur += "/";
-                cur += dir.substr(pos, nx - pos);
-                mkdir(cur.c_str(), 0777);
-                pos = nx + 1;
-            }
-        }
-    }
-    path = s_translatedPath.c_str();
     const bool readable = access == 0 ||
         (access & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
     const bool writable =
         (access & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
-    const char* mode = writable ? "r+b" : "rb";
-    if (rottr::saf_available()) {
+    const uint32_t disposition = static_cast<uint32_t>(disp);
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(guestPath, writable);
+    if (writable) rottr::saf_make_parent_directories(translation.hostPath);
+
+    if (!writable && translation.safReadable && !translation.overlay &&
+        rottr::saf_available()) {
         uint64_t safSize = 0;
         bool safIsDir = false;
-        if (rottr::saf_stat(path, safSize, safIsDir)) {
+        if (rottr::saf_stat(guestPath, safSize, safIsDir)) {
             if (safIsDir) {
                 host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
                 return static_cast<uint64_t>(-1);
             }
-            int safFd = rottr::saf_open(path);
+            int safFd = rottr::saf_open(guestPath);
             if (safFd >= 0) {
                 std::lock_guard<std::mutex> lock(g_handlesMutex);
                 uint64_t h = g_nextHandle += 4;
                 HandleEntry entry{};
                 entry.type = 1;
                 entry.readable = readable;
-                entry.writable = writable;
+                entry.writable = false;
                 entry.safFd = safFd;
                 entry.safSize = safSize;
-                entry.path = path;
+                entry.path = guestPath;
                 g_handles.emplace(h, std::move(entry));
                 return h;
             }
         }
     }
-    // Case-insensitive open: try exact path first, then scan directory.
-    FILE* f = std::fopen(path, mode);
-    if (f) {
-        std::fclose(f);
-        return allocFileHandle(path, mode, readable, writable);
-    }
-    // Split path into directory + filename.
-    std::string fullPath(path);
-    size_t lastSlash = fullPath.find_last_of("/\\");
-    std::string dir = (lastSlash != std::string::npos)
-        ? fullPath.substr(0, lastSlash + 1) : "./";
-    std::string fileName = (lastSlash != std::string::npos)
-        ? fullPath.substr(lastSlash + 1) : fullPath;
-    // Scan directory for case-insensitive match.
-    DIR* dirp = opendir(dir.c_str());
-    if (!dirp) return static_cast<uint64_t>(-1);
-    struct dirent* entry;
-    std::string matchedPath;
-    while ((entry = readdir(dirp)) != nullptr) {
-        if (entry->d_name[0] == 0) continue;
-        if (strcasecmp(entry->d_name, fileName.c_str()) == 0) {
-            matchedPath = dir + entry->d_name;
-            break;
+
+    std::string hostPath = translation.hostPath;
+    int error = 0;
+    FILE* file = openWithDisposition(hostPath, disposition, readable,
+                                     writable, error);
+    if (file == nullptr && disposition != 2 && disposition != 1) {
+        const std::string matched = findCaseInsensitivePath(hostPath);
+        if (!matched.empty() && matched != hostPath) {
+            hostPath = matched;
+            file = openWithDisposition(hostPath, disposition, readable,
+                                       writable, error);
         }
     }
-    closedir(dirp);
-    if (matchedPath.empty()) return static_cast<uint64_t>(-1);
-    f = std::fopen(matchedPath.c_str(), mode);
-    if (!f) return static_cast<uint64_t>(-1);
-    std::fclose(f);
-    return allocFileHandle(matchedPath.c_str(), mode, readable, writable);
+    if (file == nullptr) {
+        host_SetLastError(error == 0 ? 2 : error, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    return allocOpenedFileHandle(file, hostPath, readable, writable);
 }
 extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
                                      uint64_t share, uint64_t sa,
@@ -2469,9 +2512,17 @@ extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(namePtr);
-    if (!path || unlink(path) != 0) {
-        host_SetLastError(path ? win32FileError(errno) : 87,
-                          0, 0, 0, 0, 0, 0, 0);
+    if (!path) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
+    if (unlink(translation.hostPath.c_str()) != 0) {
+        int error = win32FileError(errno);
+        if (errno == ENOENT && translation.virtualGame && !translation.overlay)
+            error = 5;  // read-only game file has no writable overlay copy
+        host_SetLastError(error, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     return 1;
@@ -2481,18 +2532,18 @@ extern "C" uint64_t host_DeleteFileW(uint64_t namePtr, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(namePtr, path)) return 0;
-    if (unlink(path.c_str()) != 0) {
-        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    return 1;
+    return host_DeleteFileA(reinterpret_cast<uint64_t>(path.c_str()),
+                            0, 0, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_CreateDirectoryW(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0;
-    if (mkdir(path.c_str(), 0777) != 0) {
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
+    rottr::saf_make_parent_directories(translation.hostPath);
+    if (mkdir(translation.hostPath.c_str(), 0777) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -2503,7 +2554,10 @@ extern "C" uint64_t host_CreateDirectoryA(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyAnsiPath(pathPtr, path)) return 0;
-    if (mkdir(path.c_str(), 0777) != 0) {
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
+    rottr::saf_make_parent_directories(translation.hostPath);
+    if (mkdir(translation.hostPath.c_str(), 0777) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -2514,7 +2568,9 @@ extern "C" uint64_t host_RemoveDirectoryW(uint64_t pathPtr, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0;
-    if (rmdir(path.c_str()) != 0) {
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
+    if (rmdir(translation.hostPath.c_str()) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -2525,19 +2581,19 @@ extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
                                             uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0xffffffffULL;
-    if (rottr::saf_available()) {
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, false);
+    if (translation.safReadable && !translation.overlay &&
+        rottr::saf_available()) {
         uint64_t size = 0;
         bool isDir = false;
-        if (rottr::saf_stat(path, size, isDir)) {
-            uint32_t attributes = isDir ? 0x10U : 0x20U;
-            // read-only if not writable? keep simple
-            return attributes;
-        }
+        if (rottr::saf_stat(path, size, isDir))
+            return isDir ? 0x10U : 0x20U;
     }
-    struct stat status{};
-    if (stat(path.c_str(), &status) != 0) {
+    struct stat status {};
+    if (stat(translation.hostPath.c_str(), &status) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
-        return 0xffffffffULL; // INVALID_FILE_ATTRIBUTES
+        return 0xffffffffULL;
     }
     uint32_t attributes = S_ISDIR(status.st_mode) ? 0x10U : 0x20U;
     if ((status.st_mode & 0222) == 0) attributes |= 0x1U;
@@ -3420,12 +3476,6 @@ extern "C" uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
     return 1;
 }
 // ---- Directory listing (FindFirstFileA / FindNextFileA / FindClose) ----
-extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
-                                       uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_FindClose(uint64_t handle, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t);
 struct FindEntry {
     DIR* dir = nullptr;
     std::vector<std::string> entries;
@@ -3437,71 +3487,69 @@ struct FindEntry {
 std::map<uint64_t, FindEntry> g_findHandles;
 std::mutex g_findMutex;
 uint64_t g_nextFindHandle = 0x1000000;
+namespace {
+std::string joinGuestPath(const std::string& directory, const std::string& name) {
+    if (!directory.empty() &&
+        (directory.back() == '/' || directory.back() == '\\'))
+        return directory + name;
+    return directory + "/" + name;
+}
+
+bool guestPathIsDirectory(const std::string& guestPath) {
+    uint64_t size = 0;
+    bool isDir = false;
+    if (rottr::saf_stat(guestPath, size, isDir)) return isDir;
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(guestPath, false);
+    struct stat status {};
+    return ::stat(translation.hostPath.c_str(), &status) == 0 &&
+           S_ISDIR(status.st_mode);
+}
+}  // namespace
+
 extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
-    // S12: translate Windows paths to host paths.
-    static thread_local std::string s_findPath;
     const char* path = reinterpret_cast<const char*>(pathPtr);
-    if (!path) return static_cast<uint64_t>(-1);
-    s_findPath = path;
-    for (char& c : s_findPath) if (c == '\\') c = '/';
-    {
-        const char* saveDir = std::getenv("ROTTR_SAVE_DIR");
-        std::string baseDir = saveDir ? saveDir : "/tmp/rottr_saves";
-        if (s_findPath.find("C:/Users/Player/Documents") == 0)
-            s_findPath = baseDir + "/Documents" + s_findPath.substr(25);
-        else if (s_findPath.find("C:/Users/Player/AppData/Roaming") == 0)
-            s_findPath = baseDir + "/AppData/Roaming" + s_findPath.substr(32);
-        else if (s_findPath.find("C:/Users/Player/AppData/Local") == 0)
-            s_findPath = baseDir + "/AppData/Local" + s_findPath.substr(30);
+    if (!path) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
     }
-    path = s_findPath.c_str();
-    // Ensure parent directory exists
-    {
-        size_t ls = s_findPath.find_last_of('/');
-        if (ls != std::string::npos) {
-            std::string dir = s_findPath.substr(0, ls);
-            std::string cur;
-            size_t pos = 0;
-            if (!dir.empty() && dir[0] == '/') { cur = "/"; pos = 1; }
-            while (pos < dir.size()) {
-                size_t nx = dir.find('/', pos);
-                if (nx == std::string::npos) nx = dir.size();
-                if (!cur.empty() && cur.back() != '/') cur += "/";
-                cur += dir.substr(pos, nx - pos);
-                mkdir(cur.c_str(), 0777);
-                pos = nx + 1;
-            }
-        }
-    }
+    const std::string guestPath(path);
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(guestPath, false);
     bool useSaf = false;
     std::vector<std::string> safNames;
-    if (rottr::saf_available()) {
-        uint64_t sz = 0; bool isDir = false;
-        if (rottr::saf_stat(path, sz, isDir) && isDir) {
+    if (translation.safReadable && rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(guestPath, size, isDir) && isDir) {
             useSaf = true;
-            safNames = rottr::saf_listdir(path);
+            safNames = rottr::saf_listdir(guestPath);
         }
     }
-    DIR* dir = nullptr;
-    if (!useSaf) {
-        dir = opendir(path);
-        if (!dir) return static_cast<uint64_t>(-1);
+    std::string hostDirectory = translation.hostPath;
+    if (translation.virtualGame)
+        hostDirectory = rottr::saf_translate_path(guestPath, true).hostPath;
+    DIR* dir = opendir(hostDirectory.c_str());
+    if (!useSaf && dir == nullptr) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
     }
     std::vector<std::string> allEntries;
-    if (useSaf) {
-        allEntries = std::move(safNames);
-    } else {
-        struct dirent* entry = nullptr;
-        while ((entry = readdir(dir)) != nullptr) {
-            if (std::strcmp(entry->d_name, ".") == 0 ||
-                std::strcmp(entry->d_name, "..") == 0)
-                continue;
-            allEntries.push_back(entry->d_name);
-        }
+    std::set<std::string> seen;
+    const auto addEntry = [&](const char* name) {
+        if (name == nullptr || name[0] == '\0') return;
+        if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) return;
+        std::string lower(name);
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (seen.insert(lower).second) allEntries.emplace_back(name);
+    };
+    for (const std::string& name : safNames) addEntry(name.c_str());
+    if (dir != nullptr) {
+        while (struct dirent* entry = readdir(dir)) addEntry(entry->d_name);
         closedir(dir);
-        dir = nullptr;
     }
     std::sort(allEntries.begin(), allEntries.end(),
               [](const std::string& a, const std::string& b) {
@@ -3514,13 +3562,7 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
     bool firstIsDir = false;
     if (!allEntries.empty()) {
         firstName = allEntries[0];
-        std::string childPath = std::string(path ? path : "") + "/" + firstName;
-        uint64_t sz = 0; bool isd = false;
-        if (rottr::saf_stat(childPath, sz, isd)) firstIsDir = isd;
-        else {
-            struct stat status {};
-            firstIsDir = ::stat(childPath.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
-        }
+        firstIsDir = guestPathIsDirectory(joinGuestPath(guestPath, firstName));
     }
     std::lock_guard<std::mutex> lock(g_findMutex);
     uint64_t h = g_nextFindHandle += 4;
@@ -3529,15 +3571,10 @@ extern "C" uint64_t host_FindFirstFileA(uint64_t pathPtr, uint64_t findDataPtr,
     fe.isSaf = useSaf;
     fe.entries = std::move(allEntries);
     fe.entryIndex = 1;
-    fe.parentPath = path ? path : "";
+    fe.parentPath = guestPath;
     fe.currentName = firstName;
     g_findHandles.emplace(h, std::move(fe));
-    if (firstName.empty()) {
-        // no entries; keep handle but FindNext returns 0
-        return h;
-    }
-    FindEntry& fref = g_findHandles[h];
-    fref.currentName = firstName;
+    if (firstName.empty()) return h;
     if (findDataPtr) {
         uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
         uint32_t attrs = firstIsDir ? 0x10u : 0x20u;
@@ -3559,18 +3596,11 @@ extern "C" uint64_t host_FindNextFileA(uint64_t handle, uint64_t findDataPtr,
     auto it = g_findHandles.find(handle);
     if (it == g_findHandles.end()) return 0;
     FindEntry& fe = it->second;
-    std::string nextName;
-    bool nextIsDir = false;
     if (fe.entryIndex >= fe.entries.size()) return 0;
-    nextName = fe.entries[fe.entryIndex++];
-    uint64_t sz = 0; bool isd = false;
-    std::string childPath = fe.parentPath + "/" + nextName;
-    if (rottr::saf_stat(childPath, sz, isd)) nextIsDir = isd;
-    else {
-        struct stat status {};
-        nextIsDir = ::stat(childPath.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
-    }
+    const std::string nextName = fe.entries[fe.entryIndex++];
     if (nextName.empty()) return 0;
+    const bool nextIsDir =
+            guestPathIsDirectory(joinGuestPath(fe.parentPath, nextName));
     fe.currentName = nextName;
     if (!findDataPtr) return 1;
     uint8_t* fd = reinterpret_cast<uint8_t*>(findDataPtr);
@@ -3602,11 +3632,49 @@ extern "C" uint64_t host_MoveFileA(uint64_t existingPtr, uint64_t newPathPtr,
     const char* existing = reinterpret_cast<const char*>(existingPtr);
     const char* newPath = reinterpret_cast<const char*>(newPathPtr);
     if (!existing || !newPath) {
-        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_NAME
+        host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    if (std::rename(existing, newPath) != 0) {
-        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    const rottr::PathTranslation source =
+            rottr::saf_translate_path(existing, false);
+    const rottr::PathTranslation destination =
+            rottr::saf_translate_path(newPath, true);
+    rottr::saf_make_parent_directories(destination.hostPath);
+    if (source.safReadable && !source.overlay && rottr::saf_available() &&
+        rottr::saf_lookup(existing) != nullptr) {
+        const int fd = rottr::saf_open(existing);
+        if (fd < 0) {
+            host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        FILE* out = std::fopen(destination.hostPath.c_str(), "wb");
+        if (out == nullptr) {
+            rottr::saf_close_fd(fd);
+            host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        char buffer[64 * 1024];
+        long got = 0;
+        uint64_t offset = 0;
+        bool ok = true;
+        while ((got = rottr::saf_pread(fd, buffer, sizeof(buffer), offset)) > 0) {
+            if (std::fwrite(buffer, 1, static_cast<size_t>(got), out) !=
+                static_cast<size_t>(got)) {
+                ok = false;
+                break;
+            }
+            offset += static_cast<uint64_t>(got);
+        }
+        rottr::saf_close_fd(fd);
+        std::fclose(out);
+        if (!ok) {
+            host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        return 1;
+    }
+    if (std::rename(source.hostPath.c_str(), destination.hostPath.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     return 1;
@@ -3634,34 +3702,66 @@ extern "C" uint64_t host_CopyFileA(uint64_t existingPtr, uint64_t newPathPtr,
         host_SetLastError(123, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    if (failIfExists && access(newPath, F_OK) == 0) {
-        host_SetLastError(80, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_EXISTS
+    const rottr::PathTranslation source =
+            rottr::saf_translate_path(existing, false);
+    const rottr::PathTranslation destination =
+            rottr::saf_translate_path(newPath, true);
+    rottr::saf_make_parent_directories(destination.hostPath);
+    if (failIfExists && ::access(destination.hostPath.c_str(), F_OK) == 0) {
+        host_SetLastError(80, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    std::FILE* src = std::fopen(existing, "rb");
-    if (!src) {
-        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    std::FILE* dst = std::fopen(newPath, "wb");
-    if (!dst) {
-        std::fclose(src);
-        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ACCESS_DENIED
-        return 0;
-    }
-    char buf[64 * 1024];
-    size_t got;
-    bool ok = true;
-    while ((got = std::fread(buf, 1, sizeof(buf), src)) > 0) {
-        if (std::fwrite(buf, 1, got, dst) != got) {
-            ok = false;
-            break;
+    const bool sourceIsSaf = source.safReadable && !source.overlay &&
+            rottr::saf_available() && rottr::saf_lookup(existing) != nullptr;
+    FILE* src = nullptr;
+    int safFd = -1;
+    if (sourceIsSaf) {
+        safFd = rottr::saf_open(existing);
+        if (safFd < 0) {
+            host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    } else {
+        src = std::fopen(source.hostPath.c_str(), "rb");
+        if (src == nullptr) {
+            host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
         }
     }
-    std::fclose(src);
+    FILE* dst = std::fopen(destination.hostPath.c_str(), "wb");
+    if (dst == nullptr) {
+        if (src != nullptr) std::fclose(src);
+        if (safFd >= 0) rottr::saf_close_fd(safFd);
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    char buffer[64 * 1024];
+    bool ok = true;
+    if (safFd >= 0) {
+        uint64_t offset = 0;
+        long got = 0;
+        while ((got = rottr::saf_pread(safFd, buffer, sizeof(buffer), offset)) > 0) {
+            if (std::fwrite(buffer, 1, static_cast<size_t>(got), dst) !=
+                static_cast<size_t>(got)) {
+                ok = false;
+                break;
+            }
+            offset += static_cast<uint64_t>(got);
+        }
+        rottr::saf_close_fd(safFd);
+    } else {
+        size_t got = 0;
+        while ((got = std::fread(buffer, 1, sizeof(buffer), src)) > 0) {
+            if (std::fwrite(buffer, 1, got, dst) != got) {
+                ok = false;
+                break;
+            }
+        }
+        std::fclose(src);
+    }
     std::fclose(dst);
     if (!ok) {
-        host_SetLastError(112, 0, 0, 0, 0, 0, 0, 0);  // ERROR_DISK_FULL
+        host_SetLastError(112, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     return 1;
@@ -3893,9 +3993,10 @@ extern "C" uint64_t host_SetFileAttributesW(uint64_t pathPtr,
                                             uint64_t, uint64_t, uint64_t) {
     std::string path;
     if (!copyWidePath(pathPtr, path)) return 0;
-    // Only the read-only flag maps to a host permission bit.
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
     const bool readOnly = (attributes & 0x1U) != 0;
-    if (chmod(path.c_str(), readOnly ? 0444 : 0664) != 0) {
+    if (chmod(translation.hostPath.c_str(), readOnly ? 0444 : 0664) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -6729,9 +6830,9 @@ extern "C" uint64_t host_GetFileAttributesExA(uint64_t lpFileName, uint64_t fInf
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath), fInfoLevelId, lpFileInformation);
+    return host_GetFileAttributesExW(reinterpret_cast<uint64_t>(ansiPath),
+                                     fInfoLevelId, lpFileInformation);
 }
-
 extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInfoLevelId, uint64_t lpFileInformation) {
     (void)fInfoLevelId; (void)lpFileInformation;
     const char* path = reinterpret_cast<const char*>(lpFileName);
@@ -6739,15 +6840,25 @@ extern "C" uint64_t host_GetFileAttributesExW(uint64_t lpFileName, uint64_t fInf
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, false);
+    if (translation.safReadable && !translation.overlay &&
+        rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(path, size, isDir)) {
+            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+            return 1;
+        }
+    }
     struct stat st{};
-    if (stat(path, &st) != 0) {
-        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+    if (stat(translation.hostPath.c_str(), &st) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-
 extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
     const char* fileName = reinterpret_cast<const char*>(lpFileName);
     if (fileName == nullptr || fileName[0] == '\0') {
@@ -6806,16 +6917,22 @@ extern "C" uint64_t host_GetLongPathNameW(uint64_t lpszShortPath, uint64_t lpszL
 }
 
 extern "C" uint64_t host_RemoveDirectoryA(uint64_t lpPathName, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
     const char* path = reinterpret_cast<const char*>(lpPathName);
     if (path == nullptr || path[0] == '\0') {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
+    if (rmdir(translation.hostPath.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return rmdir(path) == 0 ? 1 : 0;
+    return 1;
 }
-
 extern "C" uint64_t host_GetStartupInfoW(uint64_t lpStartupInfo, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
@@ -7503,38 +7620,47 @@ extern "C" uint64_t host_GetFinalPathNameByHandleW(uint64_t hFile,
 extern "C" uint64_t host_GetFileAttributesA(uint64_t lpFileName, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(lpFileName);
     if (path == nullptr || path[0] == '\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0xFFFFFFFF;
     }
-    struct stat status{};
-    if (stat(path, &status) != 0) {
-        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
-        return 0xFFFFFFFF;  // INVALID_FILE_ATTRIBUTES
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, false);
+    if (translation.safReadable && !translation.overlay &&
+        rottr::saf_available()) {
+        uint64_t size = 0;
+        bool isDir = false;
+        if (rottr::saf_stat(path, size, isDir))
+            return isDir ? 0x10U : 0x20U;
     }
-    uint32_t attrs = 0;
-    if (status.st_mode & S_IFDIR) attrs |= 0x10;   // FILE_ATTRIBUTE_DIRECTORY
-    else attrs |= 0x80;                              // FILE_ATTRIBUTE_NORMAL
-    if (!(status.st_mode & S_IWUSR)) attrs |= 0x1;  // FILE_ATTRIBUTE_READONLY
+    struct stat status{};
+    if (stat(translation.hostPath.c_str(), &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0xFFFFFFFF;
+    }
+    uint32_t attrs = S_ISDIR(status.st_mode) ? 0x10U : 0x20U;
+    if ((status.st_mode & 0222) == 0) attrs |= 0x1U;
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return attrs;
 }
 extern "C" uint64_t host_SetFileAttributesA(uint64_t lpFileName, uint64_t dwFileAttributes, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     const char* path = reinterpret_cast<const char*>(lpFileName);
     if (path == nullptr || path[0] == '\0') {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    const rottr::PathTranslation translation =
+            rottr::saf_translate_path(path, true);
     struct stat status{};
-    if (stat(path, &status) != 0) {
+    if (stat(translation.hostPath.c_str(), &status) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     mode_t mode = status.st_mode;
-    if (dwFileAttributes & 0x1)  // FILE_ATTRIBUTE_READONLY
+    if (dwFileAttributes & 0x1)
         mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
     else
         mode |= (S_IWUSR | S_IWGRP);
-    if (chmod(path, mode) != 0) {
+    if (chmod(translation.hostPath.c_str(), mode) != 0) {
         host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -8720,12 +8846,23 @@ extern "C" uint64_t host_MoveFileExW(uint64_t existingPtr, uint64_t newPathPtr,
     std::string newPath;
     if (!copyWidePath(existingPtr, existing) || !copyWidePath(newPathPtr, newPath))
         return 0;
+    const rottr::PathTranslation destination =
+            rottr::saf_translate_path(newPath, true);
+    rottr::saf_make_parent_directories(destination.hostPath);
     if ((flags & kReplaceExisting) != 0) {
-        (void)unlink(newPath.c_str());
-    } else if (access(newPath.c_str(), F_OK) == 0) {
+        (void)unlink(destination.hostPath.c_str());
+    } else if (::access(destination.hostPath.c_str(), F_OK) == 0) {
         return crtFail(kCrtErrorAlreadyExists);
     }
-    if (std::rename(existing.c_str(), newPath.c_str()) != 0)
+    const rottr::PathTranslation source =
+            rottr::saf_translate_path(existing, false);
+    if (source.safReadable && !source.overlay && rottr::saf_available() &&
+        rottr::saf_lookup(existing) != nullptr) {
+        return host_CopyFileA(reinterpret_cast<uint64_t>(existing.c_str()),
+                              reinterpret_cast<uint64_t>(newPath.c_str()),
+                              0, 0, 0, 0, 0, 0);
+    }
+    if (std::rename(source.hostPath.c_str(), destination.hostPath.c_str()) != 0)
         return crtFail(win32FileError(errno));
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
@@ -8740,12 +8877,23 @@ extern "C" uint64_t host_MoveFileExA(uint64_t existingPtr, uint64_t newPathPtr,
     std::string newPath;
     if (!copyAnsiPath(existingPtr, existing) || !copyAnsiPath(newPathPtr, newPath))
         return 0;
+    const rottr::PathTranslation destination =
+            rottr::saf_translate_path(newPath, true);
+    rottr::saf_make_parent_directories(destination.hostPath);
     if ((flags & kReplaceExisting) != 0) {
-        (void)unlink(newPath.c_str());
-    } else if (access(newPath.c_str(), F_OK) == 0) {
+        (void)unlink(destination.hostPath.c_str());
+    } else if (::access(destination.hostPath.c_str(), F_OK) == 0) {
         return crtFail(kCrtErrorAlreadyExists);
     }
-    if (std::rename(existing.c_str(), newPath.c_str()) != 0)
+    const rottr::PathTranslation source =
+            rottr::saf_translate_path(existing, false);
+    if (source.safReadable && !source.overlay && rottr::saf_available() &&
+        rottr::saf_lookup(existing) != nullptr) {
+        return host_CopyFileA(reinterpret_cast<uint64_t>(existing.c_str()),
+                              reinterpret_cast<uint64_t>(newPath.c_str()),
+                              0, 0, 0, 0, 0, 0);
+    }
+    if (std::rename(source.hostPath.c_str(), destination.hostPath.c_str()) != 0)
         return crtFail(win32FileError(errno));
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;

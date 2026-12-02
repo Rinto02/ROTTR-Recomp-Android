@@ -31,6 +31,26 @@ bool saf_write_file(const std::string& path, const void* data, size_t size);
 
 std::string saf_normalize_path(const std::string& path);
 
+// S12: writable app directory and the save overlay over the read-only game
+// folder. User-profile paths (Documents, AppData, Saved Games) map below the
+// save root; game paths map below <save root>/overlay and never touch the
+// read-only game folder.
+struct PathTranslation {
+    std::string guestPath;
+    std::string hostPath;
+    std::string gameRelative;
+    bool virtualGame = false;
+    bool overlay = false;
+    bool safReadable = false;
+};
+
+std::string saf_save_root();
+std::string saf_overlay_root();
+void saf_set_save_root(const std::string& root);
+PathTranslation saf_translate_path(const std::string& path, bool forWrite);
+bool saf_make_parent_directories(const std::string& filePath);
+int saf_open_write_path(const std::string& path);
+
 // Virtual game-root prefix (completed in step D4). Paths below this Windows
 // path (for example C:\Program Files (x86)\Steam\steamapps\common\Rise of the
 // Tomb Raider\data\x.bin) are stripped to the game-folder-relative key.

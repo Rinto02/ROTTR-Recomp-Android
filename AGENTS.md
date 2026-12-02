@@ -56,7 +56,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [x] **S11** Review handle creation with a null file name (code done, phone pending)
 
 ### Phase B. Files, saves and process startup
-- [ ] **S12** Translate Windows paths and make saves persist (audit 2 Dec: saf_set_writer is never called; saves do not persist)
+- [ ] **S12** Translate Windows paths and make saves persist (code done, phone pending)
+  - Host proof: `saf_translate_path` maps the user profile below `ROTTR_SAVE_DIR`, game paths below `<save>/overlay`, and never the read-only game folder. `nativeSetSaveDirectory` registers `saf_set_writer`; registry data also uses the save root. `s12_paths` creates, writes, reopens and lists Documents, and proves a game-path write lands only in the overlay. Phone must confirm the app-private save directory survives a restart.
 - [x] **S13** Add the missing file functions (code done, phone pending)
 - [x] **S14** Complete shared-user data (code done, phone pending)
 - [x] **S15** Complete PEB and TEB fields (code done, phone pending)

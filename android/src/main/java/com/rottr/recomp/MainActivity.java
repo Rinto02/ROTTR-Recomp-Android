@@ -40,6 +40,11 @@ public class MainActivity extends Activity {
                 NativeBridge.setDxvkShaderCachePath(dxvkCache.getAbsolutePath());
             else
                 LogUtils.e(TAG, "Could not create DXVK shader cache directory: " + dxvkCache);
+            java.io.File saveDirectory = new java.io.File(getFilesDir(), "saves");
+            if (saveDirectory.isDirectory() || saveDirectory.mkdirs())
+                NativeBridge.setSaveDirectory(saveDirectory.getAbsolutePath());
+            else
+                LogUtils.e(TAG, "Could not create save directory: " + saveDirectory);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
