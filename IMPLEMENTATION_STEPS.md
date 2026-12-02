@@ -130,6 +130,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `win32_host.cpp`, `win32_system.cpp`
 - **Do:** Missing: `SetThreadDescription`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetCurrentProcessorNumber`, `ConvertThreadToFiberEx`, `CreateFiberEx`. `SwitchToFiber` exists but logs `UNIMPL` and does not switch: implement real context switching in the CPU backend. Check the existing `SetThreadAffinityMask` against its contract.
 - **Done when:** Fiber switch round-trip test.
+- **Result:** Real fiber switching implemented in win32_host.cpp (ConvertThreadToFiberEx, CreateFiberEx, SwitchToFiber with executor redirect via setHostCallRedirect). SetThreadDescription/GetThreadDescription keep per-thread names; GetCurrentProcessorNumber reads /proc/self/stat; GetLogicalProcessorInformationEx reports one entry per online CPU; GetNumaHighestNodeNumber reports node 0. Also fixed a latent off-by-one in x64_bridge (R8/R9 were read from gpr[9]/gpr[10] instead of gpr[8]/gpr[9]) and in win32_host thread invocation and describeUnimplementedImportTrap. tests/test_s21_fibers.cpp passes (counter=2, done=1, topology/description assertions). Host suite: 60 tests, 0 failures.
 
 ### S22. Add the missing pipe functions
 - **Where:** `win32_host.cpp`
@@ -143,6 +144,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `win32_extra.cpp`, `win32_registry.cpp`
 - **Do:** Missing: `RegOpenKeyExW`, `RegQueryValueExW` (A forms exist), `GetUserNameW`, `OpenProcessToken`, `GetTokenInformation`, `LookupAccountSidA`, `LookupAccountSidW`, `CryptAcquireContextA`, `CryptAcquireContextW`, `CryptGenRandom`, `CryptReleaseContext`, `RegisterEventSourceA/W`, `ReportEventA/W`, `DeregisterEventSource`. Check every W registry form the game imports. Also confirm each function is registered under `advapi32.dll` (`GetUserNameA` is currently under `kernel32.dll`).
 - **Done when:** Resolve by the correct DLL name; tests for success and failure.
+- **Result:** Added GetTokenInformation, LookupAccountSidA/W, RegisterEventSourceA, ReportEventA (honest failures/no-op where appropriate); registered GetUserNameA under advapi32.dll (kept under kernel32 too); all S23 names resolve under advapi32.dll. tests/test_s23_advapi.cpp passes.
 
 ### S24. DBGHELP and OLE
 - **Where:** `win32_extra.cpp`, `win32_com.cpp`

@@ -69,6 +69,7 @@ std::vector<GuestCallbackEntry> g_guestCallbacks;
 uint64_t nextGuestCallbackHandle = 0x8000000000000000ull;
 thread_local const X64GuestMemory* g_activeGuestMemory = nullptr;
 thread_local rottr_cpu* g_activeGuestCpu = nullptr;
+thread_local uint64_t g_hostCallRedirect = 0;
 
 struct GuestMemoryScope {
     GuestMemoryScope(const X64GuestMemory& memory, rottr_cpu& cpu)
@@ -519,8 +520,8 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
     // Windows x64 args: RCX, RDX, R8, R9, then stack.
     uint64_t arg1 = cpu.gpr[1];  // RCX
     uint64_t arg2 = cpu.gpr[2];  // RDX
-    uint64_t arg3 = cpu.gpr[9];  // R8
-    uint64_t arg4 = cpu.gpr[10]; // R9
+    uint64_t arg3 = cpu.gpr[8];  // R8
+    uint64_t arg4 = cpu.gpr[9];  // R9
 
     uint64_t stackArgs[kHostCallStackSlots] = {};
     uint64_t rsp = cpu.gpr[4];
@@ -569,6 +570,16 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
 
 rottr_cpu* activeGuestCpu() {
     return g_activeGuestCpu;
+}
+
+void setHostCallRedirect(uint64_t rip) {
+    g_hostCallRedirect = rip;
+}
+
+uint64_t takeHostCallRedirect() {
+    const uint64_t redirect = g_hostCallRedirect;
+    g_hostCallRedirect = 0;
+    return redirect;
 }
 
 const X64GuestMemory* activeGuestMemory() {
@@ -697,8 +708,8 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
     // Set up Windows x64 calling convention args.
     cpu.gpr[1] = rcx;   // RCX
     cpu.gpr[2] = rdx;   // RDX
-    cpu.gpr[9] = r8;    // R8
-    cpu.gpr[10] = r9;   // R9
+    cpu.gpr[8] = r8;    // R8
+    cpu.gpr[9] = r9;    // R9
 
     // Reserve the 32-byte Windows home area and place the return sentinel.
     cpu.gpr[4] = originalRsp - 0x28U;

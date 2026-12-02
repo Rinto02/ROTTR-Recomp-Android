@@ -9,7 +9,7 @@
 #include "rottr/guest_mem.h"
 
 /* Maximum number of tracked sub-regions inside one reservation. */
-#define ROTTR_MAX_REGIONS 4096
+#define ROTTR_MAX_REGIONS 65536
 
 /* Internal permission bit for one-shot PAGE_GUARD pages. It is deliberately
  * outside the Windows PAGE_* bit space and never stored in a region's

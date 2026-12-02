@@ -1071,6 +1071,12 @@ Executor::Flow Executor::callHost(uint64_t target, uint64_t returnAddress) {
         faultAddress_ = start_;
         return Flow::Fail;
     }
+    // A fiber switch redirected execution: the host function already placed the
+    // target's RSP and registers, so the return address is not consumed here.
+    if (const uint64_t redirect = takeHostCallRedirect()) {
+        cpu_.rip = redirect;
+        return Flow::Jumped;
+    }
     cpu_.gpr[0] = result;
     cpu_.gpr[4] += 8;
     cpu_.rip = returnAddress;
@@ -1104,6 +1110,10 @@ Executor::Flow Executor::execJmp() {
             stop_ = X64StopReason::InvalidMemory;
             faultAddress_ = start_;
             return Flow::Fail;
+        }
+        if (const uint64_t redirect = takeHostCallRedirect()) {
+            cpu_.rip = redirect;
+            return Flow::Jumped;
         }
         cpu_.gpr[0] = result;
         uint64_t returnAddress = 0;

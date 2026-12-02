@@ -651,7 +651,7 @@ std::string describeUnimplementedImportTrap(
         const std::string import = image->missingImportAt(address);
         if (import.empty()) continue;
         std::array<uint64_t, 8> arguments = {
-            cpu.gpr[1], cpu.gpr[2], cpu.gpr[9], cpu.gpr[10], 0, 0, 0, 0,
+            cpu.gpr[1], cpu.gpr[2], cpu.gpr[8], cpu.gpr[9], 0, 0, 0, 0,
         };
         if (memory.data != nullptr && cpu.gpr[4] >= memory.base) {
             const uint64_t offset = cpu.gpr[4] - memory.base;
@@ -1552,10 +1552,11 @@ extern "C" uint64_t host_SleepEx(uint64_t ms, uint64_t alertable,
     }
     return apcsRan ? 0xc0ULL : 0; // WAIT_IO_COMPLETION
 }
-// ---- K3.4: fibers ----
-// Lightweight user-mode scheduling.  The execution backend cannot switch native
-// stacks, so SwitchToFiber is logged UNIMPL; fiber objects, creation, deletion
-// and data access are real.
+// ---- K3.4 / S21: fibers ----
+// Fibers are cooperative switches inside the interpreter: SwitchToFiber saves
+// the caller's register file and continuation RIP, restores the target fiber's,
+// and asks the executor to resume there (setHostCallRedirect). Every fiber owns
+// a guest stack, so both fibers run on their own stack without native threads.
 struct Fiber {
     uint64_t handle = 0;
     uint64_t startAddr = 0;
@@ -1564,6 +1565,9 @@ struct Fiber {
     uint64_t stack = 0;  // guest stack address, 0 = converted thread
     uint64_t stackSize = 0;
     bool threadFiber = false;
+    rottr_cpu cpu{};          // registers while the fiber is switched out
+    uint64_t savedRip = 0;    // continuation inside the suspended fiber
+    bool hasCpuState = false; // false until the fiber first runs
 };
 std::map<uint64_t, std::shared_ptr<Fiber>> g_fibers;
 std::mutex g_fibersMutex;
@@ -1649,14 +1653,153 @@ extern "C" uint64_t host_IsThreadAFiber(uint64_t, uint64_t, uint64_t,
     return g_isThreadAFiber ? 1 : 0;
 }
 
+extern "C" uint64_t host_ConvertThreadToFiberEx(uint64_t param, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t) {
+    return host_ConvertThreadToFiber(param, 0, 0, 0, 0, 0, 0, 0);
+}
+
+extern "C" uint64_t host_CreateFiberEx(uint64_t stackCommit, uint64_t stackReserve,
+                                      uint64_t flags, uint64_t startAddr,
+                                      uint64_t param, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)stackCommit;
+    (void)flags;  // FIBER_FLAG_FLOAT_SWITCH keeps the XMM bank, which we always save
+    return host_CreateFiber(stackReserve, startAddr, param, 0, 0, 0, 0, 0);
+}
+
+namespace {
+
+// Guest thunk a fiber returns into when its start routine ends: ExitThread for
+// the current thread. Built once, lazily, so a fiber that returns does not jump
+// into an unmapped address.
+uint64_t fiberExitThunk() {
+    static std::once_flag once;
+    static uint64_t thunk = 0;
+    std::call_once(once, [] {
+        rottr::ensureHostModulesRegistered();
+        const uint64_t exitThread =
+                rottr::resolveHostExport("kernel32.dll", "ExitThread", 0, false);
+        auto* page = static_cast<uint8_t*>(rottr_VirtualAlloc(
+                nullptr, ROTTR_GUEST_PAGE_SIZE,
+                ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                ROTTR_PAGE_EXECUTE_READWRITE));
+        if (page == nullptr) return;
+        size_t at = 0;
+        if (exitThread != 0) {
+            // mov rax, ExitThread; sub rsp, 0x28; call rax
+            page[at++] = 0x48;
+            page[at++] = 0xB8;
+            std::memcpy(page + at, &exitThread, sizeof(exitThread));
+            at += sizeof(exitThread);
+            page[at++] = 0x48;
+            page[at++] = 0x83;
+            page[at++] = 0xEC;
+            page[at++] = 0x28;
+            page[at++] = 0xFF;
+            page[at++] = 0xD0;
+        }
+        page[at++] = 0xF4;  // hlt if ExitThread could not be resolved
+        thunk = reinterpret_cast<uint64_t>(page);
+    });
+    return thunk;
+}
+
+bool readFiberWord(const X64GuestMemory& memory, uint64_t address,
+                   uint64_t& value) {
+    if (memory.data == nullptr || address < memory.base ||
+        address - memory.base > memory.size ||
+        memory.size - static_cast<size_t>(address - memory.base) <
+                sizeof(value))
+        return false;
+    std::memcpy(&value,
+                memory.data + static_cast<size_t>(address - memory.base),
+                sizeof(value));
+    return true;
+}
+
+bool writeFiberWord(const X64GuestMemory& memory, uint64_t address,
+                    uint64_t value) {
+    if (!memory.writable || memory.data == nullptr || address < memory.base ||
+        address - memory.base > memory.size ||
+        memory.size - static_cast<size_t>(address - memory.base) <
+                sizeof(value))
+        return false;
+    std::memcpy(memory.data + static_cast<size_t>(address - memory.base),
+                &value, sizeof(value));
+    return true;
+}
+
+}  // namespace
+
 extern "C" uint64_t host_SwitchToFiber(uint64_t fiber, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t) {
-    // True fiber context switching requires stack-switching support that the
-    // x64 execution backend does not provide.  Log and return rather than
-    // silently pretending the switch happened.
-    fprintf(stderr, "UNIMPL kernel32.dll!SwitchToFiber\n");
-    (void)fiber;
+    std::shared_ptr<Fiber> target;
+    std::shared_ptr<Fiber> current;
+    {
+        std::lock_guard<std::mutex> lock(g_fibersMutex);
+        const auto targetIt = g_fibers.find(fiber);
+        if (targetIt == g_fibers.end()) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+            return 0;
+        }
+        target = targetIt->second;
+        const auto currentIt = g_fibers.find(g_currentFiber);
+        if (!g_isThreadAFiber || currentIt == g_fibers.end()) {
+            // Switching requires ConvertThreadToFiber on this thread first.
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        current = currentIt->second;
+    }
+    if (target == current) return 0;
+
+    rottr_cpu* cpu = rottr::activeGuestCpu();
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    // The executor has not popped this call's return address yet, so RSP still
+    // points at it: that is where the suspended fiber resumes next time.
+    uint64_t returnAddress = 0;
+    if (!readFiberWord(*memory, cpu->gpr[4], returnAddress)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    current->cpu = *cpu;
+    current->cpu.gpr[4] += 8;
+    current->savedRip = returnAddress;
+    current->hasCpuState = true;
+
+    const bool firstRun = !target->hasCpuState;
+    if (firstRun) {
+        if (target->stack == 0 || target->stackSize < 0x100) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const uint64_t stackTop = target->stack + target->stackSize;
+        // Windows x64 frame: 32-byte shadow space above the return address.
+        const uint64_t entryRsp = stackTop - 0x28U - sizeof(uint64_t);
+        if (!writeFiberWord(*memory, stackTop - 0x28U - sizeof(uint64_t),
+                            fiberExitThunk())) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        rottr_cpu_reset(&target->cpu, target->startAddr, entryRsp);
+        target->cpu.gpr[1] = target->param;  // RCX = fiber parameter
+        target->cpu.gsBase = cpu->gsBase;    // fibers share the thread's TEB
+        target->hasCpuState = true;
+    }
+
+    *cpu = target->cpu;
+    g_currentFiber = target->handle;
+    const uint64_t redirectRip =
+            firstRun ? target->cpu.rip : target->savedRip;
+    rottr::setHostCallRedirect(redirectRip);
     return 0;
 }
 extern "C" uint64_t host_GetCurrentProcessId(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -7405,6 +7548,63 @@ extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t
     return 1;
 }
 
+// S21: thread descriptions are kept per thread handle and returned by
+// GetThreadDescription, so a crash report or debugger sees the name the game
+// chose instead of a constant thread id.
+std::mutex g_threadDescriptionsMutex;
+std::map<uint64_t, std::wstring> g_threadDescriptions;
+
+extern "C" uint64_t host_SetThreadDescription(uint64_t handle,
+                                             uint64_t descriptionPtr,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    std::string description;
+    if (descriptionPtr == 0 ||
+        !copyGuestWideString(descriptionPtr, description)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0x80070057U;  // E_INVALIDARG
+    }
+    std::lock_guard<std::mutex> lock(g_threadDescriptionsMutex);
+    const uint64_t key = handle != 0 ? handle : g_currentThreadHandle;
+    g_threadDescriptions[key] = std::wstring(description.begin(),
+                                             description.end());
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;  // S_OK
+}
+
+extern "C" uint64_t host_GetThreadDescription(uint64_t handle,
+                                             uint64_t descriptionOut,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t) {
+    uint8_t* destination = nullptr;
+    if (descriptionOut == 0 ||
+        !guestRange(descriptionOut, sizeof(uint64_t), true, destination)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0x80070057U;  // E_INVALIDARG
+    }
+    std::wstring description;
+    {
+        std::lock_guard<std::mutex> lock(g_threadDescriptionsMutex);
+        auto it = g_threadDescriptions.find(handle != 0 ? handle
+                                                       : g_currentThreadHandle);
+        if (it != g_threadDescriptions.end()) description = it->second;
+    }
+    // Allocate a guest copy of the wide description; freeing it is the caller's
+    // job through LocalFree, as on Windows.
+    const uint64_t bytes = (description.size() + 1U) * sizeof(uint16_t);
+    void* block = rottr_VirtualAlloc(nullptr, bytes,
+                                     ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                     ROTTR_PAGE_READWRITE);
+    if (block == nullptr) return 0x8007000EU;  // E_OUTOFMEMORY
+    auto* wide = static_cast<uint16_t*>(block);
+    for (size_t i = 0; i < description.size(); ++i)
+        wide[i] = static_cast<uint16_t>(description[i]);
+    wide[description.size()] = 0;
+    const uint64_t address = reinterpret_cast<uint64_t>(block);
+    std::memcpy(destination, &address, sizeof(address));
+    return 0;  // S_OK
+}
+
 extern "C" uint64_t host_GetThreadId(uint64_t handle, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t) {
@@ -8899,8 +9099,8 @@ struct GuestWorker {
         // and must keep the stack pointer rottr_cpu_reset installed.
         cpu.gpr[1] = a1;   // RCX
         cpu.gpr[2] = a2;   // RDX
-        cpu.gpr[9] = a3;   // R8
-        cpu.gpr[10] = a4;  // R9
+        cpu.gpr[8] = a3;   // R8
+        cpu.gpr[9] = a4;   // R9
         const X64RunResult result = runX64Backend(cpu, guest, UINT64_MAX);
         // Returning from the callback retires into the sentinel; the executor
         // reports that either as Returned or as an invalid fetch at it.
@@ -9962,7 +10162,26 @@ extern "C" uint64_t host_GetConsoleWindow(uint64_t, uint64_t, uint64_t, uint64_t
     fprintf(stderr, "UNIMPL kernel32.dll!GetConsoleWindow\\n"); return 0;
 }
 extern "C" uint64_t host_GetCurrentProcessorNumber(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetCurrentProcessorNumber\\n"); return 0;
+    // The processor this thread last ran on, read from /proc/self/stat field 39.
+    // Same source the kernel uses, so it is a real answer on a phone.
+    FILE* statFile = std::fopen("/proc/self/stat", "r");
+    if (statFile == nullptr) return 0;
+    char buffer[1024] = {};
+    const size_t length = std::fread(buffer, 1, sizeof(buffer) - 1U, statFile);
+    std::fclose(statFile);
+    if (length == 0) return 0;
+    // Fields after the parenthesised command name start at field 3.
+    const char* cursor = std::strrchr(buffer, ')');
+    if (cursor == nullptr) return 0;
+    ++cursor;
+    unsigned field = 3;
+    while (*cursor != '\0' && field < 39) {
+        while (*cursor == ' ') ++cursor;
+        while (*cursor != '\0' && *cursor != ' ') ++cursor;
+        ++field;
+    }
+    while (*cursor == ' ') ++cursor;
+    return std::strtoul(cursor, nullptr, 10);
 }
 extern "C" uint64_t host_GetEnvironmentVariableW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!GetEnvironmentVariableW\\n"); return 0;
@@ -9973,11 +10192,129 @@ extern "C" uint64_t host_GetFileInformationByHandleEx(uint64_t, uint64_t, uint64
 extern "C" uint64_t host_GetGeoInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!GetGeoInfoA\\n"); return 0;
 }
-extern "C" uint64_t host_GetLogicalProcessorInformationEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetLogicalProcessorInformationEx\\n"); return 0;
+namespace {
+
+// SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX layout (Windows x64):
+//   DWORD Relationship; DWORD Size; union { PROCESSOR_RELATIONSHIP Processor; }
+// PROCESSOR_RELATIONSHIP: BYTE Flags, BYTE EfficiencyClass, BYTE Reserved[20],
+//                         WORD GroupCount, GROUP_AFFINITY GroupMask[]
+// GROUP_AFFINITY: KAFFINITY Mask; WORD Group; WORD Reserved[3]  (16 bytes)
+constexpr uint32_t kRelationProcessorCore = 0;
+constexpr uint32_t kRelationProcessorPackage = 1;
+constexpr size_t kProcessorRelationshipHeader = 1 + 1 + 20 + 2;  // 24 bytes
+constexpr size_t kGroupAffinitySize = 16;
+constexpr size_t kSilverProcessorEntrySize =
+        8 + kProcessorRelationshipHeader + kGroupAffinitySize;  // 48 bytes
+
+uint32_t guestProcessorCount() {
+    const long count = sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 0 ? static_cast<uint32_t>(count) : 1U;
 }
-extern "C" uint64_t host_GetNumaHighestNodeNumber(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetNumaHighestNodeNumber\\n"); return 0;
+
+void writeProcessorEntry(uint8_t* destination, uint32_t relationship,
+                         uint32_t efficiencyClass, uint64_t mask) {
+    std::memset(destination, 0, kSilverProcessorEntrySize);
+    std::memcpy(destination, &relationship, sizeof(relationship));
+    const uint32_t size = static_cast<uint32_t>(kSilverProcessorEntrySize);
+    std::memcpy(destination + 4, &size, sizeof(size));
+    destination[8] = 0;  // Flags
+    destination[9] = static_cast<uint8_t>(efficiencyClass);
+    const uint16_t groupCount = 1;
+    std::memcpy(destination + 8 + 22, &groupCount, sizeof(groupCount));
+    std::memcpy(destination + 8 + kProcessorRelationshipHeader, &mask,
+                sizeof(mask));
+    const uint16_t group = 0;
+    std::memcpy(destination + 8 + kProcessorRelationshipHeader + 8, &group,
+                sizeof(group));
+}
+
+}  // namespace
+
+extern "C" uint64_t host_GetLogicalProcessorInformationEx(uint64_t relationshipType,
+                                                          uint64_t buffer,
+                                                          uint64_t returnLengthPtr,
+                                                          uint64_t, uint64_t,
+                                                          uint64_t, uint64_t,
+                                                          uint64_t) {
+    const uint32_t relationship = static_cast<uint32_t>(relationshipType);
+    if (relationship != kRelationProcessorCore &&
+        relationship != kRelationProcessorPackage && relationship != 0xffffU) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    const uint32_t processorCount = guestProcessorCount();
+    const bool wantsCores = relationship == kRelationProcessorCore ||
+                            relationship == 0xffffU;
+    const bool wantsPackage = relationship == kRelationProcessorPackage ||
+                              relationship == 0xffffU;
+    const size_t coreBytes = wantsCores
+            ? static_cast<size_t>(processorCount) * kSilverProcessorEntrySize
+            : 0;
+    const size_t packageBytes = wantsPackage ? kSilverProcessorEntrySize : 0;
+    const size_t required = coreBytes + packageBytes;
+    if (returnLengthPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    uint8_t* lengthBytes = nullptr;
+    if (!guestRange(returnLengthPtr, sizeof(uint32_t), false, lengthBytes)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint32_t available = 0;
+    std::memcpy(&available, lengthBytes, sizeof(available));
+    uint8_t* lengthWrite = nullptr;
+    if (guestRange(returnLengthPtr, sizeof(uint32_t), true, lengthWrite)) {
+        const uint32_t needed = static_cast<uint32_t>(required);
+        std::memcpy(lengthWrite, &needed, sizeof(needed));
+    }
+    if (buffer == 0 || available < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INSUFFICIENT_BUFFER
+        return 0;
+    }
+    std::vector<uint8_t> entries(required, 0);
+    size_t offset = 0;
+    for (uint32_t cpu = 0; cpu < processorCount; ++cpu) {
+        const uint64_t mask = cpu < 64 ? (1ULL << cpu) : 0;
+        writeProcessorEntry(entries.data() + offset, kRelationProcessorCore,
+                            static_cast<uint32_t>(
+                                    cpu < 4 ? 0 : (cpu < 8 ? 1 : 2)),
+                            mask);
+        offset += kSilverProcessorEntrySize;
+    }
+    if (wantsPackage) {
+        const uint64_t mask = processorCount >= 64
+                ? ~0ULL
+                : ((1ULL << processorCount) - 1ULL);
+        writeProcessorEntry(entries.data() + offset, kRelationProcessorPackage,
+                            0, mask);
+    }
+    uint8_t* destination = nullptr;
+    if (!guestRange(buffer, entries.size(), true, destination)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(destination, entries.data(), entries.size());
+    return 1;
+}
+extern "C" uint64_t host_GetNumaHighestNodeNumber(uint64_t highestNodePtr,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t, uint64_t, uint64_t,
+                                                  uint64_t) {
+    // A phone is a single NUMA node; report node 0 rather than pretending the
+    // topology is unknown (GAME code uses this to size its worker pools).
+    if (highestNodePtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!guestRange(highestNodePtr, sizeof(uint32_t), true, destination)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint32_t highest = 0;
+    std::memcpy(destination, &highest, sizeof(highest));
+    return 1;
 }
 extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!GetPhysicallyInstalledSystemMemory\\n"); return 0;
@@ -10479,8 +10816,12 @@ void registerHostModules() {
         {"GetCurrentProcess", reinterpret_cast<uint64_t>(&host_GetCurrentProcess)},
         {"GetCurrentThread", reinterpret_cast<uint64_t>(&host_GetCurrentThread)},
         {"ConvertThreadToFiber", reinterpret_cast<uint64_t>(&host_ConvertThreadToFiber)},
+        {"ConvertThreadToFiberEx", reinterpret_cast<uint64_t>(&host_ConvertThreadToFiberEx)},
         {"CreateFiber", reinterpret_cast<uint64_t>(&host_CreateFiber)},
+        {"CreateFiberEx", reinterpret_cast<uint64_t>(&host_CreateFiberEx)},
         {"DeleteFiber", reinterpret_cast<uint64_t>(&host_DeleteFiber)},
+        {"SetThreadDescription", reinterpret_cast<uint64_t>(&host_SetThreadDescription)},
+        {"GetThreadDescription", reinterpret_cast<uint64_t>(&host_GetThreadDescription)},
         {"GetFiberData", reinterpret_cast<uint64_t>(&host_GetFiberData)},
         {"IsThreadAFiber", reinterpret_cast<uint64_t>(&host_IsThreadAFiber)},
         {"SwitchToFiber", reinterpret_cast<uint64_t>(&host_SwitchToFiber)},

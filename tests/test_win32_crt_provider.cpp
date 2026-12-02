@@ -533,13 +533,13 @@ int main() {
     auto invoke = [&](const char* api, const std::vector<uint64_t>& args) {
         guestCpu.gpr[1] = 0;
         guestCpu.gpr[2] = 0;
+        guestCpu.gpr[8] = 0;
         guestCpu.gpr[9] = 0;
-        guestCpu.gpr[10] = 0;
         const uint64_t zeroStack[4] = {0, 0, 0, 0};
         std::memcpy(guestData.data() + 0x828, zeroStack, sizeof(zeroStack));
         // RCX, RDX, R8, R9
         uint64_t* registers[4] = {&guestCpu.gpr[1], &guestCpu.gpr[2],
-                                  &guestCpu.gpr[9], &guestCpu.gpr[10]};
+                                  &guestCpu.gpr[8], &guestCpu.gpr[9]};
         for (size_t i = 0; i < args.size() && i < 4; ++i)
             *registers[i] = args[i];
         uint64_t stackArgs[4] = {0, 0, 0, 0};

@@ -92,6 +92,14 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
                   const X64GuestMemory& memory, uint64_t& result);
 rottr_cpu* activeGuestCpu();
 const X64GuestMemory* activeGuestMemory();
+
+// A host function that continues execution somewhere other than its own return
+// address (a fiber switch) sets this before returning. The executor jumps to
+// that RIP and leaves RSP exactly as the host function left it, so the target
+// fiber resumes on its own stack.
+void setHostCallRedirect(uint64_t rip);
+// Reads and clears the pending redirect. Returns 0 when there is none.
+uint64_t takeHostCallRedirect();
 // Copies a bounded, null-terminated string from the active guest call's memory.
 bool copyGuestString(uint64_t address, std::string& value,
                      size_t maximumLength = 4096);

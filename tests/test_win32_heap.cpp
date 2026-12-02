@@ -120,7 +120,7 @@ int main() {
     guestCpu.gpr[4] = reinterpret_cast<uintptr_t>(guestStack) + 0x3000;
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
-    guestCpu.gpr[9] = 96;
+    guestCpu.gpr[8] = 96;
     uint64_t guestBlock = 0;
     if (!expect(heapAllocProc != 0 && heapFreeProc != 0 &&
                 heapDestroyProc != 0 && guestHeap != 0 &&
@@ -146,8 +146,8 @@ int main() {
         return 1;
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
-    guestCpu.gpr[9] = compatibilityAddress;
-    guestCpu.gpr[10] = sizeof(compatibilityMode);
+    guestCpu.gpr[8] = compatibilityAddress;
+    guestCpu.gpr[9] = sizeof(compatibilityMode);
     uint64_t heapInfoResult = 0;
     if (!expect(heapSetInformationProc != 0 &&
                 rottr::callHostProc(heapSetInformationProc, guestCpu, guest,
@@ -191,7 +191,7 @@ int main() {
         return 1;
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
-    guestCpu.gpr[9] = guestBlock;
+    guestCpu.gpr[8] = guestBlock;
     uint64_t freeResult = 0;
     if (!expect(rottr::callHostProc(
                     heapFreeProc, guestCpu, guest, freeResult) && freeResult != 0,
@@ -205,7 +205,7 @@ int main() {
     // HeapDestroy must also release allocations that the guest did not free.
     guestCpu.gpr[1] = guestHeap;
     guestCpu.gpr[2] = 0;
-    guestCpu.gpr[9] = 128;
+    guestCpu.gpr[8] = 128;
     uint64_t pendingGuestBlock = 0;
     if (!expect(rottr::callHostProc(
                     heapAllocProc, guestCpu, guest, pendingGuestBlock) &&

@@ -331,8 +331,8 @@ int main() {
                     path.size() * sizeof(char16_t));
         guestCpu.gpr[1] = guestBase + kPathOffset;
         guestCpu.gpr[2] = access;
+        guestCpu.gpr[8] = 0;
         guestCpu.gpr[9] = 0;
-        guestCpu.gpr[10] = 0;
         const uint64_t stackArgs[4] = {3, 0, 0, 0};
         std::memcpy(guestData.data() + 0x828, stackArgs, sizeof(stackArgs));
         const uint64_t proc =

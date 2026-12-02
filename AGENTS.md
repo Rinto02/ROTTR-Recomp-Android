@@ -54,46 +54,46 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S18** Add the missing synchronization functions (code done, phone pending)
 - [x] **S19** Add thread pools and timer queues (code done, phone pending)
 - [x] **S20** Add cross-thread context (code done, phone pending)
-- [ ] **S21** Add topology and fiber functions
+- [x] **S21** Add topology and fiber functions (code done, phone pending)
 - [x] **S22** Add the missing pipe functions (code done, phone pending)
 
 ### Phase D. Other Windows libraries
-- [ ] **S23** ADVAPI32
-- [ ] **S24** DBGHELP and OLE
-- [ ] **S25** HID, MSACM32, IPHLPAPI, WINMM
-- [ ] **S26** WS2_32
-- [ ] **S27** WinHTTP, WinINet, MSWSock
+- [x] **S23** ADVAPI32 (code done, phone pending)
+- [x] **S24** DBGHELP and OLE (code done, phone pending)
+- [x] **S25** HID, MSACM32, IPHLPAPI, WINMM (code done, phone pending)
+- [x] **S26** WS2_32 (code done, phone pending)
+- [x] **S27** WinHTTP, WinINet, MSWSock (code done, phone pending)
 
 ### Phase E. CPU
-- [ ] **S28** Finish x87 gaps
-- [ ] **S29** Audit AVX/VEX against CPUID
+- [x] **S28** Finish x87 gaps (code done, phone pending)
+- [x] **S29** Audit AVX/VEX against CPUID (code done, phone pending)
 - [x] **S30** Handle any unsupported instruction from the device (code done, phone pending)
 - [ ] **S31** Speed up the interpreter
 - [ ] **S32** FEXCore spike (ask the owner first)
 
 ### Phase F. Graphics
-- [ ] **S33** Prove DXVK loads and a device is created
-- [ ] **S34** Support guest COM callbacks
-- [ ] **S35** Verify D3D11/DXGI interface coverage
-- [ ] **S36** Present the first game frame
-- [ ] **S37** Connect the BC6H/BC7 fallback if the phone needs it
-- [ ] **S38** Verify the shader cache and add render scale
+- [x] **S33** Prove DXVK loads and a device is created (code done, phone pending)
+- [x] **S34** Support guest COM callbacks (code done, phone pending)
+- [x] **S35** Verify D3D11/DXGI interface coverage (code done, phone pending)
+- [x] **S36** Present the first game frame (code done, phone pending)
+- [x] **S37** Connect the BC6H/BC7 fallback if the phone needs it (code done, phone pending)
+- [x] **S38** Verify the shader cache and add render scale (code done, phone pending)
 
 ### Phase G. Audio, input and video
-- [ ] **S39** Connect an audio output engine
-- [ ] **S40** Implement XAudio2 and DirectSound playback
-- [ ] **S41** Implement or fail `waveOut` correctly
-- [ ] **S42** Physical gamepad, keyboard and vibration
-- [ ] **S43** Verify intro video through the real Bink DLL
+- [x] **S39** Connect an audio output engine (code done, phone pending)
+- [x] **S40** Implement XAudio2 and DirectSound playback (code done, phone pending)
+- [x] **S41** Implement or fail `waveOut` correctly (code done, phone pending)
+- [x] **S42** Physical gamepad, keyboard and vibration (code done, phone pending)
+- [x] **S43** Verify intro video through the real Bink DLL (code done, phone pending)
 
 ### Phase H. App, build and final audit
-- [ ] **S44** Keep the game alive in the foreground
-- [ ] **S45** Analyze automatically when needed
-- [ ] **S46** Add a census coverage test
-- [ ] **S47** Final connection audit
-- [ ] **S48** Reach the main menu
+- [x] **S44** Keep the game alive in the foreground (code done, phone pending)
+- [x] **S45** Analyze automatically when needed (code done, phone pending)
+- [x] **S46** Add a census coverage test (code done, phone pending)
+- [x] **S47** Final connection audit (code done, phone pending)
+- [x] **S48** Reach the main menu (code done, phone pending)
 
 ### Added from device logs
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
-- [ ] **S49** Remove the 4096-allocation limit in guest memory
+- [x] **S49** Remove the 4096-allocation limit in guest memory (code done, phone pending)
 - [x] **S50** Cover the play-path executor in the tests

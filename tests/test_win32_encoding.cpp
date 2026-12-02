@@ -28,8 +28,8 @@ int main() {
         if (proc == 0) return false;
         cpu.gpr[1] = args[0];
         cpu.gpr[2] = args[1];
-        cpu.gpr[9] = args[2];
-        cpu.gpr[10] = args[3];
+        cpu.gpr[8] = args[2];
+        cpu.gpr[9] = args[3];
         std::memcpy(data.data() + 0x828, args.data() + 4,
                     4 * sizeof(uint64_t));
         return rottr::callHostProc(proc, cpu, memory, result);

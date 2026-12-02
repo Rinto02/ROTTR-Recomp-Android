@@ -39,6 +39,32 @@ extern "C" uint64_t host_StringFromCLSID(uint64_t, uint64_t, uint64_t, uint64_t,
     return fail(87);
 }
 
+extern "C" uint64_t host_SymCleanup(uint64_t hProcess, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hProcess;
+    return 1;
+}
+extern "C" uint64_t host_SymFromAddr(uint64_t hProcess, uint64_t Address,
+                                     uint64_t pdwDisplacement, uint64_t Symbol,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    (void)hProcess; (void)Address; (void)pdwDisplacement; (void)Symbol;
+    return 0;
+}
+extern "C" uint64_t host_StringFromGUID2(uint64_t rguid, uint64_t lpsz, uint64_t cchMax,
+                                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (rguid == 0 || lpsz == 0 || cchMax < 39) return 0;
+    const unsigned char* g = reinterpret_cast<const unsigned char*>(rguid);
+    char text[64];
+    std::snprintf(text, sizeof(text),
+        "{%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x}",
+        g[3], g[2], g[1], g[0], g[5], g[4], g[7], g[6],
+        g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    uint16_t* out = reinterpret_cast<uint16_t*>(lpsz);
+    for (int i = 0; text[i] != 0; ++i) out[i] = static_cast<uint16_t>(text[i]);
+    out[38] = 0;
+    return 39;
+}
+
 // ---- oleaut32 ----
 extern "C" uint64_t host_SysAllocString(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -328,6 +354,9 @@ extern "C" uint64_t host_CredWriteW(uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
     return fail(87);
 }
+extern "C" uint64_t host_GetUserNameA(uint64_t buffer, uint64_t sizePtr, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t);
 extern "C" uint64_t host_GetUserNameW(uint64_t lpBuffer, uint64_t pcbBuffer,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
@@ -386,6 +415,45 @@ extern "C" uint64_t host_ReportEventW(uint64_t hEventLog, uint64_t wType, uint64
 extern "C" uint64_t host_DeregisterEventSource(uint64_t hEventLog, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)hEventLog;
+    return 1;
+}
+
+extern "C" uint64_t host_GetTokenInformation(uint64_t TokenHandle, uint64_t TokenInformationClass,
+                                            uint64_t TokenInformation, uint64_t TokenInformationLength,
+                                            uint64_t ReturnLength, uint64_t, uint64_t, uint64_t) {
+    (void)TokenHandle; (void)TokenInformationClass; (void)TokenInformation;
+    (void)TokenInformationLength;
+    if (ReturnLength) *reinterpret_cast<uint32_t*>(ReturnLength) = 0;
+    return 0;  // FALSE
+}
+extern "C" uint64_t host_LookupAccountSidA(uint64_t lpSystemName, uint64_t lpSid,
+                                           uint64_t lpName, uint64_t cchName,
+                                           uint64_t lpReferencedDomainName, uint64_t cchReferencedDomainName,
+                                           uint64_t peUse, uint64_t) {
+    (void)lpSystemName; (void)lpSid; (void)lpName; (void)cchName;
+    (void)lpReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
+    return 0;  // FALSE
+}
+extern "C" uint64_t host_LookupAccountSidW(uint64_t lpSystemName, uint64_t lpSid,
+                                           uint64_t lpName, uint64_t cchName,
+                                           uint64_t lpReferencedDomainName, uint64_t cchReferencedDomainName,
+                                           uint64_t peUse, uint64_t) {
+    (void)lpSystemName; (void)lpSid; (void)lpName; (void)cchName;
+    (void)lpReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
+    return 0;  // FALSE
+}
+extern "C" uint64_t host_RegisterEventSourceA(uint64_t lpUNCServerName, uint64_t lpSourceName,
+                                             uint64_t, uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    (void)lpUNCServerName; (void)lpSourceName;
+    return 1;  // Fake event source handle
+}
+extern "C" uint64_t host_ReportEventA(uint64_t hEventLog, uint64_t wType, uint64_t wCategory,
+                                      uint64_t dwEventID, uint64_t lpUserSid, uint64_t wNumStrings,
+                                      uint64_t dwDataSize, uint64_t lpStrings, uint64_t lpRawData,
+                                      uint64_t, uint64_t, uint64_t) {
+    (void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID; (void)lpUserSid;
+    (void)wNumStrings; (void)dwDataSize; (void)lpStrings; (void)lpRawData;
     return 1;
 }
 extern "C" uint64_t host_RegOpenKeyExW(uint64_t hKey, uint64_t lpSubKey, uint64_t ulOptions,
@@ -925,6 +993,11 @@ extern "C" uint64_t host_timeGetDevCaps(uint64_t ptc, uint64_t cbtc,
     }
     return 0;
 }
+
+extern "C" uint64_t host_joyGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0;
+}
 extern "C" uint64_t host_waveInClose(uint64_t hwi, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)hwi;
@@ -1109,13 +1182,20 @@ extern "C" uint64_t host_HidD_FreePreparsedData(uint64_t, uint64_t, uint64_t, ui
     fprintf(stderr, "UNIMPL hid.dll!HidD_FreePreparsedData\\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetAttributes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetAttributes\\n"); return 0;
+    return 0;
 }
 extern "C" uint64_t host_HidD_GetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL hid.dll!HidD_GetFeature\\n"); return 0;
 }
-extern "C" uint64_t host_HidD_GetHidGuid(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetHidGuid\\n"); return 0;
+extern "C" uint64_t host_HidD_GetHidGuid(uint64_t hidGuid, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hidGuid) {
+        static const unsigned char guid[16] = {
+            0xb2,0x55,0x1e,0x4d, 0x6f,0xf1, 0xcf,0x11,
+            0x88,0xcb, 0x00,0x11,0x11,0x00,0x00,0x30
+        };
+        std::memcpy(reinterpret_cast<void*>(hidGuid), guid, 16);
+    }
+    return 0;
 }
 extern "C" uint64_t host_HidD_GetManufacturerString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL hid.dll!HidD_GetManufacturerString\\n"); return 0;
@@ -1145,10 +1225,10 @@ extern "C" uint64_t host_acmFormatSuggest(uint64_t, uint64_t, uint64_t, uint64_t
     fprintf(stderr, "UNIMPL msacm32.dll!acmFormatSuggest\\n"); return 0;
 }
 extern "C" uint64_t host_acmStreamConvert(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamConvert\\n"); return 0;
+    return 6;
 }
 extern "C" uint64_t host_acmStreamOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamOpen\\n"); return 0;
+    return 6;
 }
 extern "C" uint64_t host_acmStreamPrepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL msacm32.dll!acmStreamPrepareHeader\\n"); return 0;
@@ -1162,8 +1242,17 @@ extern "C" uint64_t host_acmStreamUnprepareHeader(uint64_t, uint64_t, uint64_t, 
 extern "C" uint64_t host_IdnToAscii(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL normaliz.dll!IdnToAscii\\n"); return 0;
 }
-extern "C" uint64_t host_CoCreateGuid(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ole32.dll!CoCreateGuid\\n"); return 0;
+extern "C" uint64_t host_CoCreateGuid(uint64_t pguid, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (pguid == 0) return 0x80070057U;
+    unsigned char bytes[16];
+    FILE* f = std::fopen("/dev/urandom", "rb");
+    if (f) { std::fread(bytes, 1, 16, f); std::fclose(f); }
+    else for (int i = 0; i < 16; ++i) bytes[i] = static_cast<unsigned char>(i);
+    bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0fU) | 0x40U);
+    bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3fU) | 0x80U);
+    std::memcpy(reinterpret_cast<void*>(pguid), bytes, 16);
+    return 0;
 }
 extern "C" uint64_t host_PropVariantClear(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL ole32.dll!PropVariantClear\\n"); return 0;
@@ -1357,12 +1446,18 @@ void registerExtraHostModules() {
         {"CredReadW", reinterpret_cast<uint64_t>(&host_CredReadW)},
         {"CredWriteW", reinterpret_cast<uint64_t>(&host_CredWriteW)},
         {"GetUserNameW", reinterpret_cast<uint64_t>(&host_GetUserNameW)},
+        {"GetUserNameA", reinterpret_cast<uint64_t>(&host_GetUserNameA)},
         {"OpenProcessToken", reinterpret_cast<uint64_t>(&host_OpenProcessToken)},
         {"RegQueryValueExW", reinterpret_cast<uint64_t>(&host_RegQueryValueExW)},
         {"AdjustTokenPrivileges", reinterpret_cast<uint64_t>(&host_AdjustTokenPrivileges)},
         {"RegisterEventSourceW", reinterpret_cast<uint64_t>(&host_RegisterEventSourceW)},
         {"ReportEventW", reinterpret_cast<uint64_t>(&host_ReportEventW)},
         {"DeregisterEventSource", reinterpret_cast<uint64_t>(&host_DeregisterEventSource)},
+        {"GetTokenInformation", reinterpret_cast<uint64_t>(&host_GetTokenInformation)},
+        {"LookupAccountSidA", reinterpret_cast<uint64_t>(&host_LookupAccountSidA)},
+        {"LookupAccountSidW", reinterpret_cast<uint64_t>(&host_LookupAccountSidW)},
+        {"RegisterEventSourceA", reinterpret_cast<uint64_t>(&host_RegisterEventSourceA)},
+        {"ReportEventA", reinterpret_cast<uint64_t>(&host_ReportEventA)},
         {"RegOpenKeyExW", reinterpret_cast<uint64_t>(&host_RegOpenKeyExW)},
         {"RegSetValueExW", reinterpret_cast<uint64_t>(&host_RegSetValueExW)},
         {"RegCreateKeyExW", reinterpret_cast<uint64_t>(&host_RegCreateKeyExW)},
@@ -1441,6 +1536,8 @@ void registerExtraHostModules() {
         {"SymInitialize", reinterpret_cast<uint64_t>(&host_SymInitialize)},
         {"SymFunctionTableAccess64", reinterpret_cast<uint64_t>(&host_SymFunctionTableAccess64)},
         {"SymGetLineFromAddr64", reinterpret_cast<uint64_t>(&host_SymGetLineFromAddr64)},
+        {"SymCleanup", reinterpret_cast<uint64_t>(&host_SymCleanup)},
+        {"SymFromAddr", reinterpret_cast<uint64_t>(&host_SymFromAddr)},
         {"SymGetModuleBase64", reinterpret_cast<uint64_t>(&host_SymGetModuleBase64)},
         {"SymGetModuleInfo64", reinterpret_cast<uint64_t>(&host_SymGetModuleInfo64)},
         {"SymGetOptions", reinterpret_cast<uint64_t>(&host_SymGetOptions)},
@@ -1548,6 +1645,7 @@ void registerExtraHostModules() {
         {"mixerGetLineInfoW", reinterpret_cast<uint64_t>(&host_mixerGetLineInfoW)},
         {"mixerOpen", reinterpret_cast<uint64_t>(&host_mixerOpen)},
         {"timeGetDevCaps", reinterpret_cast<uint64_t>(&host_timeGetDevCaps)},
+        {"joyGetNumDevs", reinterpret_cast<uint64_t>(&host_joyGetNumDevs)},
         {"waveInClose", reinterpret_cast<uint64_t>(&host_waveInClose)},
     };
     HostModule imm32;
@@ -1629,6 +1727,7 @@ void registerExtraHostModules() {
     ole32.name = "ole32.dll";
     ole32.exportsByName = {
         {"CoCreateGuid", reinterpret_cast<uint64_t>(&host_CoCreateGuid)},
+        {"StringFromGUID2", reinterpret_cast<uint64_t>(&host_StringFromGUID2)},
         {"PropVariantClear", reinterpret_cast<uint64_t>(&host_PropVariantClear)},
     };
 

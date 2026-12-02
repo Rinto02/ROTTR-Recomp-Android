@@ -306,8 +306,8 @@ int main() {
     rottr_cpu_reset(&cpu, base, base + 4096);
     cpu.gpr[1] = 0x11;
     cpu.gpr[2] = 0x22;
-    cpu.gpr[9] = 0x33;
-    cpu.gpr[10] = 0x44;
+    cpu.gpr[8] = 0x33;
+    cpu.gpr[9] = 0x44;
     cpu.gpr[4] = base + 0x1800;
     uint64_t comStack[12];
     for (size_t i = 0; i < 12; ++i) comStack[i] = 0x50U + i;

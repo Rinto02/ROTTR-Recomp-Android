@@ -7,6 +7,9 @@
 
 #include "rottr/x64_bridge.h"
 
+extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t);
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdint>
@@ -658,6 +661,26 @@ extern "C" uint64_t host_ws2_ordinal_151(uint64_t, uint64_t, uint64_t, uint64_t,
     fprintf(stderr, "UNIMPL ws2_32.dll!#151\n"); return 0;
 }
 
+// S26: remaining WS2_32 calls. Networking beyond basic TCP/UDP is not
+// available on this Android host path; return documented failures.
+extern "C" uint64_t host_select(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { return (uint64_t)-1; }
+extern "C" uint64_t host_ioctlsocket(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_getsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_bind(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_listen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_accept(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_sendto(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_getsockname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_getpeername(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_gethostname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host___WSAFDIsSet(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { return 0; }
+extern "C" uint64_t host_WSASend(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_WSARecv(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+extern "C" uint64_t host_WSASetLastError(uint64_t code, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError((uint32_t)code,0,0,0,0,0,0,0); return 0; }
+extern "C" uint64_t host_WSAPoll(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+
 void registerNetHostModule() {
     HostModule module;
     module.name = "ws2_32.dll";
@@ -692,6 +715,23 @@ void registerNetHostModule() {
         {"getnameinfo", reinterpret_cast<uint64_t>(&host_getnameinfo)},
         {"WSAAddressToStringW", reinterpret_cast<uint64_t>(&host_WSAAddressToStringW)},
         {"WSAStringToAddressW", reinterpret_cast<uint64_t>(&host_WSAStringToAddressW)},
+        {"select", reinterpret_cast<uint64_t>(&host_select)},
+        {"ioctlsocket", reinterpret_cast<uint64_t>(&host_ioctlsocket)},
+        {"setsockopt", reinterpret_cast<uint64_t>(&host_setsockopt)},
+        {"getsockopt", reinterpret_cast<uint64_t>(&host_getsockopt)},
+        {"bind", reinterpret_cast<uint64_t>(&host_bind)},
+        {"listen", reinterpret_cast<uint64_t>(&host_listen)},
+        {"accept", reinterpret_cast<uint64_t>(&host_accept)},
+        {"sendto", reinterpret_cast<uint64_t>(&host_sendto)},
+        {"recvfrom", reinterpret_cast<uint64_t>(&host_recvfrom)},
+        {"getsockname", reinterpret_cast<uint64_t>(&host_getsockname)},
+        {"getpeername", reinterpret_cast<uint64_t>(&host_getpeername)},
+        {"gethostname", reinterpret_cast<uint64_t>(&host_gethostname)},
+        {"__WSAFDIsSet", reinterpret_cast<uint64_t>(&host___WSAFDIsSet)},
+        {"WSASend", reinterpret_cast<uint64_t>(&host_WSASend)},
+        {"WSARecv", reinterpret_cast<uint64_t>(&host_WSARecv)},
+        {"WSASetLastError", reinterpret_cast<uint64_t>(&host_WSASetLastError)},
+        {"WSAPoll", reinterpret_cast<uint64_t>(&host_WSAPoll)},
     };
     // Ordinal exports for WS2_32
     module.exportsByOrdinal = {
