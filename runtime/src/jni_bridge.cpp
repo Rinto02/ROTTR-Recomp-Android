@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1281,11 +1282,30 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         }
 
         std::string storageFailure;
+        // Local filesystem fallback for ROTTR-game folder in repo
+        const std::string localGameRoot = "/storage/emulated/0/Download/ROTTR/ROTTR-game";
+        auto readLocalFile = [&](const std::string& name, std::vector<uint8_t>& bytes) -> bool {
+            std::string path = localGameRoot + "/" + name;
+            std::ifstream file(path, std::ios::binary);
+            if (!file) return false;
+            file.seekg(0, std::ios::end);
+            size_t size = file.tellg();
+            file.seekg(0, std::ios::beg);
+            if (size == 0 || size > (512ULL << 20)) return false;
+            bytes.resize(size);
+            file.read(reinterpret_cast<char*>(bytes.data()), size);
+            return file.good();
+        };
         state->modules->setFileOpener(
-                [env, folderClass, readMethod, resolver, tree, &storageFailure](
+                [env, folderClass, readMethod, resolver, tree, &storageFailure, readLocalFile](
                         const std::string& name, std::vector<uint8_t>& bytes) {
+                    // Try local filesystem first (works without SAF permission)
+                    if (readLocalFile(name, bytes)) {
+                        LOGI("Dependency %s found in local game folder", name.c_str());
+                        return true;
+                    }
                     std::string readError;
-                    LOGI("Looking up game-folder dependency %s", name.c_str());
+                    LOGI("Looking up game-folder dependency %s via SAF", name.c_str());
                     const bool opened = read_saf_module(
                             env, folderClass, readMethod, resolver, tree, name,
                             bytes, readError);
