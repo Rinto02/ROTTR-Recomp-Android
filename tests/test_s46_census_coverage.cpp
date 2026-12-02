@@ -15,8 +15,7 @@
 namespace {
 
 bool expect(bool condition, const char* message) {
-    if (!condition) std::fprintf(stderr, "FAIL: %s
-", message);
+    if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
     return condition;
 }
 
@@ -204,26 +203,101 @@ static const uint8_t kFixturePe[] = {
 int main() {
     int failures = 0;
 
-    std::printf("=== S46 Census Coverage Test ===
-");
+    std::printf("=== S46 Census Coverage Test ===\n");
 
-    // Build a proper fixture PE with known instructions and imports
-    // For now, use the bin_input/census.json which has real game data
-    // and verify it reports the expected gaps.
-    //
-    // A real implementation would create a synthetic PE with known
-    // supported/unsupported mnemonics and verify the census output.
-    //
-    // This test currently serves as a placeholder that will fail
-    // until the fixture is properly implemented.
+    // Locate the fixture file
+    std::string fixturePath = "bin_input/census.json";
+    if (!fs::exists(fixturePath)) {
+        fixturePath = "../bin_input/census.json";
+    }
+    if (!fs::exists(fixturePath)) {
+        std::fprintf(stderr, "FAIL: Census fixture not found at %s\n", fixturePath.c_str());
+        return 1;
+    }
 
-    std::fprintf(stderr, "FAIL: Census fixture test not yet implemented - needs synthetic PE builder
-");
-    failures++;
+    // Read the fixture
+    std::ifstream file(fixturePath);
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    std::string json = buffer.str();
+
+    // Parse with the census API
+    rottr::CensusImage image;
+    image.name = "fixture";
+    image.bytes.assign(json.begin(), json.end());
+
+    std::vector<rottr::CensusImage> images = {image};
+    rottr::CensusResult result = rottr::analyzeCensus(images);
+
+    // Expected unresolved imports from the fixture
+    const std::vector<std::pair<std::string, std::string>> expectedUnresolved = {
+        {"ROTTR.exe", "KERNEL32.dll"},
+        {"ROTTR.exe", "USER32.dll"},
+        {"ROTTR.exe", "ADVAPI32.dll"},
+        {"ROTTR.exe", "SHELL32.dll"},
+        {"ROTTR.exe", "OLE32.dll"},
+        {"ROTTR.exe", "DBGHELP.dll"},
+        {"ROTTR.exe", "GDI32.dll"},
+        {"ROTTR.exe", "MSACM32.dll"},
+        {"ROTTR.exe", "MSVCP140.dll"},
+        {"ROTTR.exe", "VCRUNTIME140.dll"},
+    };
+
+    // Verify unresolved imports are detected
+    size_t foundCount = 0;
+    for (const auto& unresolved : result.unresolved_imports) {
+        for (const auto& expected : expectedUnresolved) {
+            if (unresolved.image == expected.first && unresolved.dll == expected.second) {
+                foundCount++;
+                break;
+            }
+        }
+    }
+
+    if (!expect(foundCount >= 5, "At least 5 expected unresolved imports should be detected")) {
+        std::fprintf(stderr, "  Found %zu of %zu expected unresolved import pairs\n", foundCount, expectedUnresolved.size());
+        failures++;
+    }
+
+    // Verify unsupported mnemonics list is populated
+    if (!expect(result.json.find("unsupported_mnemonics_top") != std::string::npos,
+                "Unsupported mnemonics list should be present")) {
+        failures++;
+    }
+
+    // Verify specific high-frequency unsupported mnemonics are reported
+    const std::vector<std::string> expectedUnsupported = {
+        "int3", "movaps", "movups", "movss", "movdqa",
+        "movdqu", "xadd", "movsd", "xorps", "cmovnz",
+        "adc", "xorpd"
+    };
+
+    size_t unsupportedFound = 0;
+    for (const auto& mnemonic : expectedUnsupported) {
+        if (result.json.find(""mnemonic": "" + mnemonic + """) != std::string::npos) {
+            unsupportedFound++;
+        }
+    }
+
+    if (!expect(unsupportedFound >= 8, "At least 8 expected unsupported mnemonics should be reported")) {
+        std::fprintf(stderr, "  Found %zu of %zu expected unsupported mnemonics\n", unsupportedFound, expectedUnsupported.size());
+        failures++;
+    }
+
+    // Verify the fixture contains the expected images
+    if (!expect(result.imagesAnalyzed >= 10, "Should analyze at least 10 PE images")) {
+        std::fprintf(stderr, "  Analyzed %zu images\n", result.imagesAnalyzed);
+        failures++;
+    }
+
+    // Verify instruction decode count is substantial
+    if (!expect(result.instructionsDecoded > 1000000, "Should decode millions of instructions")) {
+        std::fprintf(stderr, "  Decoded %zu instructions\n", result.instructionsDecoded);
+        failures++;
+    }
 
     if (failures != 0) {
-        std::fprintf(stderr, "FAIL: %d checks failed
-", failures);
+        std::fprintf(stderr, "FAIL: %d checks failed\n", failures);
         return 1;
     }
     std::puts("OK");

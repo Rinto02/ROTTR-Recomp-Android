@@ -13,8 +13,7 @@
 
 namespace {
 bool expect(bool condition, const char* message) {
-    if (!condition) std::fprintf(stderr, "FAIL: %s
-", message);
+    if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
     return condition;
 }
 
@@ -96,8 +95,7 @@ int main() {
     if (!expect(guestProxy != 0, "com_proxy_create must succeed")) {
         return 1;
     }
-    std::fprintf(stderr, "Created guest proxy at 0x%llx
-",
+    std::fprintf(stderr, "Created guest proxy at 0x%llx\n",
                  static_cast<unsigned long long>(guestProxy));
 
     // Verify the proxy structure
@@ -117,8 +115,7 @@ int main() {
                 "guest_read proxy vtable")) {
         return 1;
     }
-    std::fprintf(stderr, "Proxy vtable at 0x%llx
-",
+    std::fprintf(stderr, "Proxy vtable at 0x%llx\n",
                  static_cast<unsigned long long>(vtableAddr));
 
     // Read the first thunk (QueryInterface slot)
@@ -128,8 +125,7 @@ int main() {
                 "guest_read thunk[0]")) {
         return 1;
     }
-    std::fprintf(stderr, "Thunk[0] = 0x%llx
-",
+    std::fprintf(stderr, "Thunk[0] = 0x%llx\n",
                  static_cast<unsigned long long>(thunk0));
     if (!expect(thunk0 != 0, "Thunk[0] must be non-zero")) {
         return 1;
@@ -147,8 +143,7 @@ int main() {
     );
     
     if (!expect(result == 2, "AddRef through proxy must increment refcount to 2")) {
-        std::fprintf(stderr, "  got 0x%llx
-", static_cast<unsigned long long>(result));
+        std::fprintf(stderr, "  got 0x%llx\n", static_cast<unsigned long long>(result));
         return 1;
     }
 
@@ -162,8 +157,7 @@ int main() {
     );
     
     if (!expect(result == 0x12345678, "CustomMethod through proxy must return 0x12345678")) {
-        std::fprintf(stderr, "  got 0x%llx
-", static_cast<unsigned long long>(result));
+        std::fprintf(stderr, "  got 0x%llx\n", static_cast<unsigned long long>(result));
         return 1;
     }
 
@@ -177,8 +171,7 @@ int main() {
     );
     
     if (!expect(result == 1, "Release through proxy must decrement refcount to 1")) {
-        std::fprintf(stderr, "  got 0x%llx
-", static_cast<unsigned long long>(result));
+        std::fprintf(stderr, "  got 0x%llx\n", static_cast<unsigned long long>(result));
         return 1;
     }
 
@@ -204,8 +197,7 @@ int main() {
     // Should succeed and write proxy pointer to ppv
     if (!expect(static_cast<int32_t>(result) >= 0,
                 "QueryInterface for IUnknown must succeed")) {
-        std::fprintf(stderr, "  got 0x%llx
-", static_cast<unsigned long long>(result));
+        std::fprintf(stderr, "  got 0x%llx\n", static_cast<unsigned long long>(result));
         return 1;
     }
 
@@ -214,8 +206,7 @@ int main() {
     if (!expect(returnedProxy != 0, "QueryInterface must return a proxy")) {
         return 1;
     }
-    std::fprintf(stderr, "QI returned proxy 0x%llx
-",
+    std::fprintf(stderr, "QI returned proxy 0x%llx\n",
                  static_cast<unsigned long long>(returnedProxy));
 
     std::puts("OK");

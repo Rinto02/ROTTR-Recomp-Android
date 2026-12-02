@@ -222,11 +222,7 @@ static const std::unordered_map<std::string, std::vector<std::string>> kFamilyTo
 int main() {
     int failures = 0;
 
-    std::cout << "=== AVX/CPUID Audit ===
-";
-    std::cout << "Checking advertised CPUID features against executor coverage...
-
-";
+    std::cout << "=== AVX/CPUID Audit === \n";
 
     // Check each feature in the table
     for (const auto& feature : rottr::kX64CpuidFeatureTable) {
@@ -297,7 +293,8 @@ int main() {
         std::cout << "All advertised features have executor coverage.\n";
         return 0;
     } else {
-        std::cout << failures << " feature(s) have gaps.\n";
+        std::cout << failures << " feature(s) have gaps.
+";
         return 1;
     }
 }

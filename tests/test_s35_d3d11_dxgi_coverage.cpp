@@ -133,13 +133,10 @@ int main() {
     int failures = 0;
     int warnings = 0;
 
-    std::cout << "=== D3D11/DXGI Interface Coverage Audit ===
-
-";
+    std::cout << "=== D3D11/DXGI Interface Coverage Audit ===\n\n";
 
     // Check each expected interface exists in the generated table
-    std::cout << "--- Checking D3D11 interfaces ---
-";
+    std::cout << "--- Checking D3D11 interfaces ---\n";
     for (const auto& iface : kExpectedD3D11Interfaces) {
         bool found = false;
         for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
@@ -149,18 +146,14 @@ int main() {
             }
         }
         if (found) {
-            std::cout << "  [OK]   " << iface << "
-";
+            std::cout << "  [OK]   " << iface << "\n";
         } else {
-            std::cout << "  [MISSING] " << iface << "
-";
+            std::cout << "  [MISSING] " << iface << "\n";
             failures++;
         }
     }
 
-    std::cout << "
---- Checking DXGI interfaces ---
-";
+    std::cout << "\n--- Checking DXGI interfaces ---\n";
     for (const auto& iface : kExpectedDXGIInterfaces) {
         bool found = false;
         for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
@@ -170,19 +163,15 @@ int main() {
             }
         }
         if (found) {
-            std::cout << "  [OK]   " << iface << "
-";
+            std::cout << "  [OK]   " << iface << "\n";
         } else {
-            std::cout << "  [MISSING] " << iface << "
-";
+            std::cout << "  [MISSING] " << iface << "\n";
             warnings++;  // Some DXGI interfaces are optional
         }
     }
 
     // Check for duplicate interface names
-    std::cout << "
---- Checking for duplicate interface names ---
-";
+    std::cout << "\n--- Checking for duplicate interface names ---\n";
     std::unordered_map<std::string, int> ifaceCount;
     for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
         ifaceCount[rottr::kComIfaceNames[i]]++;
@@ -190,21 +179,17 @@ int main() {
     bool dupFound = false;
     for (const auto& [name, count] : ifaceCount) {
         if (count > 1) {
-            std::cout << "  [DUPLICATE] " << name << " appears " << count << " times
-";
+            std::cout << "  [DUPLICATE] " << name << " appears " << count << " times\n";
             dupFound = true;
             failures++;
         }
     }
     if (!dupFound) {
-        std::cout << "  [OK]   No duplicate interface names
-";
+        std::cout << "  [OK]   No duplicate interface names\n";
     }
 
     // Check method coverage: each interface should have at least the IUnknown methods
-    std::cout << "
---- Checking minimum method coverage (IUnknown slots 0-2) ---
-";
+    std::cout << "\n--- Checking minimum method coverage (IUnknown slots 0-2) ---\n";
     std::unordered_map<std::string, std::set<uint32_t>> ifaceSlots;
     for (size_t i = 0; i < rottr::kComMethodCount; ++i) {
         const auto& method = rottr::kComMethodTable[i];
@@ -214,8 +199,7 @@ int main() {
         const std::string& name = rottr::kComIfaceNames[i];
         auto it = ifaceSlots.find(name);
         if (it == ifaceSlots.end()) {
-            std::cout << "  [MISSING] " << name << " has no methods in table
-";
+            std::cout << "  [MISSING] " << name << " has no methods in table\n";
             failures++;
         } else {
             bool hasQueryInterface = it->second.count(0) > 0;
@@ -233,24 +217,19 @@ int main() {
     }
 
     // Check for D3D12/On12 interfaces (should NOT be present for D3D11 game)
-    std::cout << "
---- Checking for unexpected D3D12/On12 interfaces ---
-";
+    std::cout << "\n--- Checking for unexpected D3D12/On12 interfaces ---\n";
     for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
         const std::string& name = rottr::kComIfaceNames[i];
         if (name.find("D3D12") != std::string::npos ||
             name.find("On12") != std::string::npos ||
             name.find("IDXGIDebug") != std::string::npos) {
-            std::cout << "  [UNEXPECTED] " << name << " (D3D12/Debug interface present)
-";
+            std::cout << "  [UNEXPECTED] " << name << " (D3D12/Debug interface present)\n";
             warnings++;
         }
     }
 
     // Summary of method counts per interface
-    std::cout << "
---- Method counts per interface ---
-";
+    std::cout << "\n--- Method counts per interface ---\n";
     std::map<std::string, int> methodCounts;
     for (size_t i = 0; i < rottr::kComMethodCount; ++i) {
         methodCounts[rottr::kComMethodTable[i].iface]++;
@@ -260,34 +239,24 @@ int main() {
         auto it = methodCounts.find(name);
         int count = (it != methodCounts.end()) ? it->second : 0;
         if (count == 0) {
-            std::cout << "  [EMPTY] " << name << "
-";
+            std::cout << "  [EMPTY] " << name << "\n";
         } else if (count < 3) {
-            std::cout << "  [FEW]   " << name << " has only " << count << " methods
-";
+            std::cout << "  [FEW]   " << name << " has only " << count << " methods\n";
         } else {
-            std::cout << "  [OK]    " << name << " has " << count << " methods
-";
+            std::cout << "  [OK]    " << name << " has " << count << " methods\n";
         }
     }
 
-    std::cout << "
-=== Summary ===
-";
-    std::cout << "Total interfaces in table: " << rottr::kComIfaceCount << "
-";
-    std::cout << "Total methods in table:  " << rottr::kComMethodCount << "
-";
-    std::cout << "Failures: " << failures << ", Warnings: " << warnings << "
-";
+    std::cout << "\n=== Summary ===\n";
+    std::cout << "Total interfaces in table: " << rottr::kComIfaceCount << "\n";
+    std::cout << "Total methods in table:  " << rottr::kComMethodCount << "\n";
+    std::cout << "Failures: " << failures << ", Warnings: " << warnings << "\n";
 
     if (failures == 0) {
-        std::cout << "All required D3D11/DXGI interfaces are covered.
-";
+        std::cout << "All required D3D11/DXGI interfaces are covered.\n";
         return 0;
     } else {
-        std::cout << "Coverage gaps detected.
-";
+        std::cout << "Coverage gaps detected.\n";
         return 1;
     }
 }

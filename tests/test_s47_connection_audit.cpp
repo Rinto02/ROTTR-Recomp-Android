@@ -17,20 +17,16 @@ int main() {
     int failures = 0;
     int warnings = 0;
 
-    std::cout << "=== S47 Final Connection Audit ===
-
-";
+    std::cout << "=== S47 Final Connection Audit ===\n\n";
 
     // 1. Check all runtime sources are listed in CMakeLists.txt
-    std::cout << "--- Checking CMake source coverage ---
-";
+    std::cout << "--- Checking CMake source coverage ---\n";
     std::unordered_set<std::string> cmakeSources;
     std::string cmakeContent;
     {
         std::ifstream f("CMakeLists.txt");
         if (!f) {
-            std::cerr << "FAIL: Cannot open CMakeLists.txt
-";
+            std::cerr << "FAIL: Cannot open CMakeLists.txt\n";
             return 1;
         }
         cmakeContent = std::string((std::istreambuf_iterator<char>(f)),
@@ -57,20 +53,16 @@ int main() {
     }
 
     if (missingFromCmake.empty()) {
-        std::cout << "  [OK]   All " << cmakeSources.size() << " runtime sources are listed in CMakeLists.txt
-";
+        std::cout << "  [OK]   All " << cmakeSources.size() << " runtime sources are listed in CMakeLists.txt\n";
     } else {
         for (const auto& src : missingFromCmake) {
-            std::cout << "  [MISSING] " << src << " not in CMakeLists.txt
-";
+            std::cout << "  [MISSING] " << src << " not in CMakeLists.txt\n";
             failures++;
         }
     }
 
     // 2. Check for UNIMPL placeholders in source code
-    std::cout << "
---- Checking for UNIMPL placeholders ---
-";
+    std::cout << "\n--- Checking for UNIMPL placeholders ---\n";
     std::vector<std::pair<std::string, int>> unimprolEntries;
     std::regex unimprlRegex(R"(UNIMPL\s+[\w!]+)");
     for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
@@ -90,22 +82,17 @@ int main() {
     }
 
     if (unimprolEntries.empty()) {
-        std::cout << "  [OK]   No UNIMPL placeholders found
-";
+        std::cout << "  [OK]   No UNIMPL placeholders found\n";
     } else {
-        std::cout << "  [WARN] Found " << unimprolEntries.size() << " UNIMPL placeholders:
-";
+        std::cout << "  [WARN] Found " << unimprolEntries.size() << " UNIMPL placeholders:\n";
         for (const auto& [file, line] : unimprolEntries) {
-            std::cout << "    " << file << ":" << line << "
-";
+            std::cout << "    " << file << ":" << line << "\n";
         }
         warnings++;
     }
 
     // 3. Check for functions that only return constant values
-    std::cout << "
---- Checking for constant-return stubs ---
-";
+    std::cout << "\n--- Checking for constant-return stubs ---\n";
     std::regex constReturnRegex(R"(return\s+(?:0|NULL|false|true|E_FAIL|E_NOTIMPL|0x[0-9a-fA-F]+|S_OK|S_FALSE)\s*;)");
     std::regex funcStartRegex(R"(^\w+\s+\w+\s*\([^)]*\)\s*\{)");
     
@@ -153,18 +140,14 @@ int main() {
         }
     }
     if (constReturnCount == 0) {
-        std::cout << "  [OK]   No obvious constant-return stubs
-";
+        std::cout << "  [OK]   No obvious constant-return stubs\n";
     } else {
-        std::cout << "  [WARN] Found " << constReturnCount << " functions that may be stubs (constant returns)
-";
+        std::cout << "  [WARN] Found " << constReturnCount << " functions that may be stubs (constant returns)\n";
         warnings++;
     }
 
     // 4. Check that every Win32 DLL export is registered exactly once
-    std::cout << "
---- Checking Win32 DLL export registration ---
-";
+    std::cout << "\n--- Checking Win32 DLL export registration ---\n";
     std::unordered_map<std::string, int> exportCounts;
     std::regex exportRegex(R"(REGISTER_EXPORT\s*\(\s*([^,]+)\s*,\s*"([^"]+)")");
     for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
@@ -187,21 +170,17 @@ int main() {
     bool dupExports = false;
     for (const auto& [key, count] : exportCounts) {
         if (count > 1) {
-            std::cout << "  [DUP]   " << key << " registered " << count << " times
-";
+            std::cout << "  [DUP]   " << key << " registered " << count << " times\n";
             dupExports = true;
             failures++;
         }
     }
     if (!dupExports) {
-        std::cout << "  [OK]   All " << exportCounts.size() << " exports registered exactly once
-";
+        std::cout << "  [OK]   All " << exportCounts.size() << " exports registered exactly once\n";
     }
 
     // 5. Check that every CMake target has its source files present
-    std::cout << "
---- Checking CMake target source existence ---
-";
+    std::cout << "\n--- Checking CMake target source existence ---\n";
     std::regex addExeRegex(R"(add_executable\s*\(\s*(\w+)\s+(\S+)\s*\))", std::regex_constants::icase);
     
     std::smatch match;
@@ -210,46 +189,33 @@ int main() {
         std::string target = match[1].str();
         std::string source = match[2].str();
         if (!fs::exists(source)) {
-            std::cout << "  [MISSING] Target " << target << " source " << source << " does not exist
-";
+            std::cout << "  [MISSING] Target " << target << " source " << source << " does not exist\n";
             failures++;
         }
         it = match.suffix().first;
     }
 
     // 6. Check that no runtime source is listed in CMake but missing on disk
-    std::cout << "
---- Checking CMake sources exist on disk ---
-";
+    std::cout << "\n--- Checking CMake sources exist on disk ---\n";
     for (const auto& src : cmakeSources) {
         if (!fs::exists("runtime/src/" + src)) {
-            std::cout << "  [MISSING] CMake source " << src << " does not exist on disk
-";
+            std::cout << "  [MISSING] CMake source " << src << " does not exist on disk\n";
             failures++;
         }
     }
-    std::cout << "  [OK]   All CMake-listed sources exist
-";
+    std::cout << "  [OK]   All CMake-listed sources exist\n";
 
-    std::cout << "
-=== Summary ===
-";
-    std::cout << "CMake sources checked: " << cmakeSources.size() << "
-";
-    std::cout << "UNIMPL placeholders:   " << unimprolEntries.size() << "
-";
-    std::cout << "Exports registered:    " << exportCounts.size() << "
-";
-    std::cout << "Failures: " << failures << ", Warnings: " << warnings << "
-";
+    std::cout << "\n=== Summary ===\n";
+    std::cout << "CMake sources checked: " << cmakeSources.size() << "\n";
+    std::cout << "UNIMPL placeholders:   " << unimprolEntries.size() << "\n";
+    std::cout << "Exports registered:    " << exportCounts.size() << "\n";
+    std::cout << "Failures: " << failures << ", Warnings: " << warnings << "\n";
 
     if (failures == 0) {
-        std::cout << "Connection audit passed.
-";
+        std::cout << "Connection audit passed.\n";
         return 0;
     } else {
-        std::cout << "Connection audit failed.
-";
+        std::cout << "Connection audit failed.\n";
         return 1;
     }
 }
