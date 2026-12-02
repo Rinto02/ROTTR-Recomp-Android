@@ -567,6 +567,12 @@ target_link_libraries(test_pe_modules PRIVATE rottr_core)
 target_compile_options(test_pe_modules PRIVATE -Wall -Wextra -Werror)
 add_test(NAME pe_modules COMMAND test_pe_modules)
 
+add_executable(test_s16_ownership tests/test_s16_ownership.cpp)
+target_link_libraries(test_s16_ownership PRIVATE rottr_core)
+target_include_directories(test_s16_ownership PRIVATE tests)
+target_compile_options(test_s16_ownership PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s16_ownership COMMAND test_s16_ownership)
+
 add_executable(test_win32_gs tests/test_win32_gs.cpp)
 target_link_libraries(test_win32_gs PRIVATE rottr_core)
 target_compile_options(test_win32_gs PRIVATE -Wall -Wextra -Werror)

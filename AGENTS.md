@@ -61,7 +61,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [x] **S13** Add the missing file functions (code done, phone pending)
 - [x] **S14** Complete shared-user data (code done, phone pending)
 - [x] **S15** Complete PEB and TEB fields (code done, phone pending)
-- [ ] **S16** Report the Steam/EOS ownership gate (audit 2 Dec: verify the later "continue past Steam/EOS" commits fake nothing; add HG-1 test)
+- [x] **S16** Report the Steam/EOS ownership gate
+  - Later "continue past Steam/EOS" commits audited: they record HG-1 and allow boot after a real DllMain/TLS failure, but add no Steam/EOS export and fake no positive result. `test_s16_ownership` loads a rejecting `steam_api64.dll`, expects boot to continue with an HG-1 line naming the real failure, keeps `SteamAPI_Init` unresolved, and finds the line in `report.json`.
 - [x] **S17** Report optional hardware as absent (code done, phone pending)
 
 ### Phase C. Threads, synchronization and processes
