@@ -27,4 +27,18 @@ void dxvk_caps_shim_apply(DxvkCaps& caps) {
     ROTTR_DXVK_LOG("fallback: textureCompressionBC unsupported -> runtime/src/graphics/bc_decode.cpp compute decode");
 }
 
+void dxvk_caps_shim_check_bc_support(const DxvkCaps& caps) {
+    // S37: Check if BC6H/BC7 decode fallback is needed and log capability
+    if (caps.textureCompressionBC) {
+        ROTTR_DXVK_LOG("BC texture compression supported by GPU");
+    } else {
+        ROTTR_DXVK_LOG("BC texture compression NOT supported - BC6H/BC7 fallback will be used");
+    }
+    
+    // Check for specific BC format support
+    if (!caps.textureCompressionBC) {
+        ROTTR_DXVK_LOG("WARNING: GPU does not support BC compression; BC6H/BC7 textures will use CPU fallback");
+    }
+}
+
 }  // namespace rottr

@@ -7,6 +7,7 @@
 // ones (so DXVK never enables them) and logs which fallback is active. The
 // BC decode fallback (bc_decode.cpp) is selected when textureCompressionBC is
 // cleared here.
+// S37: Check BC6H/BC7 decode fallback capability.
 #pragma once
 
 namespace rottr {
@@ -22,5 +23,8 @@ struct DxvkCaps {
 
 // Disables unsupported capabilities in \p caps and logs each active fallback.
 void dxvk_caps_shim_apply(DxvkCaps& caps);
+
+// S37: Check BC6H/BC7 decode fallback capability.
+void dxvk_caps_shim_check_bc_support(const DxvkCaps& caps);
 
 }  // namespace rottr

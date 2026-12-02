@@ -405,6 +405,16 @@ target_link_libraries(test_s36_swapchain PRIVATE rottr_core)
 target_compile_options(test_s36_swapchain PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s36_swapchain COMMAND test_s36_swapchain)
 
+add_executable(test_s37_bc_decode tests/test_s37_bc_decode.cpp)
+target_link_libraries(test_s37_bc_decode PRIVATE rottr_core)
+target_compile_options(test_s37_bc_decode PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s37_bc_decode COMMAND test_s37_bc_decode)
+
+add_executable(test_s38_shader_cache tests/test_s38_shader_cache.cpp)
+target_link_libraries(test_s38_shader_cache PRIVATE rottr_core)
+target_compile_options(test_s38_shader_cache PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s38_shader_cache COMMAND test_s38_shader_cache)
+
 add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
 target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
 target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
