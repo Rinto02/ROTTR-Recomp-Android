@@ -189,6 +189,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `tests/x64_test_runner.h`, `tests/test_x64_exec.cpp`
 - **Do:** Every x64 test called `runX64Interpreter` (the fallback backend), while `runX64Backend` dispatches to `runX64Exec` because `ROTTR_X64_EXEC` is ON. S30's gap lived only in the untested play path.
 - **Done when:** Tests run the backend the game uses. `tests/test_x64_exec.cpp` does this for the device instruction, byte registers, high-byte registers, ALU and the unsupported-instruction report.
+- **Result:** `runX64ForTest` now calls `runX64Backend`, so the interpreter, bridge and atomics suites execute the same executor the game uses under `ROTTR_X64_EXEC`. The helper clears stale exit/stop requests so one independent fault test cannot make the next program stop immediately. `tests/test_x64_exec.cpp` directly covers the device log instruction, byte and high-byte registers, ALU, 64-bit SHL/SHR/SAR and the unsupported-instruction report. Full host suite: 64 tests, 0 failures, 2 environment skips.
 
 ### S31. Speed up the interpreter
 - **Where:** `x64_exec.cpp`, `guest_mem.c`

@@ -1,6 +1,7 @@
 // Covers the executor that runX64Backend uses for the game (ROTTR_X64_EXEC).
-// The other x64 tests drive runX64Interpreter, the fallback backend, so without
-// this file a device-only gap in the play path stays invisible.
+// The other x64 tests reach the same backend through runX64ForTest; these
+// direct cases keep the device instruction, partial registers, ALU and
+// unsupported-instruction report independently pinned to runX64Exec.
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_exec.h"
 #include "rottr/x64_runtime.h"
@@ -88,6 +89,35 @@ int main() {
         if (!expect(cpu.gpr[14] == 0x88,
                     "mov r14b, [r11+8] must load a byte into R14B"))
             return 1;
+    }
+
+    // 64-bit immediate shifts: SHL, SHR and arithmetic SAR.
+    {
+        constexpr uint8_t code[] = {
+            0x48,0xb8,3,0,0,0,0,0,0,0,
+            0x48,0xc1,0xe0,2,
+            0x48,0xb9,0x10,0,0,0,0,0,0,0,
+            0x48,0xc1,0xe9,2,
+            0x48,0xba,0xf8,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+            0x48,0xc1,0xfa,1,
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 32);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "executor must run 64-bit SHL/SHR/SAR") ||
+            !expect(cpu.gpr[0] == 12, "executor SHL must shift left") ||
+            !expect(cpu.gpr[1] == 4, "executor SHR must shift in zero bits") ||
+            !expect(cpu.gpr[2] == ~uint64_t{3},
+                    "executor SAR must preserve the sign bit")) {
+            std::fprintf(stderr, "  reason=%s rip=0x%llx fault=0x%llx\n",
+                         rottr::describeX64StopReason(result.reason),
+                         static_cast<unsigned long long>(cpu.rip),
+                         static_cast<unsigned long long>(result.faultAddress));
+            return 1;
+        }
     }
 
     // mov ah, 0x12 must write bits 8-15 of RAX, not SPL.

@@ -112,4 +112,5 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
 - [x] **S49** Remove the 4096-allocation limit in guest memory
   - The fixed region cap is gone: `guest_mem.c` keeps a sorted, growable region table (binary-search lookup, first-fit gaps). `HeapAlloc` carves blocks from 16 MB arenas with free-list reuse. `win32_heap` holds 100,000 live 64-byte allocations from four threads through `callHostProc`, verifies distinct, non-overlapping blocks, frees them and proves reuse; `guest_mem` reserves 66,000 regions and queries the first, middle and last.
-- [ ] **S50** Cover the play-path executor in the tests (audit 2 Dec: confirm real executor tests exist)
+- [x] **S50** Cover the play-path executor in the tests
+  - `runX64ForTest` now sends the x64 programs through `runX64Backend` (the executor the game uses) and clears stale stop/exit requests between independent tests. `test_x64_exec` pins the device instruction, byte/high-byte registers, ALU, shifts and the unsupported-instruction report; `x64_interpreter`, `x64_bridge` and `x64_atomics` all pass through the play path.
