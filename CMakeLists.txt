@@ -317,6 +317,11 @@ target_link_libraries(test_x64_interpreter PRIVATE rottr_core)
 target_compile_options(test_x64_interpreter PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_interpreter COMMAND test_x64_interpreter)
 
+add_executable(test_s15_peb_teb tests/test_s15_peb_teb.cpp)
+target_link_libraries(test_s15_peb_teb PRIVATE rottr_core)
+target_compile_options(test_s15_peb_teb PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s15_peb_teb COMMAND test_s15_peb_teb)
+
 add_executable(test_kuser_shared tests/test_kuser_shared.cpp)
 target_link_libraries(test_kuser_shared PRIVATE rottr_core)
 target_compile_options(test_kuser_shared PRIVATE -Wall -Wextra -Werror)

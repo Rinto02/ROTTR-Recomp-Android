@@ -560,6 +560,87 @@ void setGuestProcessCommandLine(uint64_t ansiAddress, uint64_t wideAddress) {
     g_guestCommandLineA.store(ansiAddress, std::memory_order_release);
     g_guestCommandLineW.store(wideAddress, std::memory_order_release);
 }
+// ---- S15: TEB/PEB field writers ----
+// Defined with the thread-local bookkeeping further down.
+extern thread_local uint32_t g_lastError;
+
+bool initializeGuestTeb(uint64_t tebAddress, uint64_t stackBase,
+                        uint64_t stackLimit, uint64_t tlsVector,
+                        uint64_t pebAddress, uint32_t processId,
+                        uint32_t threadId) {
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr || tebAddress == 0) return false;
+    const uint64_t self = tebAddress;
+    // An empty exception chain is EXCEPTION_CHAIN_END, not zero.
+    const uint64_t exceptionList = ~uint64_t{0};
+    const uint64_t clientId =
+            (static_cast<uint64_t>(threadId) << 32U) | processId;
+    const uint32_t lastError = 0;
+    return rottr_guest_write(mem, tebAddress + 0x00U, &exceptionList,
+                             sizeof(exceptionList)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x08U, &stackBase,
+                             sizeof(stackBase)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x10U, &stackLimit,
+                             sizeof(stackLimit)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x30U, &self,
+                             sizeof(self)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x40U, &clientId,
+                             sizeof(clientId)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x58U, &tlsVector,
+                             sizeof(tlsVector)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x60U, &pebAddress,
+                             sizeof(pebAddress)) == 0 &&
+           rottr_guest_write(mem, tebAddress + 0x68U, &lastError,
+                             sizeof(lastError)) == 0;
+}
+
+bool initializeGuestPebOsVersion(uint64_t pebAddress) {
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr || pebAddress == 0) return false;
+    const uint8_t beingDebugged = 0;
+    const uint32_t ntGlobalFlag = 0;
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    const uint32_t numberOfProcessors =
+            online > 0 ? static_cast<uint32_t>(online) : 1U;
+    const uint32_t osMajorVersion = 10;
+    const uint32_t osMinorVersion = 0;
+    const uint16_t osBuildNumber = 19045;
+    const uint32_t osPlatformId = 2;  // VER_PLATFORM_WIN32_NT
+    return rottr_guest_write(mem, pebAddress + 0x02U, &beingDebugged,
+                             sizeof(beingDebugged)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0xB8U, &numberOfProcessors,
+                             sizeof(numberOfProcessors)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0xBCU, &ntGlobalFlag,
+                             sizeof(ntGlobalFlag)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0x118U, &osMajorVersion,
+                             sizeof(osMajorVersion)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0x11CU, &osMinorVersion,
+                             sizeof(osMinorVersion)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0x120U, &osBuildNumber,
+                             sizeof(osBuildNumber)) == 0 &&
+           rottr_guest_write(mem, pebAddress + 0x124U, &osPlatformId,
+                             sizeof(osPlatformId)) == 0;
+}
+
+void setGuestLastError(uint32_t code) {
+    g_lastError = code;
+    rottr_cpu* cpu = activeGuestCpu();
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (cpu == nullptr || mem == nullptr || cpu->gsBase == 0) return;
+    rottr_guest_write(mem, cpu->gsBase + 0x68U, &code, sizeof(code));
+}
+
+uint32_t guestLastError() {
+    rottr_cpu* cpu = activeGuestCpu();
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (cpu != nullptr && mem != nullptr && cpu->gsBase != 0) {
+        uint32_t value = 0;
+        if (rottr_guest_read(mem, cpu->gsBase + 0x68U, &value, sizeof(value)) == 0)
+            return value;
+    }
+    return g_lastError;
+}
+
 std::string describeUnimplementedImportTrap(
         uint64_t address, const rottr_cpu& cpu,
         const X64GuestMemory& memory) {
@@ -973,10 +1054,13 @@ static void* threadTrampoline(void* arg) {
 
     const uint64_t tebAddress = reinterpret_cast<uint64_t>(teb);
     const uint64_t tlsAddress = reinterpret_cast<uint64_t>(tlsVector);
-    uint64_t pebAddress = guestProcessPebAddress();
-    rottr_guest_write(mem, tebAddress + 0x30U, &tebAddress, sizeof(tebAddress));
-    rottr_guest_write(mem, tebAddress + 0x58U, &tlsAddress, sizeof(tlsAddress));
-    rottr_guest_write(mem, tebAddress + 0x60U, &pebAddress, sizeof(pebAddress));
+    const uint64_t pebAddress = guestProcessPebAddress();
+    // S15: every thread gets the full TEB, not just the Self/PEB pointers.
+    initializeGuestTeb(tebAddress,
+                       reinterpret_cast<uint64_t>(stack) + kThreadStackSize,
+                       reinterpret_cast<uint64_t>(stack), tlsAddress,
+                       pebAddress, static_cast<uint32_t>(getpid()),
+                       guestThreadId());
 
     if (registry != nullptr &&
         !registry->initializeThreadTLS(tlsAddress, slotCount,
@@ -1310,11 +1394,11 @@ bool freeHeapBlock(HeapEntry& heap, uint64_t address) {
 // =====================================================================
 extern "C" uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return g_lastError;
+    return guestLastError();
 }
 extern "C" uint64_t host_SetLastError(uint64_t code, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = static_cast<uint32_t>(code);
+    setGuestLastError(static_cast<uint32_t>(code));
     return 0;
 }
 // ---- Monotonic clock helpers ----
@@ -7283,9 +7367,21 @@ extern "C" uint64_t host_SetThreadPriority(uint64_t, int64_t, uint64_t, uint64_t
     return 1;
 }
 
-extern "C" uint64_t host_GetThreadId(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Return current thread ID
-    return 1;
+extern "C" uint64_t host_GetThreadId(uint64_t handle, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    // S15: report the id the TEB ClientId records for this thread, not a
+    // constant. GetCurrentThread() and the running thread's own handle both
+    // name the calling thread.
+    if (handle == static_cast<uint64_t>(-2) || handle == g_currentThreadHandle)
+        return guestThreadId();
+    if (handle != 0) {
+        std::lock_guard<std::mutex> lock(g_threadIdMutex);
+        auto it = g_threadIds.find(handle);
+        if (it != g_threadIds.end()) return it->second;
+    }
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 
 extern "C" uint64_t host_GetDiskFreeSpaceExW(uint64_t lpDirectoryName, uint64_t lpFreeBytesAvailable, uint64_t lpTotalNumberOfBytes, uint64_t lpTotalNumberOfFreeBytes) {

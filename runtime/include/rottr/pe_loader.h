@@ -233,8 +233,14 @@ public:
     std::vector<PeImage*> loadedModules() const;
     // Size and initialize the x64 PEB_LDR_DATA block and its three circular lists.
     size_t pebLoaderDataSize() const;
+    // pebLoaderDataSize() rounded up to Windows allocation granularity, so a
+    // module loaded later still fits in the reserved block.
+    size_t pebLoaderDataCapacity() const;
     bool initializePebLoaderData(uint64_t pebAddress, uint64_t storageAddress,
                                  size_t storageSize) const;
+    // Rebuilds every loader list in the storage reserved at startup so a
+    // module loaded after startup appears in PEB->Ldr too.
+    bool refreshPebLoaderData() const;
     bool resolveModuleExport(uint64_t base, const std::string& name,
                              uint16_t ordinal, bool byOrdinal,
                              uint64_t& address);
@@ -313,6 +319,11 @@ private:
     };
 
     std::string failedModuleName_;
+    // Loader-list storage reserved by initializePebLoaderData(), so a module
+    // loaded later can be published without moving the block.
+    mutable uint64_t pebLoaderPeb_ = 0;
+    mutable uint64_t pebLoaderStorage_ = 0;
+    mutable size_t pebLoaderStorageSize_ = 0;
 
     static std::string normalize(const std::string& name);
     Module* findModuleEntry(const std::string& name);

@@ -458,8 +458,9 @@ std::string attempt_guest_startup(GuestImageState& state,
         kuserSharedData = allocate_guest_region(state, kPageSize);
     }
     const size_t loaderDataSize = state.modules->pebLoaderDataSize();
-    void* loaderData = loaderDataSize == 0 ? nullptr :
-            allocate_guest_region(state, loaderDataSize);
+    const size_t loaderDataCapacity = state.modules->pebLoaderDataCapacity();
+    void* loaderData = loaderDataCapacity == 0 ? nullptr :
+            allocate_guest_region(state, loaderDataCapacity);
     if (stack == nullptr || teb == nullptr || peb == nullptr ||
         tlsVector == nullptr || processParameters == nullptr ||
         imagePathWide == nullptr || currentDirectoryWide == nullptr ||
@@ -577,7 +578,7 @@ std::string attempt_guest_startup(GuestImageState& state,
         rottr_guest_write(state.memory.get(), pebAddress + 0x10U,
                           &imageBase, sizeof(imageBase)) != 0 ||
         !state.modules->initializePebLoaderData(
-                pebAddress, loaderDataAddress, loaderDataSize) ||
+                pebAddress, loaderDataAddress, loaderDataCapacity) ||
         rottr_guest_write(state.memory.get(), pebAddress + 0x20U,
                           &processParametersAddress,
                           sizeof(processParametersAddress)) != 0 ||
@@ -587,41 +588,18 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail = "Could not initialize guest process parameters.";
         return "Guest process startup failed: could not initialize process parameters.\n";
     }
-    // TEB stack bounds are required by the x64 runtime and exception unwinder.
+    // S15: PEB version fields and the full TEB (stack bounds, Self, ClientId,
+    // TLS vector, PEB pointer and LastErrorValue).
     const uint64_t stackBase = reinterpret_cast<uintptr_t>(stack) + kStackSize;
     const uint64_t stackLimit = reinterpret_cast<uintptr_t>(stack);
-    // S15: complete PEB and TEB fields.
-    uint8_t beingDebugged = 0;
-    uint32_t ntGlobalFlag = 0;
-    uint32_t numberOfProcessors = 4;
-    uint32_t osMajorVersion = 10;
-    uint32_t osMinorVersion = 0;
-    uint32_t osBuildNumber = 19045;
-    uint32_t lastErrorValue = 0;
-    uint64_t selfPtr = tebAddress;
-    if (rottr_guest_write(state.memory.get(), pebAddress + 0x02U,
-                          &beingDebugged, sizeof(beingDebugged)) != 0 ||
-        rottr_guest_write(state.memory.get(), pebAddress + 0x68U,
-                          &ntGlobalFlag, sizeof(ntGlobalFlag)) != 0 ||
-        rottr_guest_write(state.memory.get(), pebAddress + 0xA4U,
-                          &osMajorVersion, sizeof(osMajorVersion)) != 0 ||
-        rottr_guest_write(state.memory.get(), pebAddress + 0xA8U,
-                          &osMinorVersion, sizeof(osMinorVersion)) != 0 ||
-        rottr_guest_write(state.memory.get(), pebAddress + 0xACU,
-                          &osBuildNumber, sizeof(osBuildNumber)) != 0 ||
-        rottr_guest_write(state.memory.get(), pebAddress + 0xB8U,
-                          &numberOfProcessors, sizeof(numberOfProcessors)) != 0 ||
-        rottr_guest_write(state.memory.get(), tebAddress + 0x00U,
-                          &selfPtr, sizeof(selfPtr)) != 0 ||
-        rottr_guest_write(state.memory.get(), tebAddress + 0x40U,
-                          &lastErrorValue, sizeof(lastErrorValue)) != 0 ||
-        rottr_guest_write(state.memory.get(), tebAddress + 0x08U,
-                          &stackBase, sizeof(stackBase)) != 0 ||
-        rottr_guest_write(state.memory.get(), tebAddress + 0x10U,
-                          &stackLimit, sizeof(stackLimit)) != 0) {
+    if (!rottr::initializeGuestPebOsVersion(pebAddress) ||
+        !rottr::initializeGuestTeb(tebAddress, stackBase, stackLimit,
+                                   tlsAddress, pebAddress,
+                                   static_cast<uint32_t>(getpid()),
+                                   rottr::guestMainThreadId())) {
         reportData.stopReason = "guest_process_setup_failed";
-        reportData.detail = "Could not initialize guest TEB stack bounds.";
-        return "Guest process startup failed: could not initialize TEB stack bounds.\n";
+        reportData.detail = "Could not initialize guest TEB and PEB fields.";
+        return "Guest process startup failed: could not initialize TEB and PEB fields.\n";
     }
     // S14: KUSER_SHARED_DATA, written at the documented Windows 10 x64
     // offsets and kept current by its own updater.

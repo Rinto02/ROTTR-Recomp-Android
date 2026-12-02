@@ -759,6 +759,21 @@ size_t PeModuleRegistry::pebLoaderDataSize() const {
     return size;
 }
 
+size_t PeModuleRegistry::pebLoaderDataCapacity() const {
+    constexpr size_t kGranularity = 0x10000U;
+    const size_t size = pebLoaderDataSize();
+    if (size == 0) return 0;
+    // Round up so a few more modules fit without reallocating the block.
+    const size_t rounded = (size + kGranularity - 1U) & ~(kGranularity - 1U);
+    return rounded == 0 ? size : rounded;
+}
+
+bool PeModuleRegistry::refreshPebLoaderData() const {
+    if (pebLoaderStorage_ == 0 || pebLoaderStorageSize_ == 0) return false;
+    return initializePebLoaderData(pebLoaderPeb_, pebLoaderStorage_,
+                                   pebLoaderStorageSize_);
+}
+
 bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
                                                 uint64_t storageAddress,
                                                 size_t storageSize) const {
@@ -900,9 +915,16 @@ bool PeModuleRegistry::initializePebLoaderData(uint64_t pebAddress,
     if (rottr_guest_write(memory_, static_cast<uintptr_t>(storageAddress),
                           block.data(), block.size()) != 0)
         return false;
-    return rottr_guest_write(
-                   memory_, static_cast<uintptr_t>(pebAddress + kPebLdrOffset),
-                   &storageAddress, sizeof(storageAddress)) == 0;
+    if (rottr_guest_write(
+                memory_, static_cast<uintptr_t>(pebAddress + kPebLdrOffset),
+                &storageAddress, sizeof(storageAddress)) != 0)
+        return false;
+    // Remember the block so refreshPebLoaderData() can rebuild it in place
+    // after a module is loaded during guest execution.
+    pebLoaderPeb_ = pebAddress;
+    pebLoaderStorage_ = storageAddress;
+    pebLoaderStorageSize_ = storageSize;
+    return true;
 }
 
 bool PeModuleRegistry::resolveModuleExport(uint64_t base,
@@ -1151,6 +1173,12 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
                      name;
         }
         return nullptr;
+    }
+    // S15: a DLL loaded after startup must appear in PEB->Ldr too.
+    if (pebLoaderStorage_ != 0 && !refreshPebLoaderData()) {
+        fprintf(stderr,
+                "ROTTR: could not publish %s in the PEB loader lists (block full)\n",
+                key.c_str());
     }
     // Record dependencies from this module's imports (for initialization
     // order: dependencies must initialize before dependents). Use myIndex

@@ -610,6 +610,16 @@ int main() {
                         baseInit < depInit,
                 "InInitializationOrderModuleList must follow dependency order"))
         return 1;
+    // S15: a module loaded after startup rebuilds the same block, so the lists
+    // guest code walks stay complete.
+    if (!expect(registry.refreshPebLoaderData(),
+                "PEB loader lists must be rebuildable after startup"))
+        return 1;
+    std::vector<uint64_t> refreshedBases;
+    if (!expect(readModuleList(loaderAddress + 0x10U, 0x00U, refreshedBases) &&
+                        refreshedBases == loadBases,
+                "a loader-list rebuild must publish the same module set"))
+        return 1;
     rottr_guest_release_region(memory, loaderRegion, 0);
     rottr_guest_release_region(memory, pebRegion, 0);
 

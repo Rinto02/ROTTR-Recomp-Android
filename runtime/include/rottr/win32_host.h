@@ -33,6 +33,20 @@ extern "C" uint64_t host_GetCommandLineA(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_GetCommandLineW(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);
 
+// S15: writes the Windows x64 TEB fields the guest runtime, TLS allocator and
+// unwinder read: stack bounds, Self, ClientId, the static TLS vector, the PEB
+// pointer and LastErrorValue. Used for the main thread and every new thread.
+bool initializeGuestTeb(uint64_t tebAddress, uint64_t stackBase,
+                        uint64_t stackLimit, uint64_t tlsVector,
+                        uint64_t pebAddress, uint32_t processId,
+                        uint32_t threadId);
+// S15: writes the PEB OS version, platform, processor count and debug fields.
+bool initializeGuestPebOsVersion(uint64_t pebAddress);
+// LastErrorValue lives in the TEB at 0x68. These read and write the active
+// thread's value and fall back to a process-wide one outside guest execution.
+void setGuestLastError(uint32_t code);
+uint32_t guestLastError();
+
 // C11: registers the USER32/GDI32/COMDLG32/SHELL32/SHLWAPI/UXTHEME host
 // modules. Defined in win32_user.cpp.
 void registerUserHostModules();
