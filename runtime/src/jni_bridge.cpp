@@ -457,7 +457,8 @@ std::string attempt_guest_startup(GuestImageState& state,
         // Fall back to a random address.
         kuserSharedData = allocate_guest_region(state, kPageSize);
     }
-    const size_t loaderDataSize = state.modules->pebLoaderDataSize();
+    // Reserve the loader-list block with headroom so a DLL loaded later still
+    // fits and the lists can be rebuilt in place (S15).
     const size_t loaderDataCapacity = state.modules->pebLoaderDataCapacity();
     void* loaderData = loaderDataCapacity == 0 ? nullptr :
             allocate_guest_region(state, loaderDataCapacity);
