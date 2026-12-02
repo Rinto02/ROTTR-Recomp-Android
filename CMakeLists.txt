@@ -401,6 +401,11 @@ target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
 target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s34_com_callback COMMAND test_s34_com_callback)
 
+add_executable(test_s35_d3d11_dxgi_coverage tests/test_s35_d3d11_dxgi_coverage.cpp)
+target_link_libraries(test_s35_d3d11_dxgi_coverage PRIVATE rottr_core)
+target_compile_options(test_s35_d3d11_dxgi_coverage PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s35_d3d11_dxgi_coverage COMMAND test_s35_d3d11_dxgi_coverage)
+
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
