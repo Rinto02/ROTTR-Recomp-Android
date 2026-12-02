@@ -40,6 +40,11 @@
             </intent-filter>
         </activity>
 
+        <!-- S44: Foreground service to keep game execution alive -->
+        <service
+            android:name=".GameExecutionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

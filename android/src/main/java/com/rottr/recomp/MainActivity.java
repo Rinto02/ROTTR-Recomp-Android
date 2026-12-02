@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private void showLauncher() {
         NativeBridge.releaseGameImage();
         releaseWakeLock();
+        GameExecutionService.stop(this);  // S44: stop foreground service
         bootScreenVisible = false;
         launcher = new LauncherScreen(this, new LauncherScreen.Listener() {
             @Override public void onChooseGameFolder() { chooseGameFolder(); }
@@ -220,6 +221,7 @@ public class MainActivity extends Activity {
 
     private void showBootScreen() {
         acquireWakeLock();
+        GameExecutionService.start(this);  // S44: start foreground service
         BootScreen boot = new BootScreen(this, this::showLauncher);
         bootScreenVisible = true;
         launcher = null;
@@ -425,6 +427,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         LogUtils.i(TAG, "onDestroy");
         releaseWakeLock();
+        GameExecutionService.stop(this);  // S44: stop foreground service
         try {
             NativeBridge.releaseGameImage();
             NativeBridge.releaseSurface();
