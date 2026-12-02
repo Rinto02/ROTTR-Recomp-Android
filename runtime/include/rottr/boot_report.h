@@ -33,7 +33,18 @@ struct BootReportData {
     std::vector<std::string> unresolvedImportsHit;
     std::vector<BootReportModule> modules;
     std::string vulkanState = "not sampled";
+    // S16: HG-1 line when the Steam/EOS ownership check cannot run. Never
+    // filled by bypassing the check; only by reporting that it is unavailable.
+    std::string ownershipGate;
 };
+
+// S16: true for the modules that implement the Steam or Epic ownership check.
+bool isOwnershipCheckModule(const std::string& moduleName);
+// Records the HG-1 line once, naming the module and why it could not run.
+void noteOwnershipGateUnavailable(const std::string& moduleName,
+                                  const std::string& reason);
+// The recorded HG-1 line, or an empty string when the gate was not reached.
+std::string ownershipGateLine();
 
 void captureBootReportGuestState(BootReportData& report,
                                  const rottr_cpu& cpu,

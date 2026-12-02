@@ -1,5 +1,6 @@
 // Roadmap step 14: Load guest DLLs with dependencies and reference counts.
 // Pass: your EXE calls your DLL; a dependency cycle does not hang.
+#include "rottr/boot_report.h"
 #include "rottr/pe_loader.h"
 #include "rottr/win32_host.h"
 #include "rottr/x64_bridge.h"
@@ -675,6 +676,25 @@ int main() {
                         detachCount == 2U,
                 "DLL detach callback must run exactly once"))
         return 1;
+
+    // ---- S16: an unavailable ownership module is reported, never faked ----
+    {
+        std::string gateError;
+        if (!expect(registry.loadModule("steam_api64.dll", &gateError) == nullptr,
+                    "steam_api64.dll must not load without the real module"))
+            return 1;
+        const std::string line = rottr::ownershipGateLine();
+        if (!expect(line.rfind("HG-1: ", 0) == 0 &&
+                            line.find("steam_api64.dll") != std::string::npos,
+                    "a missing ownership module must record the HG-1 line")) {
+            std::fprintf(stderr, "  gate=\"%s\"\n", line.c_str());
+            return 1;
+        }
+        if (!expect(!rottr::isOwnershipCheckModule("kernel32.dll") &&
+                            rottr::isOwnershipCheckModule("EOSSDK-Win64-Shipping.dll"),
+                    "only Steam/EOS modules are treated as ownership checks"))
+            return 1;
+    }
 
     std::printf("OK (modules=%zu base_refs=%d dep_refs=%d)\n",
                 registry.moduleCount(), registry.refCount("base.dll"),

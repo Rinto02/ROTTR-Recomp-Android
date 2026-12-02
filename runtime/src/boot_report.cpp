@@ -5,10 +5,12 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -135,6 +137,10 @@ std::string serializeReport(const BootReportData& report,
            << "  \"format_version\": 1,\n"
            << "  \"stop_reason\": " << jsonString(report.stopReason) << ",\n"
            << "  \"detail\": " << jsonString(report.detail) << ",\n"
+           << "  \"ownership_gate\": "
+           << jsonString(report.ownershipGate.empty() ? ownershipGateLine()
+                                                     : report.ownershipGate)
+           << ",\n"
            << "  \"guest_state_available\": "
            << (report.hasGuestState ? "true" : "false") << ",\n"
            << "  \"rip\": "
@@ -573,6 +579,47 @@ void updateBootReportInstructionCount(uint64_t executed) {
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames) {
     gPresentedFrames.store(presentedFrames, std::memory_order_relaxed);
     gVulkanInitialized.store(initialized, std::memory_order_relaxed);
+}
+
+// ---- S16: ownership gate ----
+namespace {
+std::mutex g_ownershipGateMutex;
+std::string g_ownershipGateLine;
+
+std::string lowercase(std::string text) {
+    for (char& character : text)
+        character = static_cast<char>(std::tolower(
+                static_cast<unsigned char>(character)));
+    return text;
+}
+}  // namespace
+
+bool isOwnershipCheckModule(const std::string& moduleName) {
+    // Steam ships the check in steam_api64.dll / steamclient64.dll;
+    // Epic ships it in EOSSDK-Win64-Shipping.dll and its EOS* siblings.
+    const std::string name = lowercase(moduleName);
+    return name.rfind("steam_api", 0) == 0 ||
+           name.rfind("steamclient", 0) == 0 ||
+           name.rfind("eossdk", 0) == 0 ||
+           name.rfind("eos_", 0) == 0;
+}
+
+void noteOwnershipGateUnavailable(const std::string& moduleName,
+                                  const std::string& reason) {
+    {
+        std::lock_guard<std::mutex> lock(g_ownershipGateMutex);
+        if (!g_ownershipGateLine.empty()) return;
+        g_ownershipGateLine =
+                "HG-1: ownership check could not be satisfied legitimately (" +
+                moduleName + ": " + reason + ")";
+    }
+    // Never fake a positive result; the line is a report entry only.
+    std::fprintf(stderr, "%s\n", ownershipGateLine().c_str());
+}
+
+std::string ownershipGateLine() {
+    std::lock_guard<std::mutex> lock(g_ownershipGateMutex);
+    return g_ownershipGateLine;
 }
 
 BootReportSession::BootReportSession(const std::string& directory) {

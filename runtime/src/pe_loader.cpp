@@ -1,4 +1,5 @@
 #include "rottr/pe_loader.h"
+#include "rottr/boot_report.h"
 #include "rottr/x64_bridge.h"
 
 #include <algorithm>
@@ -1143,6 +1144,9 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
                          ? "optional hardware module unavailable: " + name
                          : "module not found: " + name;
         }
+        // S16: a missing ownership module is reported, never substituted.
+        if (isOwnershipCheckModule(key))
+            noteOwnershipGateUnavailable(key, "module unavailable");
         return nullptr;
     }
 
@@ -1172,6 +1176,8 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
                           : std::string(describePeLoadError(status)) + ": ") +
                      name;
         }
+        if (isOwnershipCheckModule(key))
+            noteOwnershipGateUnavailable(key, "module failed to load");
         return nullptr;
     }
     // S15: a DLL loaded after startup must appear in PEB->Ldr too.

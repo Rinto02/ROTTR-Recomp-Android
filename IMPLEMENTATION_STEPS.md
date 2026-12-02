@@ -101,6 +101,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `runtime/src/boot_report.cpp`, loader
 - **Do:** No `HG-1` line exists in the code. When `SteamAPI_Init` or EOS initialization fails, record `HG-1: ownership check could not be satisfied legitimately`. Do not bypass, emulate or patch anything.
 - **Done when:** Test of the report line; real DLL behaviour unchanged.
+- **Result:** `noteOwnershipGateUnavailable()` records one `HG-1: ownership check could not be satisfied legitimately (<dll>: <reason>)` line, prints it, and the boot report carries it in a new `ownership_gate` field. `loadModule` raises it when a Steam/EOS module (`steam_api*`, `steamclient*`, `eossdk*`, `eos_*`) is missing or fails to load. Nothing emulates or bypasses the check.
 
 ### S17. Report optional hardware as absent
 - **Where:** loader and host modules
