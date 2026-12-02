@@ -5,7 +5,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include <cstring>
+#include <thread>
+#include <algorithm>
+#include <unordered_set>
 #include "rottr/guest_mem.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_bridge.h"
@@ -223,6 +225,121 @@ int main() {
                 "HeapDestroy must release outstanding guest allocations"))
         return 1;
     rottr_guest_release(guestMemory);
+
+    // S49: 100,000 live small allocations from four threads through the real
+    // host bridge; the heap must carve them from arenas instead of spending a
+    // region (and a region-table slot) on every HeapAlloc.
+    {
+        constexpr int kStressThreads = 4;
+        constexpr int kStressPerThread = 25000;
+        constexpr size_t kStressBytes = 64ULL << 20U;
+        rottr_guest_mem* stressMemory = rottr_guest_reserve(kStressBytes);
+        if (!expect(stressMemory != nullptr,
+                    "S49 stress guest memory must reserve"))
+            return 1;
+        const uint64_t stressBase =
+                reinterpret_cast<uintptr_t>(rottr_guest_base(stressMemory));
+        rottr::X64GuestMemory stressGuest{
+                stressBase, static_cast<uint8_t*>(rottr_guest_base(stressMemory)),
+                kStressBytes, true, true, stressMemory};
+        const uint64_t stressHeap = host_HeapCreate(0, 0, 0, 0, 0, 0, 0, 0);
+        if (!expect(stressHeap != 0, "S49 stress heap must be created"))
+            return 1;
+        std::vector<void*> stacks(kStressThreads, nullptr);
+        for (int t = 0; t < kStressThreads; ++t) {
+            stacks[t] = rottr_guest_reserve_region(stressMemory, nullptr, 0x10000);
+            if (!expect(stacks[t] != nullptr,
+                        "S49 stress thread stack must reserve") ||
+                !expect(rottr_guest_commit_pages(
+                            stressMemory,
+                            reinterpret_cast<uintptr_t>(stacks[t]), 0x10000) == 0,
+                        "S49 stress thread stack must commit"))
+                return 1;
+        }
+        std::vector<std::vector<uint64_t>> blocks(kStressThreads);
+        std::vector<int> failed(kStressThreads, 0);
+        std::vector<std::thread> workers;
+        workers.reserve(kStressThreads);
+        for (int t = 0; t < kStressThreads; ++t) {
+            workers.emplace_back([&, t]() {
+                rottr_cpu cpu{};
+                rottr_cpu_reset(&cpu, stressBase,
+                                reinterpret_cast<uintptr_t>(stacks[t]) + 0x8000);
+                blocks[t].reserve(kStressPerThread);
+                for (int i = 0; i < kStressPerThread; ++i) {
+                    cpu.gpr[1] = stressHeap;
+                    cpu.gpr[2] = 0;
+                    cpu.gpr[8] = 64;
+                    uint64_t block = 0;
+                    if (!rottr::callHostProc(heapAllocProc, cpu, stressGuest,
+                                             block) ||
+                        block < stressBase ||
+                        block >= stressBase + kStressBytes) {
+                        failed[t] = 1;
+                        return;
+                    }
+                    std::memset(reinterpret_cast<void*>(block),
+                                static_cast<uint8_t>(t + 1), 64);
+                    blocks[t].push_back(block);
+                }
+            });
+        }
+        for (auto& worker : workers) worker.join();
+        size_t live = 0;
+        std::vector<uint64_t> allBlocks;
+        allBlocks.reserve(kStressThreads * kStressPerThread);
+        for (int t = 0; t < kStressThreads; ++t) {
+            if (!expect(failed[t] == 0,
+                        "S49 multi-thread HeapAlloc must keep returning blocks"))
+                return 1;
+            live += blocks[t].size();
+            allBlocks.insert(allBlocks.end(), blocks[t].begin(), blocks[t].end());
+            for (uint64_t block : blocks[t]) {
+                const uint8_t* bytes = reinterpret_cast<const uint8_t*>(block);
+                for (int i = 0; i < 64; ++i) {
+                    if (!expect(bytes[i] == static_cast<uint8_t>(t + 1),
+                                "S49 live small allocations must not overlap"))
+                        return 1;
+                }
+            }
+        }
+        if (!expect(live >= 100000,
+                    "S49 must hold at least 100,000 live small allocations"))
+            return 1;
+        std::sort(allBlocks.begin(), allBlocks.end());
+        if (!expect(std::adjacent_find(allBlocks.begin(), allBlocks.end()) ==
+                            allBlocks.end(),
+                    "S49 live allocations must have distinct addresses"))
+            return 1;
+        const std::unordered_set<uint64_t> oldBlocks(allBlocks.begin(),
+                                                     allBlocks.end());
+        for (int t = 0; t < kStressThreads; ++t) {
+            for (uint64_t block : blocks[t]) {
+                if (!expect(host_HeapFree(stressHeap, 0, block, 0, 0, 0, 0, 0) != 0,
+                            "S49 stress block must free"))
+                    return 1;
+            }
+        }
+        rottr_cpu reuseCpu{};
+        rottr_cpu_reset(&reuseCpu, stressBase,
+                        reinterpret_cast<uintptr_t>(stacks[0]) + 0x8000);
+        reuseCpu.gpr[1] = stressHeap;
+        reuseCpu.gpr[2] = 0;
+        reuseCpu.gpr[8] = 64;
+        uint64_t reused = 0;
+        if (!expect(rottr::callHostProc(heapAllocProc, reuseCpu, stressGuest,
+                                        reused) &&
+                            oldBlocks.count(reused) != 0,
+                    "S49 freed arena space must be reused by later HeapAlloc"))
+            return 1;
+        if (!expect(host_HeapFree(stressHeap, 0, reused, 0, 0, 0, 0, 0) != 0,
+                    "S49 reused block must free"))
+            return 1;
+        if (!expect(host_HeapDestroy(stressHeap, 0, 0, 0, 0, 0, 0, 0) != 0,
+                    "S49 stress heap must destroy"))
+            return 1;
+        rottr_guest_release(stressMemory);
+    }
 
     const int kMaxAllocs = 100000;
     const int kOps = 1000000;

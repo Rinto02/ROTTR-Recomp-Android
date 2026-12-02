@@ -433,7 +433,7 @@ add_test(NAME win32_handles COMMAND test_win32_handles)
 
 add_executable(test_win32_heap tests/test_win32_heap.cpp)
 target_link_libraries(test_win32_heap PRIVATE rottr_core)
-target_compile_options(test_win32_heap PRIVATE -Wall -Wextra -Werror)
+target_compile_options(test_win32_heap PRIVATE -Wall -Wextra -Werror -pthread)
 add_test(NAME win32_heap COMMAND test_win32_heap)
 
 add_executable(test_process_memory tests/test_process_memory.cpp)

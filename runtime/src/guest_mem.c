@@ -8,8 +8,9 @@
 
 #include "rottr/guest_mem.h"
 
-/* Maximum number of tracked sub-regions inside one reservation. */
-#define ROTTR_MAX_REGIONS 65536
+/* Initial tracked sub-region capacity. The table grows on demand and is kept
+ * sorted by base address so lookup is O(log n), not O(n). */
+#define ROTTR_INITIAL_REGIONS 64
 
 /* Internal permission bit for one-shot PAGE_GUARD pages. It is deliberately
  * outside the Windows PAGE_* bit space and never stored in a region's
@@ -23,8 +24,9 @@ struct rottr_guest_mem {
     uint8_t *state;             /* per 4 KB page: committed or not */
     uint8_t *prot;              /* per 4 KB page: permission bits */
     uint8_t *dirty;             /* per 4 KB page: GetWriteWatch dirty bit */
-    rottr_mem_region_info regions[ROTTR_MAX_REGIONS];
+    rottr_mem_region_info *regions;
     size_t region_count;
+    size_t region_capacity;
 };
 
 /* Hook implemented in win32_host.cpp; may be absent in some builds. */
@@ -291,6 +293,7 @@ void rottr_guest_release(rottr_guest_mem *mem)
     free(mem->state);
     free(mem->prot);
     free(mem->dirty);
+    free(mem->regions);
     free(mem);
 }
 
@@ -299,14 +302,93 @@ void *rottr_guest_base(rottr_guest_mem *mem)
     return mem == NULL ? NULL : mem->base;
 }
 
-/* Find the region whose range contains `addr`. Returns -1 when none. */
+/* First index whose base is not below `base`. */
+static size_t lower_bound_region(const rottr_guest_mem *mem, uintptr_t base)
+{
+    size_t lo = 0;
+    size_t hi = mem->region_count;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)mem->regions[mid].BaseAddress < base)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+/* Grow the sorted region table without imposing a fixed allocation cap. */
+static int ensure_region_capacity(rottr_guest_mem *mem, size_t needed)
+{
+    size_t capacity;
+    rottr_mem_region_info *grown;
+
+    if (needed <= mem->region_capacity) {
+        return 1;
+    }
+    capacity = mem->region_capacity != 0 ? mem->region_capacity
+                                         : ROTTR_INITIAL_REGIONS;
+    while (capacity < needed) {
+        if (capacity > (size_t)-1 / 2) {
+            return 0;
+        }
+        capacity *= 2;
+    }
+    if (capacity > (size_t)-1 / sizeof(*mem->regions)) {
+        return 0;
+    }
+    grown = realloc(mem->regions, capacity * sizeof(*mem->regions));
+    if (grown == NULL) {
+        return 0;
+    }
+    mem->regions = grown;
+    mem->region_capacity = capacity;
+    return 1;
+}
+
+static size_t insert_region(rottr_guest_mem *mem,
+                            const rottr_mem_region_info *region)
+{
+    const uintptr_t base = (uintptr_t)region->BaseAddress;
+    const size_t at = lower_bound_region(mem, base);
+    if (!ensure_region_capacity(mem, mem->region_count + 1)) {
+        return (size_t)-1;
+    }
+    if (at < mem->region_count) {
+        memmove(&mem->regions[at + 1], &mem->regions[at],
+                (mem->region_count - at) * sizeof(*mem->regions));
+    }
+    mem->regions[at] = *region;
+    mem->region_count++;
+    return at;
+}
+
+static void remove_region_at(rottr_guest_mem *mem, size_t at)
+{
+    if (at + 1 < mem->region_count) {
+        memmove(&mem->regions[at], &mem->regions[at + 1],
+                (mem->region_count - at - 1) * sizeof(*mem->regions));
+    }
+    mem->region_count--;
+}
+
+/* Find the sorted region whose range contains `addr`. Returns -1 when none. */
 static int find_region(const rottr_guest_mem *mem, uintptr_t addr)
 {
-    size_t i;
-    for (i = 0; i < mem->region_count; i++) {
-        uintptr_t base = (uintptr_t)mem->regions[i].BaseAddress;
-        if (addr >= base && addr < base + mem->regions[i].RegionSize) {
-            return (int)i;
+    size_t idx;
+    const size_t at = lower_bound_region(mem, addr);
+    if (at < mem->region_count &&
+        (uintptr_t)mem->regions[at].BaseAddress == addr) {
+        idx = at;
+    } else if (at == 0) {
+        return -1;
+    } else {
+        idx = at - 1;
+    }
+    {
+        const uintptr_t base = (uintptr_t)mem->regions[idx].BaseAddress;
+        if (addr - base < mem->regions[idx].RegionSize) {
+            return (int)idx;
         }
     }
     return -1;
@@ -333,10 +415,8 @@ static void * rottr_guest_reserve_region_unlocked(rottr_guest_mem *mem, void *ad
 {
     size_t alloc_size;
     uintptr_t region_base;
+    rottr_mem_region_info region;
 
-    if (mem->region_count >= ROTTR_MAX_REGIONS) {
-        return NULL;
-    }
     if (size == 0) {
         return NULL;
     }
@@ -350,39 +430,51 @@ static void * rottr_guest_reserve_region_unlocked(rottr_guest_mem *mem, void *ad
             (uintptr_t)addr < (uintptr_t)mem->base) {
             return NULL; /* unaligned base or before the reservation */
         }
-        /* region_base is an offset inside the reservation, not a host address. */
         region_base = (uintptr_t)addr - (uintptr_t)mem->base;
-    } else if (mem->region_count == 0) {
-        region_base = 0;
+        if (region_base > mem->size || alloc_size > mem->size - region_base) {
+            return NULL; /* integer overflow / out of range */
+        }
     } else {
-        uintptr_t last_end = (uintptr_t)mem->regions[mem->region_count - 1]
-                                 .BaseAddress -
-                             (uintptr_t)mem->base;
-        last_end += mem->regions[mem->region_count - 1].RegionSize;
-        region_base = align_up64k(last_end);
-    }
-    if (region_base > mem->size || alloc_size > mem->size - region_base) {
-        return NULL; /* integer overflow / out of range */
-    }
-    {
-        uintptr_t region_base_host = (uintptr_t)mem->base + region_base;
+        /* First fit over the sorted table, so released holes are reusable. */
+        uintptr_t candidate = 0;
         size_t i;
         for (i = 0; i < mem->region_count; i++) {
-            uintptr_t rb = (uintptr_t)mem->regions[i].BaseAddress;
-            if (regions_overlap(region_base_host, alloc_size, rb,
-                                mem->regions[i].RegionSize)) {
-                return NULL; /* overlap */
+            const uintptr_t rb =
+                    (uintptr_t)mem->regions[i].BaseAddress -
+                    (uintptr_t)mem->base;
+            if (candidate + alloc_size <= rb) {
+                break;
+            }
+            if (rb + mem->regions[i].RegionSize > candidate) {
+                candidate = rb + mem->regions[i].RegionSize;
+                candidate = align_up64k(candidate);
             }
         }
+        region_base = candidate;
+        if (region_base > mem->size || alloc_size > mem->size - region_base) {
+            return NULL;
+        }
     }
-
-    mem->regions[mem->region_count].BaseAddress = (void *)((uintptr_t)mem->base + region_base);
-    mem->regions[mem->region_count].AllocationBase = (void *)((uintptr_t)mem->base + region_base);
-    mem->regions[mem->region_count].AllocationProt = ROTTR_MEM_NONE;
-    mem->regions[mem->region_count].RegionSize = alloc_size;
-    mem->regions[mem->region_count].State = ROTTR_REGION_RESERVED;
-    mem->regions[mem->region_count].Protect = ROTTR_MEM_NONE;
-    mem->region_count++;
+    {
+        const uintptr_t host_base = (uintptr_t)mem->base + region_base;
+        const size_t at = lower_bound_region(mem, host_base);
+        if ((at > 0 &&
+             host_base < (uintptr_t)mem->regions[at - 1].BaseAddress +
+                                mem->regions[at - 1].RegionSize) ||
+            (at < mem->region_count &&
+             (uintptr_t)mem->regions[at].BaseAddress < host_base + alloc_size)) {
+            return NULL; /* overlap */
+        }
+        region.BaseAddress = (void *)host_base;
+        region.AllocationBase = (void *)host_base;
+        region.AllocationProt = ROTTR_MEM_NONE;
+        region.RegionSize = alloc_size;
+        region.State = ROTTR_REGION_RESERVED;
+        region.Protect = ROTTR_MEM_NONE;
+        if (insert_region(mem, &region) == (size_t)-1) {
+            return NULL;
+        }
+    }
     return (void *)((uintptr_t)mem->base + region_base);
 }
 
@@ -424,10 +516,7 @@ static int rottr_guest_release_region_unlocked(rottr_guest_mem *mem, void *addr,
         apply_mprotect(mem, first, last, ROTTR_MEM_NONE);
     }
 
-    mem->region_count--;
-    for (i = (size_t)idx; i < mem->region_count; i++) {
-        mem->regions[i] = mem->regions[i + 1];
-    }
+    remove_region_at(mem, (size_t)idx);
     return 0;
 }
 
@@ -830,6 +919,7 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
     uint32_t prot;
     size_t alloc_size;
     uintptr_t region_base;
+    size_t region_index;
     void *p;
 
     rottr_SetLastError(ROTTR_ERROR_SUCCESS);
@@ -1014,17 +1104,20 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
             }
         }
     }
-    if (mem->region_count >= ROTTR_MAX_REGIONS) {
-        rottr_SetLastError(ROTTR_ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
+    {
+        rottr_mem_region_info region;
+        region.BaseAddress = (void *)region_base;
+        region.AllocationBase = (void *)region_base;
+        region.AllocationProt = prot;
+        region.RegionSize = alloc_size;
+        region.State = ROTTR_REGION_RESERVED;
+        region.Protect = ROTTR_MEM_NONE;
+        region_index = insert_region(mem, &region);
+        if (region_index == (size_t)-1) {
+            rottr_SetLastError(ROTTR_ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
     }
-    mem->regions[mem->region_count].BaseAddress = (void *)region_base;
-    mem->regions[mem->region_count].AllocationBase = (void *)region_base;
-    mem->regions[mem->region_count].AllocationProt = prot;
-    mem->regions[mem->region_count].RegionSize = alloc_size;
-    mem->regions[mem->region_count].State = ROTTR_REGION_RESERVED;
-    mem->regions[mem->region_count].Protect = ROTTR_MEM_NONE;
-    mem->region_count++;
 
     if (commit) {
         uintptr_t off = region_base - (uintptr_t)mem->base;
@@ -1043,8 +1136,8 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
             memset((void *)host, 0, alloc_size);
         }
         apply_mprotect(mem, first, last, prot);
-        mem->regions[mem->region_count - 1].State = ROTTR_REGION_COMMITTED;
-        mem->regions[mem->region_count - 1].Protect = (uint8_t)prot;
+        mem->regions[region_index].State = ROTTR_REGION_COMMITTED;
+        mem->regions[region_index].Protect = (uint8_t)prot;
     }
 
     p = (void *)region_base;
@@ -1112,13 +1205,7 @@ static int rottr_VirtualFree_unlocked(void *addr, size_t size, uint32_t flFreeTy
             }
             apply_mprotect(mem, first, last, ROTTR_MEM_NONE);
         }
-        mem->region_count--;
-        {
-            size_t i;
-            for (i = (size_t)idx; i < mem->region_count; i++) {
-                mem->regions[i] = mem->regions[i + 1];
-            }
-        }
+        remove_region_at(mem, (size_t)idx);
         rottr_SetLastError(ROTTR_ERROR_SUCCESS);
         return 1;
     }
@@ -1174,14 +1261,9 @@ static int rottr_VirtualProtect_unlocked(void *addr, size_t size, uint32_t flNew
         *lpflOldProt = map_prot_out(old);
     }
     {
-        size_t i;
-        for (i = 0; i < mem->region_count; i++) {
-            uintptr_t rb = (uintptr_t)mem->regions[i].BaseAddress;
-            if ((uintptr_t)addr >= rb &&
-                (uintptr_t)addr < rb + mem->regions[i].RegionSize) {
-                mem->regions[i].Protect = (uint8_t)prot;
-                break;
-            }
+        const int idx = find_region(mem, (uintptr_t)addr);
+        if (idx >= 0) {
+            mem->regions[idx].Protect = (uint8_t)prot;
         }
     }
     rottr_SetLastError(ROTTR_ERROR_SUCCESS);

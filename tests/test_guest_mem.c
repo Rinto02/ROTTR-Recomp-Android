@@ -171,6 +171,50 @@ int main(void)
                    rottr_guest_query_region(mem, (uintptr_t)ra, &info) == 0);
     }
 
+    /* ---- S49: the region table is not capped at 65,536 entries ---- */
+    printf("S49: region table grows past 65,536 entries\n");
+    {
+        const size_t count = 66000;
+        const size_t gap = 65536;
+        rottr_guest_mem *many = rottr_guest_reserve(count * gap);
+        check_fail("S49 large sparse reservation", many != NULL);
+        if (many != NULL) {
+            const uintptr_t manyBase = (uintptr_t)rottr_guest_base(many);
+            int allReserved = 1;
+            size_t i;
+            for (i = 0; i < count; i++) {
+                if (rottr_guest_reserve_region(
+                            many, (void *)(manyBase + i * gap), 1) == NULL) {
+                    allReserved = 0;
+                    break;
+                }
+            }
+            check_fail("S49 reserve 66,000 regions", allReserved);
+            {
+                rottr_mem_region_info info;
+                check_fail("S49 query first region",
+                           rottr_guest_query_region(many, manyBase, &info) == 1 &&
+                           info.State == ROTTR_REGION_RESERVED);
+                check_fail("S49 query middle region",
+                           rottr_guest_query_region(
+                                   many, manyBase + (count / 2) * gap,
+                                   &info) == 1);
+                check_fail("S49 query last region",
+                           rottr_guest_query_region(
+                                   many, manyBase + (count - 1) * gap,
+                                   &info) == 1);
+            }
+            for (i = count; i > 0; i--) {
+                if (rottr_guest_release_region(
+                            many, (void *)(manyBase + (i - 1) * gap), 0) != 0) {
+                    check_fail("S49 release all regions", 0);
+                    break;
+                }
+            }
+            rottr_guest_release(many);
+        }
+    }
+
     /* ---- Step 8: VirtualAlloc/Free/Protect/Query wrappers ---- */
     printf("step 8: Windows API wrappers\n");
     {
