@@ -5,6 +5,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <fstream>
+#include <vector>
+#include <cstdint>
 
 namespace rottr {
 namespace {
@@ -57,7 +61,7 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
 
     // S38: Load pipeline cache from disk if available
     std::string cachePath = "/data/data/com.rottr.recomp/files/dxvk-pipeline-cache.bin";
-    FILE* cacheFile = std::fopen(cachePath.c_str(), "rb");
+    FILE* cacheFile = std::fopen("/data/data/com.rottr.recomp/files/dxvk-pipeline-cache.bin", "rb");
     std::vector<uint8_t> cacheBlob;
     if (cacheFile) {
         std::fseek(cacheFile, 0, SEEK_END);
@@ -69,37 +73,50 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
         }
         std::fclose(cacheFile);
     }
+    pipelineCacheBlob_ = std::move(cacheBlob);
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "ROTTR-Recomp";
     app.apiVersion = VK_API_VERSION_1_1;
     const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension};
-    VkInstanceCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    info.pApplicationInfo = &app;
-    info.enabledExtensionCount = 2;
-    info.ppEnabledExtensionNames = extensions;
+    VkInstanceCreateInfo instanceInfo{};
+    instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instanceInfo.pApplicationInfo = &app;
+    instanceInfo.enabledExtensionCount = 2;
+    instanceInfo.ppEnabledExtensionNames = extensions;
     logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
          extensions[0], extensions[1], width, height);
 
     // S38: Create pipeline cache if we have cached data
     VkPipelineCacheCreateInfo cacheInfo{};
     cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    if (!cacheBlob.empty()) {
-        cacheInfo.initialDataSize = cacheBlob.size();
-        cacheInfo.pInitialData = cacheBlob.data();
+    if (!pipelineCacheBlob_.empty()) {
+        VkPipelineCacheCreateInfo cacheInfo{};
+        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        cacheInfo.initialDataSize = pipelineCacheBlob_.size();
+        cacheInfo.pInitialData = pipelineCacheBlob_.data();
+        VkPipelineCache tempCache = VK_NULL_HANDLE;
+        if (vkCreatePipelineCache(physical_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
+            // Store for device creation
+            pipelineCacheBlob_ = std::move(pipelineCacheBlob_); // Keep the blob for device creation
+        }
     }
 
-    VkInstanceCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    info.pApplicationInfo = &app;
-    info.enabledExtensionCount = 2;
-    info.ppEnabledExtensionNames = extensions;
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = "ROTTR-Recomp";
+    app.apiVersion = VK_API_VERSION_1_1;
+    const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension};
+    VkInstanceCreateInfo instanceInfo{};
+    instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instanceInfo.pApplicationInfo = &app;
+    instanceInfo.enabledExtensionCount = 2;
+    instanceInfo.ppEnabledExtensionNames = extensions;
     logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
          extensions[0], extensions[1], width, height);
 
-    const bool ok = check(vkCreateInstance(&info, nullptr, &instance_), "vkCreateInstance") &&
+    const bool ok = check(vkCreateInstance(&instanceInfo, nullptr, &instance_), "vkCreateInstance") &&
                     check(createSurface(instance_, &surface_), "create surface") &&
                     pickDevice() && createDevice() && createSwapchain();
     if (!ok) destroy();
@@ -181,12 +198,13 @@ bool VulkanRenderer::createDevice() {
     // S38: Use pipeline cache if available
     VkPipelineCacheCreateInfo cacheInfo{};
     cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     if (!pipelineCacheBlob_.empty()) {
+        VkPipelineCacheCreateInfo cacheInfo{};
+        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
         cacheInfo.initialDataSize = pipelineCacheBlob_.size();
         cacheInfo.pInitialData = pipelineCacheBlob_.data();
         VkPipelineCache tempCache = VK_NULL_HANDLE;
-        if (vkCreatePipelineCache(physical_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
+        if (vkCreatePipelineCache(device_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
             info.pPipelineCache = tempCache;
         }
     }
@@ -404,6 +422,21 @@ void VulkanRenderer::destroySwapchain() {
     if (swapchain_ != VK_NULL_HANDLE) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     renderPass_ = VK_NULL_HANDLE;
     swapchain_ = VK_NULL_HANDLE;
+}
+
+void VulkanRenderer::savePipelineCache() {
+    if (device_ != VK_NULL_HANDLE && pipelineCacheBlob_.empty()) {
+        // TODO: Save pipeline cache to disk
+        // VkPipelineCacheCreateInfo info{};
+        // info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        // size_t sz = 0;
+        // if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, nullptr) == VK_SUCCESS && sz > 0) {
+        //     std::vector<uint8_t> blob(sz);
+        //     vkGetPipelineCacheData(device_, pipelineCache_, &sz, blob.data());
+        //     std::ofstream cacheFile(cachePath, std::ios::binary);
+        //     cacheFile.write(reinterpret_cast<char*>(blob.data()), blob.size());
+        // }
+    }
 }
 
 bool VulkanRenderer::recreateSwapchain() {
