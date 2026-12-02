@@ -317,6 +317,11 @@ target_link_libraries(test_x64_interpreter PRIVATE rottr_core)
 target_compile_options(test_x64_interpreter PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_interpreter COMMAND test_x64_interpreter)
 
+add_executable(test_s20_thread_context tests/test_s20_thread_context.cpp)
+target_link_libraries(test_s20_thread_context PRIVATE rottr_core)
+target_compile_options(test_s20_thread_context PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s20_thread_context COMMAND test_s20_thread_context)
+
 add_executable(test_s15_peb_teb tests/test_s15_peb_teb.cpp)
 target_link_libraries(test_s15_peb_teb PRIVATE rottr_core)
 target_compile_options(test_s15_peb_teb PRIVATE -Wall -Wextra -Werror)

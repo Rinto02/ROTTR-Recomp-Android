@@ -124,6 +124,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `x64_bridge.cpp`, `x64_runtime.cpp`, `win32_host.cpp`
 - **Do:** Missing: `GetThreadContext`, `SetThreadContext`. Needs a registry of per-thread CPU states, read only while the target is stopped at a safe point.
 - **Done when:** Suspend, read, change and resume test.
+- **Result:** Both calls were `UNIMPL` stubs. Every created thread now publishes its register file (`g_threadStates`) and registers a safepoint for its whole run, so `SuspendThread` really parks it; `GetThreadContext`/`SetThreadContext` read and write the Windows x64 CONTEXT (segments, EFlags, Rax-R15, Rip, XMM0-15) only while the thread is parked, and refuse a running or unknown handle with `ERROR_INVALID_PARAMETER`. Safepoint registration became reference counted so a nested host call no longer unregisters the thread. `tests/test_s20_thread_context.cpp` suspends a looping guest thread, reads it, writes a new Rax/Rip, resumes and checks the thread exits from the redirected Rip.
 
 ### S21. Add topology and fiber functions
 - **Where:** `win32_host.cpp`, `win32_system.cpp`

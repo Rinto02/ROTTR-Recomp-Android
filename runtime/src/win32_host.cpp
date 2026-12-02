@@ -993,6 +993,35 @@ void recordThreadExitCode(uint64_t threadHandle, uint32_t exitCode) {
     g_threadExitCodes[threadHandle] = exitCode;
 }
 
+// S20: the persistent register file of each created guest thread, so
+// GetThreadContext/SetThreadContext can read and change it while the thread is
+// parked at a safe point. Shared ownership keeps the state alive if the thread
+// exits while a reader still holds it.
+struct GuestThreadState {
+    rottr_cpu cpu{};
+};
+std::mutex g_threadStatesMutex;
+std::map<uint64_t, std::shared_ptr<GuestThreadState>> g_threadStates;
+
+void publishGuestThreadState(uint64_t threadHandle,
+                             std::shared_ptr<GuestThreadState> state) {
+    if (threadHandle == 0 || !state) return;
+    std::lock_guard<std::mutex> lock(g_threadStatesMutex);
+    g_threadStates[threadHandle] = std::move(state);
+}
+
+void unpublishGuestThreadState(uint64_t threadHandle) {
+    if (threadHandle == 0) return;
+    std::lock_guard<std::mutex> lock(g_threadStatesMutex);
+    g_threadStates.erase(threadHandle);
+}
+
+std::shared_ptr<GuestThreadState> findGuestThreadState(uint64_t threadHandle) {
+    std::lock_guard<std::mutex> lock(g_threadStatesMutex);
+    auto it = g_threadStates.find(threadHandle);
+    return it == g_threadStates.end() ? nullptr : it->second;
+}
+
 namespace {
 X64GuestMemory makeGuestMemoryView() {
     X64GuestMemory view;
@@ -1024,7 +1053,10 @@ static void* threadTrampoline(void* arg) {
         g_threadIdPublished.notify_all();
     }
 
-    rottr_cpu cpu{};
+    // S20: heap-allocated register file so another thread can read it.
+    auto threadState = std::make_shared<GuestThreadState>();
+    rottr_cpu& cpu = threadState->cpu;
+    publishGuestThreadState(threadHandle, threadState);
     const X64GuestMemory guest = makeGuestMemoryView();
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     rottr_guest_mem* mem = rottr_guest_default_mem();
@@ -1082,6 +1114,10 @@ static void* threadTrampoline(void* arg) {
     cpu.gsBase = tebAddress;
     cpu.gpr[1] = param;  // RCX = lpParameter
 
+    // S20: this thread executes guest code for its whole lifetime, so it must
+    // be reachable by SuspendThread/GetThreadContext even before its first host
+    // call. Registration is reference counted and nested scopes are safe.
+    registerGuestThreadSafepoint();
     if (registry != nullptr)
         registry->runThreadCallbacks(cpu, guest, 2U);  // DLL_THREAD_ATTACH
 
@@ -1092,6 +1128,7 @@ static void* threadTrampoline(void* arg) {
         returned = run.reason == X64StopReason::Returned;
         if (returned) returnValue = static_cast<uint32_t>(cpu.gpr[0]);
     }
+    unregisterGuestThreadSafepoint();
 
     if (registry != nullptr) {
         if (!isExitRequested() && !x64ExecutionStopRequested())
@@ -1109,6 +1146,7 @@ static void* threadTrampoline(void* arg) {
     recordThreadExitCode(threadHandle,
                          isExitRequested() ? getExitCode()
                                            : (returned ? returnValue : 0));
+    unpublishGuestThreadState(threadHandle);
     return nullptr;
 }
 // ---- Thread-local last error ----
@@ -7472,6 +7510,164 @@ extern "C" uint64_t host_ResumeThread(uint64_t handle, uint64_t, uint64_t,
     return 1;
 }
 
+// ---- S20: GetThreadContext / SetThreadContext ----
+namespace {
+// CONTEXT (x64) offsets, winnt.h layout.
+constexpr uint64_t kContextFlags = 0x30;
+constexpr uint64_t kContextMxCsr = 0x34;
+constexpr uint64_t kContextSegCs = 0x38;
+constexpr uint64_t kContextSegDs = 0x3a;
+constexpr uint64_t kContextSegEs = 0x3c;
+constexpr uint64_t kContextSegFs = 0x3e;
+constexpr uint64_t kContextSegGs = 0x40;
+constexpr uint64_t kContextSegSs = 0x42;
+constexpr uint64_t kContextEFlags = 0x44;
+constexpr uint64_t kContextRax = 0x78;   // Rax..R15, one slot each
+constexpr uint64_t kContextRip = 0xf8;
+constexpr uint64_t kContextXmm0 = 0x1a0;  // inside FltSave
+constexpr uint32_t kContextAmd64 = 0x00100000U;
+constexpr uint32_t kContextControl = 0x00000001U;
+constexpr uint32_t kContextInteger = 0x00000002U;
+constexpr uint32_t kContextSegments = 0x00000004U;
+constexpr uint32_t kContextFloatingPoint = 0x00000008U;
+
+struct ResolvedThreadContext {
+    rottr_cpu* cpu = nullptr;
+    std::shared_ptr<GuestThreadState> state;
+    uint64_t token = 0;
+    bool current = false;
+};
+
+// Finds the register file for a thread handle and, for another thread, insists
+// that it is parked at a safe point before its registers are touched.
+bool resolveThreadContext(uint64_t handle, ResolvedThreadContext& out) {
+    const bool current =
+            handle == static_cast<uint64_t>(-2) || handle == g_currentThreadHandle;
+    if (current) {
+        out.current = true;
+        out.cpu = activeGuestCpu();
+        if (out.cpu != nullptr) return true;
+        // A host thread without a guest context still has a TEB-based context
+        // when it was created by CreateThread.
+        const uint64_t ownHandle = g_currentThreadHandle;
+        out.state = findGuestThreadState(ownHandle);
+        if (out.state) {
+            out.cpu = &out.state->cpu;
+            return true;
+        }
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_threadsMutex);
+        auto it = g_threads.find(handle);
+        if (it == g_threads.end()) return false;
+        out.token = static_cast<uint64_t>(it->second);
+    }
+    out.state = findGuestThreadState(handle);
+    if (!out.state) return false;
+    // Reading a running thread's register file would race with the executor.
+    if (!guestThreadIsParked(out.token)) return false;
+    out.cpu = &out.state->cpu;
+    return true;
+}
+}  // namespace
+
+extern "C" uint64_t host_GetThreadContext(uint64_t handle, uint64_t contextPtr,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    if (contextPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    ResolvedThreadContext target;
+    if (!resolveThreadContext(handle, target) || target.cpu == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint32_t flags = 0;
+    rottr_guest_read(mem, contextPtr + kContextFlags, &flags, sizeof(flags));
+    if (flags == 0) {
+        flags = kContextAmd64 | kContextControl | kContextInteger |
+                kContextSegments | kContextFloatingPoint;
+        rottr_guest_write(mem, contextPtr + kContextFlags, &flags, sizeof(flags));
+    }
+    const rottr_cpu& cpu = *target.cpu;
+    struct SegmentValue {
+        uint64_t offset;
+        uint16_t value;
+    };
+    const SegmentValue segments[] = {
+            {kContextSegCs, 0x33}, {kContextSegDs, 0x2b}, {kContextSegEs, 0x2b},
+            {kContextSegFs, 0x53}, {kContextSegGs, 0x2b}, {kContextSegSs, 0x2b}};
+    for (const SegmentValue& segment : segments)
+        rottr_guest_write(mem, contextPtr + segment.offset, &segment.value,
+                          sizeof(segment.value));
+    const uint32_t eflags = static_cast<uint32_t>(cpu.rflags);
+    const uint32_t mxcsr = 0x1f80;
+    rottr_guest_write(mem, contextPtr + kContextEFlags, &eflags, sizeof(eflags));
+    rottr_guest_write(mem, contextPtr + kContextMxCsr, &mxcsr, sizeof(mxcsr));
+    for (size_t i = 0; i < 16; ++i)
+        rottr_guest_write(mem, contextPtr + kContextRax + i * 8U, &cpu.gpr[i],
+                          8);
+    rottr_guest_write(mem, contextPtr + kContextRip, &cpu.rip, 8);
+    for (size_t i = 0; i < 16; ++i)
+        rottr_guest_write(mem, contextPtr + kContextXmm0 + i * 16U, cpu.xmm[i],
+                          16);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_SetThreadContext(uint64_t handle, uint64_t contextPtr,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t) {
+    if (contextPtr == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    ResolvedThreadContext target;
+    if (!resolveThreadContext(handle, target) || target.cpu == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    rottr_guest_mem* mem = rottr_guest_default_mem();
+    if (mem == nullptr) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    rottr_cpu& cpu = *target.cpu;
+    uint32_t flags = 0;
+    rottr_guest_read(mem, contextPtr + kContextFlags, &flags, sizeof(flags));
+    const bool integer = flags == 0 || (flags & kContextInteger) != 0;
+    const bool control = flags == 0 || (flags & kContextControl) != 0;
+    const bool floatingPoint =
+            flags == 0 || (flags & kContextFloatingPoint) != 0;
+    if (integer) {
+        for (size_t i = 0; i < 16; ++i)
+            rottr_guest_read(mem, contextPtr + kContextRax + i * 8U,
+                             &cpu.gpr[i], 8);
+    }
+    if (control) {
+        uint32_t eflags = 0;
+        if (rottr_guest_read(mem, contextPtr + kContextEFlags, &eflags,
+                             sizeof(eflags)) == 0)
+            cpu.rflags = eflags;
+    }
+    if (floatingPoint) {
+        for (size_t i = 0; i < 16; ++i)
+            rottr_guest_read(mem, contextPtr + kContextXmm0 + i * 16U,
+                             cpu.xmm[i], 16);
+    }
+    // Rip is part of CONTEXT_CONTROL: a caller may redirect the thread.
+    if (control) rottr_guest_read(mem, contextPtr + kContextRip, &cpu.rip, 8);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
 extern "C" uint64_t host_UCRTBASE_Init(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // Simplified: return success
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
@@ -7883,18 +8079,7 @@ extern "C" uint64_t host_GetThreadPriority(uint64_t handle, uint64_t, uint64_t,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;  // THREAD_PRIORITY_NORMAL
 }
-extern "C" uint64_t host_GetThreadContext(uint64_t handle, uint64_t contextPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)handle; (void)contextPtr;
-    fprintf(stderr, "UNIMPL kernel32.dll!GetThreadContext\n");
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
-}
-extern "C" uint64_t host_SetThreadContext(uint64_t handle, uint64_t contextPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)handle; (void)contextPtr;
-    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadContext\n");
-    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
-}
+
 
 // ---- Wide directory search (ucrtbase imports FindFirstFileExW) ----
 namespace {
@@ -10418,6 +10603,8 @@ void registerHostModules() {
         {"FlsSetValue", reinterpret_cast<uint64_t>(&host_FlsSetValue)},
         {"SuspendThread", reinterpret_cast<uint64_t>(&host_SuspendThread)},
         {"ResumeThread", reinterpret_cast<uint64_t>(&host_ResumeThread)},
+        {"GetThreadContext", reinterpret_cast<uint64_t>(&host_GetThreadContext)},
+        {"SetThreadContext", reinterpret_cast<uint64_t>(&host_SetThreadContext)},
         {"VirtualLock", reinterpret_cast<uint64_t>(&host_VirtualLock)},
         {"VirtualUnlock", reinterpret_cast<uint64_t>(&host_VirtualUnlock)},
         {"GetWriteWatch", reinterpret_cast<uint64_t>(&host_GetWriteWatch)},

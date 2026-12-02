@@ -36,11 +36,22 @@ uint64_t currentThreadToken() {
 
 }  // namespace
 
+namespace {
+// Registration is reference counted: a host call made by a guest thread opens
+// its own scope, and that nested scope must not unregister the thread while the
+// guest is still executing.
+thread_local int g_safepointDepth = 0;
+}  // namespace
+
 void registerGuestThreadSafepoint() {
-    if (g_thisSafepoint != nullptr) return;
+    if (g_thisSafepoint != nullptr) {
+        ++g_safepointDepth;
+        return;
+    }
     static thread_local SafepointThread self;
     g_thisSafepoint = &self;
     self.token = currentThreadToken();
+    g_safepointDepth = 1;
     std::lock_guard<std::mutex> lock(g_safepointMutex);
     g_safepointThreads.insert(&self);
 }
@@ -48,6 +59,7 @@ void registerGuestThreadSafepoint() {
 void unregisterGuestThreadSafepoint() {
     SafepointThread* self = g_thisSafepoint;
     if (self == nullptr) return;
+    if (--g_safepointDepth > 0) return;
     g_thisSafepoint = nullptr;
     std::lock_guard<std::mutex> lock(g_safepointMutex);
     g_safepointThreads.erase(self);
@@ -146,6 +158,12 @@ bool resumeGuestThread(uint64_t token) {
     }
     g_safepointCv.notify_all();
     return true;
+}
+
+bool guestThreadIsParked(uint64_t token) {
+    std::lock_guard<std::mutex> lock(g_safepointMutex);
+    SafepointThread* target = findSafepointByToken(token);
+    return target != nullptr && target->parked.load();
 }
 
 void setX64HeartbeatCallback(X64HeartbeatCallback callback) {

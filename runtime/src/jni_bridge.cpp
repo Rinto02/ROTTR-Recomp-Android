@@ -701,8 +701,12 @@ std::string attempt_guest_startup(GuestImageState& state,
         return "Guest process startup stopped: " + reportData.detail + "\n";
     }
 
+    // S20: the main guest thread is reachable by SuspendThread and
+    // GetThreadContext for its whole run, not only inside host calls.
+    rottr::registerGuestThreadSafepoint();
     const rottr::X64RunResult result =
             rottr::runX64Backend(cpu, guest, UINT64_MAX);
+    rottr::unregisterGuestThreadSafepoint();
     bool detachSucceeded = true;
     bool guestThreadsJoined = true;
     if (rottr::isExitRequested()) {

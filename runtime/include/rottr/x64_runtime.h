@@ -63,6 +63,10 @@ void guestThreadSafepoint();
 bool stopTheWorld(uint64_t timeoutMs);
 // Releases all parked guest threads.
 void startTheWorld();
+// True when the guest thread identified by `token` is parked at a safe point,
+// which is the only state in which its register file may be read from another
+// thread (S20).
+bool guestThreadIsParked(uint64_t token);
 
 // K3.4: per-thread suspend/resume. token is the host thread id (pthread_t
 // cast to uint64_t). A suspended thread parks at its next safe point and

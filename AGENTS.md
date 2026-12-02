@@ -53,7 +53,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 ### Phase C. Threads, synchronization and processes
 - [x] **S18** Add the missing synchronization functions (code done, phone pending)
 - [x] **S19** Add thread pools and timer queues (code done, phone pending)
-- [ ] **S20** Add cross-thread context
+- [x] **S20** Add cross-thread context (code done, phone pending)
 - [ ] **S21** Add topology and fiber functions
 - [ ] **S22** Add the missing pipe functions
 
