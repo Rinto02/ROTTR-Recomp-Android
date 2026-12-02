@@ -124,19 +124,23 @@ jobs:
           export ANDROID_SDK_ROOT=/opt/android-sdk
           export ANDROID_NDK_HOME=/opt/android-sdk/ndk/27.2.12479018
           set -o pipefail
+          # Maven Central intermittently rate-limits or drops connections from
+          # Actions runners. Retry only dependency-resolution failures; a real
+          # compile error fails the first attempt.
           for attempt in 1 2 3 4; do
             if ./gradlew assembleDebug -PVERSION_CODE=${{ github.run_number }} 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
-            if ! grep -qE 'status code 429|HTTP 429|Too Many Requests' /tmp/gradle-build.log; then
+            if ! grep -qE 'status code 429|HTTP 429|Too Many Requests|Could not (find|resolve|GET)|Could not download|Connection (reset|timed out)|Read timed out' /tmp/gradle-build.log; then
               exit 1
             fi
             if [ "$attempt" -eq 4 ]; then
-              echo "Gradle dependency resolution still rate-limited after $attempt attempts" >&2
+              echo "Gradle dependency resolution still failing after $attempt attempts" >&2
+              tail -n 40 /tmp/gradle-build.log >&2
               exit 1
             fi
             delay=$((attempt * 30))
-            echo "Maven returned HTTP 429; retrying Gradle build in ${delay}s (attempt $((attempt + 1))/4)"
+            echo "Gradle dependency resolution failed; retrying in ${delay}s (attempt $((attempt + 1))/4)"
             sleep "$delay"
           done
 

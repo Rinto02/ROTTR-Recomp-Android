@@ -604,7 +604,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     // S14: KUSER_SHARED_DATA, written at the documented Windows 10 x64
     // offsets and kept current by its own updater.
     {
-        std::vector<uint8_t> sharedData(kuser_shared::kPageSize, 0);
+        std::vector<uint8_t> sharedData(rottr::kuser_shared::kPageSize, 0);
         rottr::kuserSharedDataInit(sharedData.data(), sharedData.size());
         if (rottr_guest_write(state.memory.get(), kuserSharedDataAddress,
                               sharedData.data(), sharedData.size()) != 0) {
