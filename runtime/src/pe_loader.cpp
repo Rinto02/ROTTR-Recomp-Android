@@ -1327,7 +1327,8 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
                            loweredName == "msvcp140.dll";
     const bool tlsReady = staticTlsReady || crtModule ||
                           image->staticTlsSlotIndex_ != 0xffffffffU;
-    if (image->hasTls() && !tlsReady) {
+    const bool isOwnershipModule = isOwnershipCheckModule(entry->name);
+    if (!isOwnershipModule && image->hasTls() && !tlsReady) {
         entry->initializing = false;
         entry->failed = true;
         noteFailedModule(entry->name);
@@ -1339,12 +1340,11 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
     const bool dllMainOk = image->callDllMain(cpu, memory, 1U, result);
     const bool initialized = tlsOk && dllMainOk && result != 0;
 
-    const bool isOwnershipModule = isOwnershipCheckModule(entry->name);
     if (!initialized && isOwnershipModule) {
-        // Steam/EOS ownership gate: DllMain returned FALSE (no Steam client).
-        // Report HG-1 but allow boot to continue; game will call SteamAPI_Init
-        // and handle the failure gracefully.
-        noteOwnershipGateUnavailable(entry->name, "DllMain returned FALSE");
+        // Steam/EOS ownership gate: TLS callbacks or DllMain returned FALSE
+        // (no Steam client on Android). Report HG-1 but allow boot to continue.
+        const char* reason = tlsOk ? "DllMain returned FALSE" : "TLS callbacks failed";
+        noteOwnershipGateUnavailable(entry->name, reason);
         // Treat as initialized so boot proceeds.
     }
 
