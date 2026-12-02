@@ -400,6 +400,11 @@ target_link_libraries(test_s33_dxvk_load PRIVATE rottr_core)
 target_compile_options(test_s33_dxvk_load PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s33_dxvk_load COMMAND test_s33_dxvk_load)
 
+add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp)
+target_link_libraries(test_s36_swapchain PRIVATE rottr_core)
+target_compile_options(test_s36_swapchain PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s36_swapchain COMMAND test_s36_swapchain)
+
 add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
 target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
 target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
