@@ -22,34 +22,18 @@ android {
         applicationId "com.rottr.recomp"
         minSdk 31
         targetSdk 34
-        // The outer parentheses matter: without them Groovy calls versionCode() with only the
-        // first part and then applies .toString() to its null result ("Value is null").
         versionCode((project.findProperty('VERSION_CODE') ?: '1').toString().toInteger())
         versionName "1.0"
-
-        externalNativeBuild {
-            cmake {
-                cppFlags "-std=c++17 -Wall -Wextra -Werror"
-                arguments "-DANDROID_STL=c++_shared"
-            }
-        }
 
         ndk {
             abiFilters 'arm64-v8a'
         }
-        ndkVersion "27.2.12479018"
+        ndkVersion "29.0.14206865"
     }
 
     buildTypes {
         debug {
             debuggable true
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path "src/main/cpp/CMakeLists.txt"
-            version "3.22.1"
         }
     }
 
