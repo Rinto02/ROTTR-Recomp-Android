@@ -18,6 +18,13 @@ std::atomic<bool> g_executionStopRequested{false};
 std::mutex g_heartbeatMutex;
 X64HeartbeatCallback g_heartbeatCallback;
 
+// Last stop seen by runX64Backend. A failed DLL entry point only reports
+// "could not complete" today; this keeps the reason, RIP and fault address so
+// the boot report can name the instruction that stopped the guest.
+std::atomic<int> g_lastStopReason{-1};
+std::atomic<uint64_t> g_lastStopRip{0};
+std::atomic<uint64_t> g_lastStopFaultAddress{0};
+
 // ---- K3.3: safe points and stop-the-world ----
 struct SafepointThread {
     std::atomic<bool> parked{false};
@@ -212,12 +219,44 @@ X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
 #if defined(ROTTR_X64_EXEC)
     // Default Play path: Zydis-driven executor (step B2). Build with
     // -DROTTR_X64_EXEC=OFF to use the old interpreter/translator dispatch.
-    return runX64Exec(cpu, memory, instructionBudget);
+    X64RunResult result = runX64Exec(cpu, memory, instructionBudget);
 #elif defined(__aarch64__)
-    return arm64::runX64Translated(cpu, memory, instructionBudget);
+    X64RunResult result =
+            arm64::runX64Translated(cpu, memory, instructionBudget);
 #else
-    return runX64Interpreter(cpu, memory, instructionBudget);
+    X64RunResult result =
+            runX64Interpreter(cpu, memory, instructionBudget);
 #endif
+    g_lastStopReason.store(static_cast<int>(result.reason));
+    g_lastStopRip.store(cpu.rip);
+    g_lastStopFaultAddress.store(result.faultAddress);
+    return result;
+}
+
+const char* describeX64StopReason(X64StopReason reason) {
+    switch (reason) {
+        case X64StopReason::Halted: return "halted";
+        case X64StopReason::Returned: return "returned";
+        case X64StopReason::StopRequested: return "stop requested";
+        case X64StopReason::InstructionBudgetExceeded:
+            return "instruction budget exceeded";
+        case X64StopReason::InvalidMemory: return "invalid memory";
+        case X64StopReason::ReadOnlyMemory: return "read-only memory";
+        case X64StopReason::UnsupportedInstruction:
+            return "unsupported instruction";
+        case X64StopReason::InvalidCpuState: return "invalid CPU state";
+    }
+    return "unknown";
+}
+
+bool lastX64StopReason(X64StopReason& reason, uint64_t& rip,
+                       uint64_t& faultAddress) {
+    const int stored = g_lastStopReason.load();
+    if (stored < 0) return false;
+    reason = static_cast<X64StopReason>(stored);
+    rip = g_lastStopRip.load();
+    faultAddress = g_lastStopFaultAddress.load();
+    return true;
 }
 
 bool hasWindowsX64ExecutionBackend() {

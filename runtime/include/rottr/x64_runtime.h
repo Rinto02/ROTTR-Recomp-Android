@@ -42,6 +42,12 @@ X64RunResult runX64Interpreter(rottr_cpu& cpu, const X64GuestMemory& memory,
 // AArch64 and the reference interpreter elsewhere.
 X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
                            uint64_t instructionBudget);
+// Human-readable name of a stop reason for logs and boot reports.
+const char* describeX64StopReason(X64StopReason reason);
+// Reason, RIP and fault address of the most recent runX64Backend call. Returns
+// false before the backend has run. Used to explain a failed DLL entry point.
+bool lastX64StopReason(X64StopReason& reason, uint64_t& rip,
+                       uint64_t& faultAddress);
 using X64HeartbeatCallback =
         std::function<void(const rottr_cpu& cpu, uint64_t instructionsExecuted)>;
 void setX64HeartbeatCallback(X64HeartbeatCallback callback);

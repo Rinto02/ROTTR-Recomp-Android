@@ -1,6 +1,7 @@
 // Covers the executor that runX64Backend uses for the game (ROTTR_X64_EXEC).
 // The other x64 tests drive runX64Interpreter, the fallback backend, so without
 // this file a device-only gap in the play path stays invisible.
+#include "rottr/x64_bridge.h"
 #include "rottr/x64_exec.h"
 #include "rottr/x64_runtime.h"
 
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace {
 bool expect(bool condition, const char* message) {
@@ -119,6 +121,43 @@ int main() {
         if (!expect(result.reason == rottr::X64StopReason::UnsupportedInstruction &&
                     result.faultAddress == 0x1000,
                     "executor must report UD2 as an unsupported instruction"))
+            return 1;
+    }
+
+    // A failed DLL entry point only says "could not complete"; the backend now
+    // keeps the reason, RIP and fault address so the boot report can name it.
+    // The UD2 above left a stop request behind (an unhandled guest exception
+    // asks every guest thread to stop), so this run starts from a clear state.
+    {
+        memory.fill(0);
+        memory[0x40] = 0xf4;  // hlt
+        rottr_cpu_reset(&cpu, 0x1040, 0x1080);
+        rottr::resetExitRequest();
+        rottr::resetX64ExecutionStop();
+        const auto result = rottr::runX64Backend(cpu, guest, 4);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "backend must stop at HLT"))
+            return 1;
+        rottr::X64StopReason reason = rottr::X64StopReason::InvalidCpuState;
+        uint64_t rip = 0;
+        uint64_t fault = 0;
+        if (!expect(rottr::lastX64StopReason(reason, rip, fault),
+                    "backend must record its last stop"))
+            return 1;
+        if (!expect(reason == rottr::X64StopReason::Halted,
+                    "recorded stop reason must match the run"))
+            return 1;
+        // HLT advances RIP past itself before the stop is reported.
+        if (!expect(rip == 0x1041, "recorded RIP must match the run cursor"))
+            return 1;
+        if (!expect(std::string(rottr::describeX64StopReason(reason)) ==
+                            "halted",
+                    "stop reason must have a readable name"))
+            return 1;
+        if (!expect(std::string(rottr::describeX64StopReason(
+                            rottr::X64StopReason::UnsupportedInstruction)) ==
+                            "unsupported instruction",
+                    "unsupported instructions must be named"))
             return 1;
     }
 

@@ -48,6 +48,7 @@
 #define LOG_TAG "ROTTR-Vulkan"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 namespace {
 
@@ -354,19 +355,14 @@ void* allocate_guest_region(GuestImageState& state, size_t size) {
 }
 
 const char* stop_reason_name(rottr::X64StopReason reason) {
-    switch (reason) {
-        case rottr::X64StopReason::Halted: return "halted";
-        case rottr::X64StopReason::Returned: return "returned";
-        case rottr::X64StopReason::StopRequested: return "stop requested";
-        case rottr::X64StopReason::InstructionBudgetExceeded:
-            return "instruction budget exceeded";
-        case rottr::X64StopReason::InvalidMemory: return "invalid memory";
-        case rottr::X64StopReason::ReadOnlyMemory: return "read-only memory";
-        case rottr::X64StopReason::UnsupportedInstruction:
-            return "unsupported instruction";
-        case rottr::X64StopReason::InvalidCpuState: return "invalid CPU state";
-    }
-    return "unknown";
+    return rottr::describeX64StopReason(reason);
+}
+
+std::string hexU64(uint64_t value) {
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%llx",
+                  static_cast<unsigned long long>(value));
+    return buf;
 }
 
 std::string utf16_to_utf8(const std::u16string& value) {
@@ -697,6 +693,22 @@ std::string attempt_guest_startup(GuestImageState& state,
                 ? "A dependency TLS callback or DllMain could not complete."
                 : failedModule + ": dependency TLS callback or DllMain could "
                   "not complete.";
+        // Name why the guest stopped, not just that it did: the boot report
+        // carries the RIP, module RVA and opcode bytes, this adds the reason.
+        rottr::X64StopReason stopReason = rottr::X64StopReason::InvalidCpuState;
+        uint64_t stopRip = 0;
+        uint64_t stopFault = 0;
+        if (rottr::lastX64StopReason(stopReason, stopRip, stopFault)) {
+            reportData.detail += " Stop reason: ";
+            reportData.detail += rottr::describeX64StopReason(stopReason);
+            reportData.detail += ", RIP=0x" + hexU64(stopRip);
+            if (stopFault != 0)
+                reportData.detail += ", fault=0x" + hexU64(stopFault);
+            reportData.detail += ".";
+            if (stopReason == rottr::X64StopReason::UnsupportedInstruction)
+                LOGW("BOOT_FAIL unsupported instruction at 0x%llx",
+                     static_cast<unsigned long long>(stopRip));
+        }
         LOGE("BOOT_FAIL dll_entry_point_failed: %s", reportData.detail.c_str());
         rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
         return "Guest process startup stopped: " + reportData.detail + "\n";
