@@ -15,6 +15,19 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 6. Commit with `[skip ci]` unless you need an APK. Push normally and verify with `git ls-remote origin main`.
 7. Continue with the next step. If one is blocked, write the reason beside it and take the next step that doesn't depend on it.
 
+## Rules for this stage: write code, build and test in Termux, debug on the phone later
+Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, write real code for every unchecked step.
+1. **Don't stop between steps.** Finish a step, commit, push, take the next unchecked one. Stop only for a hard blocker (below) or when every step is done.
+2. **Real code only.** No placeholder, no empty function, no constant return that pretends to work, no TODO in place of logic. An API you can't implement properly returns its documented failure code and logs `UNIMPL dll!function`. A step that stays UNIMPL stays unchecked.
+3. **Test every step.** Add a test that fails before the change and passes after. Show the test name and its result. A test that cannot fail does not count. Never weaken a test.
+4. **Termux checks before every commit:** `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`. If a tool is missing, say which and what it blocks. Don't report a skipped test as passed.
+5. **No APK build and no GitHub Actions in this stage.** Write and host-test only. Mark graphics/audio/input/video work "(code done, phone pending)", never ticked, because only a phone log proves it.
+6. **Ticks:** tick only when the step's "done when" is met by a named test or a log. Otherwise leave it unticked with the evidence or the blocker beside it. Never tick "already present" without naming the code and test.
+7. **Report truthfully:** after each commit print the commit hash, files changed, tests run (names and results), and what is not proven. Separate written, host-tested, APK-built, phone-tested.
+8. **Hard blockers:** a step that needs a new dependency (FEXCore, S32), a license, a device log, or an owner decision: write the reason beside it and take the next step.
+9. **Commit style:** one step per commit, message `S##: what changed [skip ci]`, push without force, verify with `git ls-remote origin main`. Fetch and fast-forward first; another agent may push to the same repo.
+10. **Order:** S12, S16, S49, S50, S27 to S30, S34, S33, S35 to S38, S39 to S43, S44 to S46, S47 last. S48 needs the owner's phone log.
+
 ## Hard rules
 - Never commit or upload game files, and never write into the game folder.
 - Never bypass, fake or patch Steam, EOS, ownership or DRM checks; never patch the EXE or DLLs.
@@ -43,11 +56,11 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S11** Review handle creation with a null file name (code done, phone pending)
 
 ### Phase B. Files, saves and process startup
-- [x] **S12** Translate Windows paths and make saves persist (code done, phone pending)
+- [ ] **S12** Translate Windows paths and make saves persist (audit 2 Dec: saf_set_writer is never called; saves do not persist)
 - [x] **S13** Add the missing file functions (code done, phone pending)
 - [x] **S14** Complete shared-user data (code done, phone pending)
 - [x] **S15** Complete PEB and TEB fields (code done, phone pending)
-- [x] **S16** Report the Steam/EOS ownership gate (code done, phone pending)
+- [ ] **S16** Report the Steam/EOS ownership gate (audit 2 Dec: verify the later "continue past Steam/EOS" commits fake nothing; add HG-1 test)
 - [x] **S17** Report optional hardware as absent (code done, phone pending)
 
 ### Phase C. Threads, synchronization and processes
@@ -62,38 +75,38 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S24** DBGHELP and OLE (code done, phone pending)
 - [x] **S25** HID, MSACM32, IPHLPAPI, WINMM (code done, phone pending)
 - [x] **S26** WS2_32 (code done, phone pending)
-- [x] **S27** WinHTTP, WinINet, MSWSock (code done, phone pending)
+- [ ] **S27** WinHTTP, WinINet, MSWSock (audit 2 Dec: functions only log UNIMPL; implement or document by design)
 
 ### Phase E. CPU
-- [x] **S28** Finish x87 gaps (code done, phone pending)
-- [x] **S29** Audit AVX/VEX against CPUID (code done, phone pending)
-- [x] **S30** Handle any unsupported instruction from the device (code done, phone pending)
+- [ ] **S28** Finish x87 gaps (audit 2 Dec: no x87 test; write tests, fill gaps)
+- [ ] **S29** Audit AVX/VEX against CPUID (audit 2 Dec: no audit result recorded)
+- [ ] **S30** Handle any unsupported instruction from the device (audit 2 Dec: needs a device log naming an instruction)
 - [ ] **S31** Speed up the interpreter
 - [ ] **S32** FEXCore spike (ask the owner first) — CPU backend interface added; FEXCore download/build and ≥300 MIPS measurement pending (phone)
 
 ### Phase F. Graphics
-- [x] **S33** Prove DXVK loads and a device is created (code done, phone pending)
-- [x] **S34** Support guest COM callbacks (code done, phone pending)
-- [x] **S35** Verify D3D11/DXGI interface coverage (code done, phone pending)
-- [x] **S36** Present the first game frame (code done, phone pending)
-- [x] **S37** Connect the BC6H/BC7 fallback if the phone needs it (code done, phone pending)
-- [x] **S38** Verify the shader cache and add render scale (code done, phone pending)
+- [ ] **S33** Prove DXVK loads and a device is created (audit 2 Dec: only build packaging changed; add probe and report lines)
+- [ ] **S34** Support guest COM callbacks (audit 2 Dec: no test for host-to-guest COM call)
+- [ ] **S35** Verify D3D11/DXGI interface coverage (audit 2 Dec: no interface audit)
+- [ ] **S36** Present the first game frame (audit 2 Dec: no swap-chain, Present or resize work)
+- [ ] **S37** Connect the BC6H/BC7 fallback if the phone needs it (audit 2 Dec: rottr_bc_decode is never called)
+- [ ] **S38** Verify the shader cache and add render scale (audit 2 Dec: no render scale or cache check)
 
 ### Phase G. Audio, input and video
-- [x] **S39** Connect an audio output engine (code done, phone pending)
-- [x] **S40** Implement XAudio2 and DirectSound playback (code done, phone pending)
-- [x] **S41** Implement or fail `waveOut` correctly (code done, phone pending)
-- [x] **S42** Physical gamepad, keyboard and vibration (code done, phone pending)
-- [x] **S43** Verify intro video through the real Bink DLL (code done, phone pending)
+- [ ] **S39** Connect an audio output engine (audit 2 Dec: audio code unchanged)
+- [ ] **S40** Implement XAudio2 and DirectSound playback (audit 2 Dec: audio code unchanged)
+- [ ] **S41** Implement or fail `waveOut` correctly (audit 2 Dec: audio code unchanged)
+- [ ] **S42** Physical gamepad, keyboard and vibration (audit 2 Dec: input code unchanged)
+- [ ] **S43** Verify intro video through the real Bink DLL (audit 2 Dec: video code unchanged)
 
 ### Phase H. App, build and final audit
-- [x] **S44** Keep the game alive in the foreground (code done, phone pending)
-- [x] **S45** Analyze automatically when needed (code done, phone pending)
-- [x] **S46** Add a census coverage test (code done, phone pending)
-- [x] **S47** Final connection audit (code done, phone pending)
-- [x] **S48** Reach the main menu (code done, phone pending)
+- [ ] **S44** Keep the game alive in the foreground (audit 2 Dec: wake lock only; no pause/resume test)
+- [ ] **S45** Analyze automatically when needed (audit 2 Dec: manual ANALYZE button only)
+- [ ] **S46** Add a census coverage test (audit 2 Dec: census.cpp has no test)
+- [ ] **S47** Final connection audit (audit 2 Dec: do last)
+- [ ] **S48** Reach the main menu (audit 2 Dec: needs a boot report showing the main menu)
 
 ### Added from device logs
 Add new blockers here as `S49`, `S50`, and so on, and describe each in the steps file.
-- [x] **S49** Remove the 4096-allocation limit in guest memory (code done, phone pending)
-- [x] **S50** Cover the play-path executor in the tests
+- [ ] **S49** Remove the 4096-allocation limit in guest memory (audit 2 Dec: fixed 65,536 cap; add 100,000+ multi-thread allocation test through callHostProc)
+- [ ] **S50** Cover the play-path executor in the tests (audit 2 Dec: confirm real executor tests exist)
