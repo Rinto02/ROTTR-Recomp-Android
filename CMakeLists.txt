@@ -406,6 +406,11 @@ target_link_libraries(test_s35_d3d11_dxgi_coverage PRIVATE rottr_core)
 target_compile_options(test_s35_d3d11_dxgi_coverage PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s35_d3d11_dxgi_coverage COMMAND test_s35_d3d11_dxgi_coverage)
 
+add_executable(test_s46_census_coverage tests/test_s46_census_coverage.cpp)
+target_link_libraries(test_s46_census_coverage PRIVATE rottr_core)
+target_compile_options(test_s46_census_coverage PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s46_census_coverage COMMAND test_s46_census_coverage)
+
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
