@@ -73,6 +73,12 @@ private:
     std::atomic<int> stagesDone_{1};
     uint64_t presented_ = 0;
     std::atomic<bool> running_{true};
+    
+    // S38: Pipeline cache persistence
+    std::vector<uint8_t> pipelineCacheBlob_;
+    
+    // S38: Render scale setting
+    float renderScale_ = 1.0f;
 };
 
 }  // namespace rottr

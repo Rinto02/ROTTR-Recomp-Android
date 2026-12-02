@@ -725,6 +725,146 @@ extern "C" void xaudio2_mastering_voice_set_volume(void* voice, float volume, ui
     audio_set_volume(volume);
 }
 
+// --- DirectSound Stubs ---
+struct IDirectSound8 {
+    virtual ~IDirectSound8() = default;
+};
+
+struct IDirectSoundBuffer {
+    virtual ~IDirectSoundBuffer() = default;
+};
+
+struct IDirectSound3DListener {
+    virtual ~IDirectSound3DListener() = default;
+};
+
+extern "C" void* dsound_create(UINT32 flags, void** device) {
+    (void)flags; (void)device;
+    // Create DirectSound engine
+    if (!g_audio.initialized) {
+        audio_init(48000, AudioChannel::STEREO, AudioFormat::FLOAT);
+    }
+    return reinterpret_cast<void*>(&g_audio);
+}
+
+extern "C" void dsound_destroy(void* device) {
+    (void)device;
+    audio_shutdown();
+}
+
+extern "C" void* dsound_create_primary_buffer(void* device, void** buffer,
+                                            UINT32 channels, UINT32 sampleRate, UINT32 bitsPerSample) {
+    (void)device; (void)buffer; (void)channels; (void)sampleRate; (void)bitsPerSample;
+    return nullptr;
+}
+
+extern "C" void* dsound_create_secondary_buffer(void* device, void** buffer,
+                                                UINT32 bytes, const void* format, UINT32 flags) {
+    (void)device; (void)buffer; (void)bytes; (void)format; (void)flags;
+    return nullptr;
+}
+
+extern "C" UINT32 dsound_buffer_play(void* buffer, UINT32 offset, UINT32 bytes, UINT32 flags) {
+    (void)buffer; (void)offset; (void)bytes; (void)flags;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_stop(void* buffer) {
+    (void)buffer;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_volume(void* buffer, int32_t volume) {
+    (void)buffer; (void)volume;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_pan(void* buffer, int32_t pan) {
+    (void)buffer; (void)pan;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_frequency(void* buffer, UINT32 frequency) {
+    (void)buffer; (void)frequency;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_volume(void* buffer, int32_t* volume) {
+    (void)buffer; (void)volume;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_pan(void* buffer, int32_t* pan) {
+    (void)buffer; (void)pan;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_frequency(void* buffer, UINT32* frequency) {
+    (void)buffer; (void)frequency;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_status(void* buffer, UINT32* status) {
+    (void)buffer; (void)status;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_lock(void* buffer, UINT32 offset, UINT32 bytes,
+                                     void** audioPtr1, UINT32* audioBytes1,
+                                     void** audioPtr2, UINT32* audioBytes2, UINT32 flags) {
+    (void)buffer; (void)offset; (void)bytes; (void)audioPtr1; (void)audioBytes1;
+    (void)audioPtr2; (void)audioBytes2; (void)flags;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_unlock(void* buffer, void* audioPtr1, UINT32 audioBytes1,
+                                       void* audioPtr2, UINT32 audioBytes2) {
+    (void)buffer; (void)audioPtr1; (void)audioBytes1; (void)audioPtr2; (void)audioBytes2;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_caps(void* buffer, void* caps) {
+    (void)buffer; (void)caps;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_current_position(void* buffer, UINT32* play, UINT32* write) {
+    (void)buffer; (void)play; (void)write;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_get_format(void* buffer, void* format, UINT32 size, UINT32* written) {
+    (void)buffer; (void)format; (void)size; (void)written;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_format(void* buffer, const void* format, UINT32 size) {
+    (void)buffer; (void)format; (void)size;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_current_position(void* buffer, UINT32 position) {
+    (void)buffer; (void)position;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_format_ex(void* buffer, const void* format, UINT32 size) {
+    (void)buffer; (void)format; (void)size;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_set_notify_positions(void* buffer, UINT32 count, const void* notifies) {
+    (void)buffer; (void)count; (void)notifies;
+    return 0;
+}
+
+extern "C" UINT32 dsound_buffer_restore(void* buffer) {
+    (void)buffer;
+    return 0;
+}
+
 #if defined(__ANDROID__)
 #pragma GCC diagnostic pop
 #endif
+
+}  // namespace rottr

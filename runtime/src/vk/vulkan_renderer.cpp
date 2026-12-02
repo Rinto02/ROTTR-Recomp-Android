@@ -55,11 +55,42 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
     requested_ = {width, height};
     presented_ = 0;
 
+    // S38: Load pipeline cache from disk if available
+    std::string cachePath = "/data/data/com.rottr.recomp/files/dxvk-pipeline-cache.bin";
+    FILE* cacheFile = std::fopen(cachePath.c_str(), "rb");
+    std::vector<uint8_t> cacheBlob;
+    if (cacheFile) {
+        std::fseek(cacheFile, 0, SEEK_END);
+        long fileSize = std::ftell(cacheFile);
+        std::fseek(cacheFile, 0, SEEK_SET);
+        if (fileSize > 0) {
+            cacheBlob.resize(fileSize);
+            std::fread(cacheBlob.data(), 1, fileSize, cacheFile);
+        }
+        std::fclose(cacheFile);
+    }
+
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "ROTTR-Recomp";
     app.apiVersion = VK_API_VERSION_1_1;
     const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension};
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    info.pApplicationInfo = &app;
+    info.enabledExtensionCount = 2;
+    info.ppEnabledExtensionNames = extensions;
+    logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
+         extensions[0], extensions[1], width, height);
+
+    // S38: Create pipeline cache if we have cached data
+    VkPipelineCacheCreateInfo cacheInfo{};
+    cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    if (!cacheBlob.empty()) {
+        cacheInfo.initialDataSize = cacheBlob.size();
+        cacheInfo.pInitialData = cacheBlob.data();
+    }
+
     VkInstanceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
@@ -146,6 +177,20 @@ bool VulkanRenderer::createDevice() {
     info.pQueueCreateInfos = &queue;
     info.enabledExtensionCount = 1;
     info.ppEnabledExtensionNames = &swapchainExtension;
+    
+    // S38: Use pipeline cache if available
+    VkPipelineCacheCreateInfo cacheInfo{};
+    cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    if (!pipelineCacheBlob_.empty()) {
+        cacheInfo.initialDataSize = pipelineCacheBlob_.size();
+        cacheInfo.pInitialData = pipelineCacheBlob_.data();
+        VkPipelineCache tempCache = VK_NULL_HANDLE;
+        if (vkCreatePipelineCache(physical_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
+            info.pPipelineCache = tempCache;
+        }
+    }
+    
     if (!check(vkCreateDevice(physical_, &info, nullptr, &device_), "vkCreateDevice")) return false;
     vkGetDeviceQueue(device_, queueFamily_, 0, &queue_);
 
@@ -349,12 +394,12 @@ bool VulkanRenderer::createSwapchain() {
 }
 
 void VulkanRenderer::destroySwapchain() {
+    // S38: Save pipeline cache before destroying
+    savePipelineCache();
+    
     for (VkSemaphore s : renderDone_) vkDestroySemaphore(device_, s, nullptr);
     for (VkFramebuffer f : framebuffers_) vkDestroyFramebuffer(device_, f, nullptr);
     for (VkImageView v : views_) vkDestroyImageView(device_, v, nullptr);
-    renderDone_.clear();
-    framebuffers_.clear();
-    views_.clear();
     if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
     if (swapchain_ != VK_NULL_HANDLE) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     renderPass_ = VK_NULL_HANDLE;
