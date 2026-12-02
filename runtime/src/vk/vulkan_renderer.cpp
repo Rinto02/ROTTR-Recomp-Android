@@ -198,8 +198,6 @@ bool VulkanRenderer::createDevice() {
     info.ppEnabledExtensionNames = &swapchainExtension;
     
     // S38: Use pipeline cache if available
-    VkPipelineCacheCreateInfo cacheInfo{};
-    cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
     if (!pipelineCacheBlob_.empty()) {
         VkPipelineCacheCreateInfo cacheInfo{};
         cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
@@ -502,10 +500,6 @@ bool VulkanRenderer::drawFrame(float seconds) {
     if (device_ == VK_NULL_HANDLE) return false;
     if (swapchain_ == VK_NULL_HANDLE) return createSwapchain();
     
-    // S36: Handle pause/resume - if we're in a paused state, wait for resume
-    // The Android lifecycle manages this via onPause/onResume
-    // S36: Handle pause/resume - if we're in a paused state, wait for resume
-    // The Android lifecycle manages this via onPause/onResume
     // S36: Handle pause/resume - if we're in a paused state, wait for resume
     // The Android lifecycle manages this via onPause/onResume
     if (!g_running.load()) {
