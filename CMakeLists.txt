@@ -386,6 +386,11 @@ target_link_libraries(test_x64_exec PRIVATE rottr_core)
 target_compile_options(test_x64_exec PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_exec COMMAND test_x64_exec)
 
+add_executable(test_x87 tests/test_x87.cpp)
+target_link_libraries(test_x87 PRIVATE rottr_core)
+target_compile_options(test_x87 PRIVATE -Wall -Wextra -Werror)
+add_test(NAME x87 COMMAND test_x87)
+
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)

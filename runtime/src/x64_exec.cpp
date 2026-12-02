@@ -4379,6 +4379,7 @@ Executor::Flow Executor::execX87() {
             case ZYDIS_MNEMONIC_FCOMI: case ZYDIS_MNEMONIC_FUCOMI:
             case ZYDIS_MNEMONIC_FNSTCW: case ZYDIS_MNEMONIC_FNSTSW:
             case ZYDIS_MNEMONIC_FLDCW: case ZYDIS_MNEMONIC_FWAIT:
+            case ZYDIS_MNEMONIC_FNINIT: case ZYDIS_MNEMONIC_FNCLEX:
             case ZYDIS_MNEMONIC_FXSAVE: case ZYDIS_MNEMONIC_FXRSTOR:
             case ZYDIS_MNEMONIC_F2XM1: case ZYDIS_MNEMONIC_FYL2X:
             case ZYDIS_MNEMONIC_FPTAN: case ZYDIS_MNEMONIC_FPATAN:
@@ -4568,7 +4569,23 @@ Executor::Flow Executor::execX87() {
         else if (m == ZYDIS_MNEMONIC_FUCOMP) { pop(); }
         return Flow::Next;
     }
-    // B6.3 environment (FNSTCW/FNSTSW/FLDCW/FWAIT).
+    // B6.3 environment (FNINIT/FNCLEX/FNSTCW/FNSTSW/FLDCW/FWAIT).
+    if (m == ZYDIS_MNEMONIC_FNINIT) {
+        // FINIT/FNINIT: reset the x87 state to its power-on defaults.
+        cpu_.fcw = 0x037FU;   // round-to-nearest, all exceptions masked
+        cpu_.fsw = 0x0000U;   // TOP = 0, no condition codes, no exceptions
+        cpu_.ftw = 0xFFFFU;   // every physical register tagged empty
+        cpu_.fop = 0U;
+        cpu_.fip = 0U;
+        cpu_.fdp = 0U;
+        return Flow::Next;
+    }
+    if (m == ZYDIS_MNEMONIC_FNCLEX) {
+        // FNCLEX clears the exception flags and the busy/PE bits of FSW but
+        // leaves TOP, the condition codes and the stack contents untouched.
+        cpu_.fsw = static_cast<uint16_t>(cpu_.fsw & ~0x00FFU);
+        return Flow::Next;
+    }
     if (m == ZYDIS_MNEMONIC_FNSTCW || m == ZYDIS_MNEMONIC_FNSTSW) {
         Loc l;
         if (!locate(ops[0], l)) return Flow::Fail;
