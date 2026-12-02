@@ -440,6 +440,11 @@ target_link_libraries(test_s43_bink PRIVATE rottr_core)
 target_compile_options(test_s43_bink PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s43_bink COMMAND test_s43_bink)
 
+add_executable(test_s31_tlb tests/test_s31_tlb.cpp)
+target_link_libraries(test_s31_tlb PRIVATE rottr_core)
+target_compile_options(test_s31_tlb PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s31_tlb COMMAND test_s31_tlb)
+
 add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
 target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
 target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
