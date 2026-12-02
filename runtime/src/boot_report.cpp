@@ -581,6 +581,57 @@ void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames) {
     gVulkanInitialized.store(initialized, std::memory_order_relaxed);
 }
 
+void logBootReport(const char* message) {
+    if (gReportFd >= 0) {
+        std::string logLine = "DXVK_PROBE: ";
+        logLine += message;
+        logLine += "\n";
+        writeAll(gReportFd, logLine);
+    }
+}
+
+void logDxvkLoadStart() {
+    logBootReport("DXVK load probe: starting Vulkan renderer initialization");
+}
+
+void logDxvkRendererInitResult(bool success) {
+    if (success) {
+        logBootReport("DXVK load probe: Vulkan renderer init SUCCEEDED");
+    } else {
+        logBootReport("DXVK load probe: Vulkan renderer init FAILED");
+    }
+}
+
+void logDxvkSwapchainCreationStart() {
+    logBootReport("DXVK load probe: Vulkan swapchain creation started");
+}
+
+void logDxvkSwapchainCreationResult(bool success) {
+    if (success) {
+        logBootReport("DXVK load probe: Vulkan swapchain creation SUCCEEDED");
+    } else {
+        logBootReport("DXVK load probe: Vulkan swapchain creation FAILED");
+    }
+}
+
+void logDxvkDeviceCreationStart() {
+    logBootReport("DXVK load probe: D3D11 device creation started");
+}
+
+void logDxvkDeviceCreationResult(bool success, uint32_t hr) {
+    if (success) {
+        logBootReport("DXVK load probe: D3D11 device creation SUCCEEDED (hr=0x" + 
+                       std::to_string(hr) + ")");
+    } else {
+        logBootReport("DXVK load probe: D3D11 device creation FAILED (hr=0x" + 
+                       std::to_string(hr) + ")");
+    }
+}
+
+void logDxvkProbeComplete() {
+    logBootReport("DXVK load probe: completed");
+}
+
 // ---- S16: ownership gate ----
 namespace {
 std::mutex g_ownershipGateMutex;

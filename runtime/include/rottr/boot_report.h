@@ -52,6 +52,19 @@ void captureBootReportGuestState(BootReportData& report,
                                  const PeModuleRegistry& modules);
 void updateBootReportInstructionCount(uint64_t executed);
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
+void logBootReport(const char* message);
+
+namespace rottr {
+// S33: DXVK load probe functions
+void logDxvkLoadStart();
+void logDxvkRendererInitResult(bool success);
+void logDxvkSwapchainCreationStart();
+void logDxvkSwapchainCreationResult(bool success);
+void logDxvkDeviceCreationStart();
+void logDxvkDeviceCreationResult(bool success, uint32_t hr);
+void logDxvkProbeComplete();
+
+}  // namespace rottr
 
 class BootReportSession {
 public:

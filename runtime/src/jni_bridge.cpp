@@ -251,14 +251,17 @@ bool start_rendering(ANativeWindow* window) {
         info.window = window;
         return vkCreateAndroidSurfaceKHR(instance, &info, nullptr, surface);
     };
-    LOGI("Initializing Vulkan instance, Android surface, device and swapchain");
+    rottr::logDxvkLoadStart();
     if (!renderer->init(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, createSurface,
                         static_cast<uint32_t>(bufferWidth),
                         static_cast<uint32_t>(bufferHeight))) {
         LOGE("Vulkan renderer initialization failed");
+        rottr::logDxvkRendererInitResult(false);
         stop_rendering();
         return false;
     }
+    rottr::logDxvkRendererInitResult(true);
+    rottr::logDxvkSwapchainCreationStart();
     renderer->setStagesDone(g_stagesDone);
     g_renderer = std::move(renderer);
     g_reportedFrames.store(0);
@@ -267,6 +270,7 @@ bool start_rendering(ANativeWindow* window) {
     g_running.store(true);
     g_thread = std::thread(render_loop, g_renderer.get());
     LOGI("Vulkan renderer initialized successfully");
+    rottr::logDxvkProbeComplete();
     return true;
 }
 

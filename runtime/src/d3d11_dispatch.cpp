@@ -113,6 +113,7 @@ uint64_t rottr_d3d11_create_device(uint64_t out) {
     void* hostDevice = nullptr;
     void* hostContext = nullptr;
     uint32_t hostFeatureLevel = 0;
+    rottr::logDxvkDeviceCreationStart();
     const int32_t hr = D3D11CreateDevice(
         hostAdapter, static_cast<uint32_t>(cpu->gpr[2]),
         reinterpret_cast<void*>(cpu->gpr[8]),
@@ -123,6 +124,7 @@ uint64_t rottr_d3d11_create_device(uint64_t out) {
         out != 0 ? &hostDevice : nullptr,
         featureLevelOut != 0 ? &hostFeatureLevel : nullptr,
         contextOut != 0 ? &hostContext : nullptr);
+    rottr::logDxvkDeviceCreationResult(hr >= 0, static_cast<uint32_t>(hr));
     if (hr < 0) {
         releaseHostObject(hostDevice);
         releaseHostObject(hostContext);
@@ -187,6 +189,7 @@ uint64_t rottr_d3d11_create_device_and_swap_chain() {
     void* hostDevice = nullptr;
     void* hostContext = nullptr;
     uint32_t hostFeatureLevel = 0;
+    rottr::logDxvkDeviceCreationStart();
     const int32_t hr = D3D11CreateDeviceAndSwapChain(
         hostAdapter, static_cast<uint32_t>(cpu->gpr[2]),
         reinterpret_cast<void*>(cpu->gpr[8]),
@@ -199,6 +202,7 @@ uint64_t rottr_d3d11_create_device_and_swap_chain() {
         deviceOut != 0 ? &hostDevice : nullptr,
         featureLevelOut != 0 ? &hostFeatureLevel : nullptr,
         contextOut != 0 ? &hostContext : nullptr);
+    rottr::logDxvkDeviceCreationResult(hr >= 0, static_cast<uint32_t>(hr));
     if (hr < 0) {
         releaseHostObject(hostSwapChain);
         releaseHostObject(hostDevice);

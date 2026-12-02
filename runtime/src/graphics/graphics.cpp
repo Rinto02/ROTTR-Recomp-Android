@@ -67,6 +67,7 @@ static GraphicsState g_state;
 
 // S36: Recreate swapchain (handles resize, surface loss, OUT_OF_DATE)
 static bool recreateSwapchain() {
+    rottr::logBootReport("DXVK load probe: graphics swapchain recreation started");
     if (!g_state.device || !g_state.surface) {
         ROTTR_GFX_LOGE("Cannot recreate swapchain: device or surface not set");
         return false;
@@ -194,6 +195,7 @@ static bool recreateSwapchain() {
     g_state.currentFrame = 0;
     ROTTR_GFX_LOGI("Swapchain recreated successfully: %ux%u, %u images", 
                    extent.width, extent.height, g_state.imageCount);
+    rottr::logBootReport("DXVK load probe: graphics swapchain recreation SUCCEEDED");
     return true;
 }
 
@@ -267,12 +269,14 @@ extern "C" bool graphics_present(void) {
     );
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        rottr::logBootReport("DXVK load probe: vkAcquireNextImageKHR OUT_OF_DATE/SUBOPTIMAL");
         g_state.swapchainNeedsRecreate = true;
         return recreateSwapchain();
     } else if (result != VK_SUCCESS) {
         ROTTR_GFX_LOGE("Failed to acquire swapchain image: %d", result);
         return false;
     }
+    rottr::logBootReport("DXVK load probe: vkAcquireNextImageKHR SUCCEEDED");
 
     // Submit render command (in real implementation, this would be the DXVK render commands)
     VkSubmitInfo submitInfo{};
@@ -308,11 +312,13 @@ extern "C" bool graphics_present(void) {
 
     result = vkQueuePresentKHR(g_state.presentQueue, &presentInfo);
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        rottr::logBootReport("DXVK load probe: vkQueuePresentKHR OUT_OF_DATE/SUBOPTIMAL");
         g_state.swapchainNeedsRecreate = true;
     } else if (result != VK_SUCCESS) {
         ROTTR_GFX_LOGE("Failed to present: %d", result);
         return false;
     }
+    rottr::logBootReport("DXVK load probe: vkQueuePresentKHR SUCCEEDED");
 
     // Update performance stats
     auto& stats = g_state.perfStats;
@@ -356,6 +362,7 @@ extern "C" void graphics_on_resize(uint32_t width, uint32_t height) {
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
     g_state.swapchainNeedsRecreate = true;
     ROTTR_GFX_LOGI("Swapchain marked for recreate: %ux%u", width, height);
+    rottr::logBootReport("DXVK load probe: graphics resize event %ux%u", width, height);
 }
 
 // Shutdown graphics subsystem.

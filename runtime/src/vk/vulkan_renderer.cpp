@@ -273,8 +273,12 @@ bool VulkanRenderer::createSwapchain() {
     info.compositeAlpha = alpha;
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // always supported; paces to the display
     info.clipped = VK_TRUE;
-    if (!check(vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_), "vkCreateSwapchainKHR"))
+    rottr::logBootReport("DXVK load probe: Vulkan vkCreateSwapchainKHR called");
+    if (!check(vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_), "vkCreateSwapchainKHR")) {
+        rottr::logBootReport("DXVK load probe: vkCreateSwapchainKHR FAILED");
         return false;
+    }
+    rottr::logBootReport("DXVK load probe: vkCreateSwapchainKHR SUCCEEDED");
 
     VkAttachmentDescription color{};
     color.format = format_;
