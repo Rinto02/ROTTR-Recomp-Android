@@ -77,7 +77,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [x] **S24** DBGHELP and OLE (code done, phone pending)
 - [x] **S25** HID, MSACM32, IPHLPAPI, WINMM (code done, phone pending)
 - [x] **S26** WS2_32 (code done, phone pending)
-- [ ] **S27** WinHTTP, WinINet, MSWSock (audit 2 Dec: functions only log UNIMPL; implement or document by design)
+- [ ] **S27** WinHTTP, WinINet, MSWSock (code done, phone pending) — real WinHTTP/WinINet via HttpBridge; offline calls return documented errors / UNIMPL, never fake success; real HTTPS GET needs phone log
 
 ### Phase E. CPU
 - [ ] **S28** Finish x87 gaps (audit 2 Dec: no x87 test; write tests, fill gaps)

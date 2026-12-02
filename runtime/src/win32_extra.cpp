@@ -12,6 +12,9 @@
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <string>
+#include <vector>
+#include "rottr/http_bridge.h"
 #include <time.h>
 
 namespace rottr {
@@ -1040,6 +1043,84 @@ extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uin
 }
 
 // ---- mswsock / winhttp / wininet ----
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+namespace {
+constexpr uint32_t kErrorCallNotImplemented = 120u;   // ERROR_CALL_NOT_IMPLEMENTED
+constexpr uint32_t kErrorInvalidParameter = 87u;      // ERROR_INVALID_PARAMETER
+constexpr uint32_t kErrorInsufficientBuffer = 122u;   // ERROR_INSUFFICIENT_BUFFER
+constexpr uint32_t kErrorInternetInvalidUrl = 12005u; // ERROR_WINHTTP_INVALID_URL / ERROR_INTERNET_INVALID_URL
+constexpr uint32_t kErrorInternetCannotConnect = 12029u;
+constexpr uint32_t kErrorInternetInvalidHandle = 12018u;
+constexpr uint32_t kErrorInternetInvalidOption = 12009u;
+constexpr uint32_t kErrorInternetNotInitialized = 12172u;
+constexpr uint32_t kErrorFileNotFound = 112u;
+
+constexpr uint32_t kWinHttpFlagSecure = 0x00800000u;
+constexpr uint32_t kWinHttpQueryStatusCode = 19u;
+constexpr uint32_t kWinHttpQueryRawHeaders = 22u;
+constexpr uint32_t kWinHttpQueryRawHeadersCrlf = 23u;
+constexpr uint32_t kWinHttpQueryFlagNumber = 0x20000000u;
+constexpr uint64_t kNoLength = ~0ULL;
+
+constexpr uint32_t kInternetFlagSecure = 0x00800000u;
+constexpr uint32_t kInternetConnectionLan = 0x00000002u;
+
+std::string wideArg(uint64_t address) {
+    std::string value;
+    if (address != 0) rottr::copyGuestWideString(address, value);
+    return value;
+}
+
+std::string ansiArg(uint64_t address) {
+    std::string value;
+    if (address != 0) rottr::copyGuestString(address, value);
+    return value;
+}
+
+bool readGuestBytes(uint64_t address, void* dst, size_t length) {
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (memory == nullptr || memory->allocator == nullptr) return false;
+    return rottr_guest_read(memory->allocator, address, dst, length) == 0;
+}
+
+bool writeGuestBytes(uint64_t address, const void* src, size_t length) {
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (memory == nullptr || memory->allocator == nullptr) return false;
+    return rottr_guest_write(memory->allocator, address, src, length) == 0;
+}
+
+uint64_t readGuestPointer(uint64_t address) {
+    uint64_t value = 0;
+    readGuestBytes(address, &value, 8);
+    return value;
+}
+
+std::vector<std::string> wideStringArray(uint64_t address) {
+    std::vector<std::string> values;
+    if (address == 0) return values;
+    for (size_t i = 0; i < 32; ++i) {
+        uint64_t entry = readGuestPointer(address + i * 8);
+        if (entry == 0) break;
+        values.push_back(wideArg(entry));
+    }
+    return values;
+}
+
+bool readGuestDword(uint64_t address, uint32_t& out) {
+    uint32_t value = 0;
+    if (!readGuestBytes(address, &value, 4)) return false;
+    out = value;
+    return true;
+}
+
+bool writeGuestDword(uint64_t address, uint32_t value) {
+    return writeGuestBytes(address, &value, 4);
+}
+}  // namespace
+
 extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
                                    uint64_t length, uint64_t flags,
                                    uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1050,71 +1131,470 @@ extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
     if (received < 0) return ~0ULL;
     return static_cast<uint64_t>(received);
 }
+
 extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winsock.dll!TransmitFile\n"); return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
+    fprintf(stderr, "UNIMPL winsock.dll!TransmitFile\n");
+    return fail(kErrorCallNotImplemented);
 }
-extern "C" uint64_t host_WinHttpOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpen\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_WinHttpConnect(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpConnect\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_WinHttpOpenRequest(uint64_t, uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpOpenRequest\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_WinHttpSendRequest(uint64_t, uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpSendRequest\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_WinHttpReceiveResponse(uint64_t, uint64_t, uint64_t, uint64_t,
-                                                uint64_t, uint64_t, uint64_t,
-                                                uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpReceiveResponse\n"); return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_WinHttpCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpCloseHandle\n");
-    return 0;
-}
-extern "C" uint64_t host_InternetOpenW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenW\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_InternetConnectW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetConnectW\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_InternetOpenUrlW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenUrlW\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_HttpOpenRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!HttpOpenRequestW\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_HttpSendRequestW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!HttpSendRequestW\n");
-    return fail(120);  // ERROR_CALL_NOT_IMPLEMENTED
-}
-extern "C" uint64_t host_InternetCloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
-                                             uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetCloseHandle\n");
-    return 0;
 
+extern "C" uint64_t host_WinHttpOpen(uint64_t agent, uint64_t accessType,
+                                     uint64_t proxy, uint64_t proxyBypass,
+                                     uint64_t flags, uint64_t, uint64_t,
+                                     uint64_t) {
+    const long long handle = rottr::httpBridgeOpen(
+        wideArg(agent), static_cast<int>(accessType), wideArg(proxy),
+        wideArg(proxyBypass), static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
 }
+
+extern "C" uint64_t host_WinHttpConnect(uint64_t session, uint64_t serverName,
+                                        uint64_t port, uint64_t reserved,
+                                        uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    (void)reserved;
+    const std::string server = wideArg(serverName);
+    if (server.empty()) return fail(kErrorInternetInvalidUrl);
+    const long long handle = rottr::httpBridgeConnect(
+        static_cast<long long>(session), server, static_cast<int>(port));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_WinHttpOpenRequest(uint64_t connect, uint64_t verb,
+                                            uint64_t objectName,
+                                            uint64_t version,
+                                            uint64_t referrer,
+                                            uint64_t acceptTypes,
+                                            uint64_t flags,
+                                            uint64_t) {
+    const long long handle = rottr::httpBridgeOpenRequest(
+        static_cast<long long>(connect), wideArg(verb), wideArg(objectName),
+        wideArg(version), wideArg(referrer), wideStringArray(acceptTypes),
+        static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_WinHttpSendRequest(uint64_t request,
+                                            uint64_t headers,
+                                            uint64_t headersLength,
+                                            uint64_t optional,
+                                            uint64_t optionalLength,
+                                            uint64_t totalLength,
+                                            uint64_t context,
+                                            uint64_t) {
+    (void)totalLength;
+    (void)context;
+    std::string headerText;
+    if (headers != 0) headerText = wideArg(headers);
+    std::vector<uint8_t> body;
+    if (optional != 0 && optionalLength != kNoLength && optionalLength != 0) {
+        body.resize(static_cast<size_t>(optionalLength));
+        if (!readGuestBytes(optional, body.data(), body.size()))
+            return fail(kErrorInvalidParameter);
+    }
+    if (!rottr::httpBridgeSendRequest(static_cast<long long>(request),
+                                      headerText, body)) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpReceiveResponse(uint64_t request,
+                                                uint64_t reserved,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t,
+                                                uint64_t) {
+    (void)reserved;
+    if (!rottr::httpBridgeReceiveResponse(static_cast<long long>(request))) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpQueryDataAvailable(uint64_t request,
+                                                   uint64_t available,
+                                                   uint64_t, uint64_t, uint64_t,
+                                                   uint64_t, uint64_t,
+                                                   uint64_t) {
+    if (available == 0) return fail(kErrorInvalidParameter);
+    uint32_t bytes = 0;
+    if (!rottr::httpBridgeQueryDataAvailable(static_cast<long long>(request),
+                                             bytes)) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetInvalidHandle
+                        : rottr::httpBridgeLastError());
+    }
+    if (!writeGuestDword(available, bytes)) return fail(kErrorInvalidParameter);
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpReadData(uint64_t request, uint64_t buffer,
+                                         uint64_t length, uint64_t bytesRead,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t) {
+    if (buffer == 0 || bytesRead == 0) return fail(kErrorInvalidParameter);
+    std::vector<uint8_t> temp(static_cast<size_t>(length));
+    const int count = rottr::httpBridgeReadData(
+        static_cast<long long>(request), temp.data(), temp.size());
+    if (count < 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetInvalidHandle
+                        : rottr::httpBridgeLastError());
+    }
+    if (count > 0 &&
+        !writeGuestBytes(buffer, temp.data(), static_cast<size_t>(count))) {
+        return fail(kErrorInvalidParameter);
+    }
+    if (!writeGuestDword(bytesRead, static_cast<uint32_t>(count)))
+        return fail(kErrorInvalidParameter);
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpQueryHeaders(uint64_t request, uint64_t infoLevel,
+                                             uint64_t name, uint64_t buffer,
+                                             uint64_t bufferLength,
+                                             uint64_t index,
+                                             uint64_t, uint64_t) {
+    (void)index;
+    std::string value;
+    if (!rottr::httpBridgeQueryHeaders(
+            static_cast<long long>(request), static_cast<int>(infoLevel),
+            wideArg(name), value)) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetInvalidHandle
+                        : rottr::httpBridgeLastError());
+    }
+    uint32_t required = 0;
+    if (!readGuestDword(bufferLength, required)) return fail(kErrorInvalidParameter);
+    const size_t needed = value.size() + 1;
+    if (buffer == 0 || static_cast<size_t>(required) < needed) {
+        if (!writeGuestDword(bufferLength, static_cast<uint32_t>(needed)))
+            return fail(kErrorInvalidParameter);
+        return fail(kErrorInsufficientBuffer);
+    }
+    if (infoLevel & kWinHttpQueryFlagNumber) {
+        uint32_t number = 0;
+        if (!value.empty()) {
+            number = static_cast<uint32_t>(std::stoul(value));
+        }
+        if (!writeGuestBytes(buffer, &number, 4)) return fail(kErrorInvalidParameter);
+        required = 4;
+    } else {
+        if (!writeGuestBytes(buffer, value.data(), value.size() + 1))
+            return fail(kErrorInvalidParameter);
+    }
+    if (!writeGuestDword(bufferLength, required)) return fail(kErrorInvalidParameter);
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpSetOption(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    return fail(kErrorInternetInvalidOption);
+}
+
+extern "C" uint64_t host_WinHttpSetStatusCallback(uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t,
+                                                  uint64_t, uint64_t) {
+    return fail(kErrorInternetInvalidOption);
+}
+
+extern "C" uint64_t host_WinHttpCloseHandle(uint64_t handle,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    if (!rottr::httpBridgeCloseHandle(static_cast<long long>(handle))) {
+        return fail(kErrorInternetInvalidHandle);
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_WinHttpGetDefaultProxyConfiguration(uint64_t,
+                                                             uint64_t,
+                                                             uint64_t,
+                                                             uint64_t,
+                                                             uint64_t,
+                                                             uint64_t,
+                                                             uint64_t,
+                                                             uint64_t) {
+    return fail(kErrorInternetNotInitialized);
+}
+
+extern "C" uint64_t host_WinHttpGetIEProxyConfigForCurrentUser(uint64_t,
+                                                               uint64_t,
+                                                               uint64_t,
+                                                               uint64_t,
+                                                               uint64_t,
+                                                               uint64_t,
+                                                               uint64_t,
+                                                               uint64_t) {
+    return fail(kErrorInternetNotInitialized);
+}
+
+extern "C" uint64_t host_InternetOpenA(uint64_t agent, uint64_t accessType,
+                                       uint64_t proxy, uint64_t proxyBypass,
+                                       uint64_t flags, uint64_t, uint64_t,
+                                       uint64_t) {
+    const long long handle = rottr::httpBridgeOpen(
+        ansiArg(agent), static_cast<int>(accessType), ansiArg(proxy),
+        ansiArg(proxyBypass), static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_InternetOpenW(uint64_t agent, uint64_t accessType,
+                                       uint64_t proxy, uint64_t proxyBypass,
+                                       uint64_t flags, uint64_t, uint64_t,
+                                       uint64_t) {
+    const long long handle = rottr::httpBridgeOpen(
+        wideArg(agent), static_cast<int>(accessType), wideArg(proxy),
+        wideArg(proxyBypass), static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_InternetConnectA(uint64_t session, uint64_t serverName,
+                                          uint64_t port, uint64_t userName,
+                                          uint64_t password, uint64_t service,
+                                          uint64_t flags, uint64_t context) {
+    (void)userName;
+    (void)password;
+    (void)flags;
+    (void)context;
+    if (service != 3 && service != 0) return fail(kErrorInternetInvalidOption);
+    const std::string server = ansiArg(serverName);
+    if (server.empty()) return fail(kErrorInternetInvalidUrl);
+    const long long handle = rottr::httpBridgeConnect(
+        static_cast<long long>(session), server, static_cast<int>(port));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_InternetConnectW(uint64_t session, uint64_t serverName,
+                                          uint64_t port, uint64_t userName,
+                                          uint64_t password, uint64_t service,
+                                          uint64_t flags, uint64_t context) {
+    (void)userName;
+    (void)password;
+    (void)flags;
+    (void)context;
+    if (service != 3 && service != 0) return fail(kErrorInternetInvalidOption);
+    const std::string server = wideArg(serverName);
+    if (server.empty()) return fail(kErrorInternetInvalidUrl);
+    const long long handle = rottr::httpBridgeConnect(
+        static_cast<long long>(session), server, static_cast<int>(port));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_InternetOpenUrlA(uint64_t session, uint64_t url,
+                                          uint64_t headers, uint64_t headersLength,
+                                          uint64_t flags, uint64_t context,
+                                          uint64_t, uint64_t) {
+    (void)headers;
+    (void)headersLength;
+    (void)context;
+    const long long handle = rottr::httpBridgeOpenUrl(
+        static_cast<long long>(session), ansiArg(url), static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_InternetOpenUrlW(uint64_t session, uint64_t url,
+                                          uint64_t headers, uint64_t headersLength,
+                                          uint64_t flags, uint64_t context,
+                                          uint64_t, uint64_t) {
+    (void)headers;
+    (void)headersLength;
+    (void)context;
+    const long long handle = rottr::httpBridgeOpenUrl(
+        static_cast<long long>(session), wideArg(url), static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_HttpOpenRequestA(uint64_t connect, uint64_t verb,
+                                          uint64_t objectName,
+                                          uint64_t version,
+                                          uint64_t referrer,
+                                          uint64_t acceptTypes,
+                                          uint64_t flags,
+                                          uint64_t) {
+    (void)acceptTypes;
+    const long long handle = rottr::httpBridgeOpenRequest(
+        static_cast<long long>(connect), ansiArg(verb), ansiArg(objectName),
+        ansiArg(version), ansiArg(referrer), {},
+        static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_HttpOpenRequestW(uint64_t connect, uint64_t verb,
+                                          uint64_t objectName,
+                                          uint64_t version,
+                                          uint64_t referrer,
+                                          uint64_t acceptTypes,
+                                          uint64_t flags,
+                                          uint64_t) {
+    const long long handle = rottr::httpBridgeOpenRequest(
+        static_cast<long long>(connect), wideArg(verb), wideArg(objectName),
+        wideArg(version), wideArg(referrer), wideStringArray(acceptTypes),
+        static_cast<int>(flags));
+    if (handle == 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return static_cast<uint64_t>(handle);
+}
+
+extern "C" uint64_t host_HttpSendRequestA(uint64_t request,
+                                          uint64_t headers,
+                                          uint64_t headersLength,
+                                          uint64_t optional,
+                                          uint64_t optionalLength,
+                                          uint64_t, uint64_t,
+                                          uint64_t) {
+    (void)headersLength;
+    std::string headerText;
+    if (headers != 0 && headersLength != kNoLength) headerText = ansiArg(headers);
+    std::vector<uint8_t> body;
+    if (optional != 0 && optionalLength != kNoLength && optionalLength != 0) {
+        body.resize(static_cast<size_t>(optionalLength));
+        if (!readGuestBytes(optional, body.data(), body.size()))
+            return fail(kErrorInvalidParameter);
+    }
+    if (!rottr::httpBridgeSendRequest(static_cast<long long>(request),
+                                      headerText, body)) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_HttpSendRequestW(uint64_t request,
+                                          uint64_t headers,
+                                          uint64_t headersLength,
+                                          uint64_t optional,
+                                          uint64_t optionalLength,
+                                          uint64_t, uint64_t,
+                                          uint64_t) {
+    (void)headersLength;
+    std::string headerText;
+    if (headers != 0 && headersLength != kNoLength) headerText = wideArg(headers);
+    std::vector<uint8_t> body;
+    if (optional != 0 && optionalLength != kNoLength && optionalLength != 0) {
+        body.resize(static_cast<size_t>(optionalLength));
+        if (!readGuestBytes(optional, body.data(), body.size()))
+            return fail(kErrorInvalidParameter);
+    }
+    if (!rottr::httpBridgeSendRequest(static_cast<long long>(request),
+                                      headerText, body)) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetCannotConnect
+                        : rottr::httpBridgeLastError());
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_InternetReadFile(uint64_t file, uint64_t buffer,
+                                          uint64_t length, uint64_t bytesRead,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    if (buffer == 0 || bytesRead == 0) return fail(kErrorInvalidParameter);
+    std::vector<uint8_t> temp(static_cast<size_t>(length));
+    const int count = rottr::httpBridgeReadData(
+        static_cast<long long>(file), temp.data(), temp.size());
+    if (count < 0) {
+        return fail(rottr::httpBridgeLastError() == 0
+                        ? kErrorInternetInvalidHandle
+                        : rottr::httpBridgeLastError());
+    }
+    if (count > 0 &&
+        !writeGuestBytes(buffer, temp.data(), static_cast<size_t>(count))) {
+        return fail(kErrorInvalidParameter);
+    }
+    if (!writeGuestDword(bytesRead, static_cast<uint32_t>(count)))
+        return fail(kErrorInvalidParameter);
+    return 1;
+}
+
+extern "C" uint64_t host_InternetCloseHandle(uint64_t handle,
+                                             uint64_t, uint64_t,
+                                             uint64_t, uint64_t,
+                                             uint64_t, uint64_t,
+                                             uint64_t) {
+    if (!rottr::httpBridgeCloseHandle(static_cast<long long>(handle))) {
+        return fail(kErrorInternetInvalidHandle);
+    }
+    return 1;
+}
+
+extern "C" uint64_t host_InternetGetConnectedState(uint64_t flags,
+                                                   uint64_t reserved,
+                                                   uint64_t, uint64_t,
+                                                   uint64_t, uint64_t,
+                                                   uint64_t,
+                                                   uint64_t) {
+    (void)reserved;
+    if (flags == 0) return fail(kErrorInvalidParameter);
+    uint32_t connectionFlags = rottr::httpBridgeAvailable()
+                                   ? kInternetConnectionLan
+                                   : 0u;
+    if (!writeGuestDword(flags, connectionFlags)) return fail(kErrorInvalidParameter);
+    return rottr::httpBridgeAvailable() ? 1 : 0;
+}
+#pragma GCC diagnostic pop
+
 extern "C" uint64_t host_SymFunctionTableAccess64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL dbghelp.dll!SymFunctionTableAccess64\\n"); return 0;
 }
@@ -1286,21 +1766,6 @@ extern "C" uint64_t host_SHRegGetUSValueA(uint64_t, uint64_t, uint64_t, uint64_t
 }
 extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL uxtheme.dll!EnableThemeDialogTexture\\n"); return 0;
-}
-extern "C" uint64_t host_WinHttpGetDefaultProxyConfiguration(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpGetDefaultProxyConfiguration\\n"); return 0;
-}
-extern "C" uint64_t host_WinHttpGetIEProxyConfigForCurrentUser(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser\\n"); return 0;
-}
-extern "C" uint64_t host_InternetGetConnectedState(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetGetConnectedState\\n"); return 0;
-}
-extern "C" uint64_t host_InternetOpenA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenA\\n"); return 0;
-}
-extern "C" uint64_t host_InternetOpenUrlA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL wininet.dll!InternetOpenUrlA\\n"); return 0;
 }
 
 extern "C" uint64_t host_wldap_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1678,6 +2143,11 @@ void registerExtraHostModules() {
         {"WinHttpSendRequest", reinterpret_cast<uint64_t>(&host_WinHttpSendRequest)},
         {"WinHttpReceiveResponse", reinterpret_cast<uint64_t>(&host_WinHttpReceiveResponse)},
         {"WinHttpCloseHandle", reinterpret_cast<uint64_t>(&host_WinHttpCloseHandle)},
+        {"WinHttpQueryDataAvailable", reinterpret_cast<uint64_t>(&host_WinHttpQueryDataAvailable)},
+        {"WinHttpReadData", reinterpret_cast<uint64_t>(&host_WinHttpReadData)},
+        {"WinHttpSetOption", reinterpret_cast<uint64_t>(&host_WinHttpSetOption)},
+        {"WinHttpSetStatusCallback", reinterpret_cast<uint64_t>(&host_WinHttpSetStatusCallback)},
+        {"WinHttpQueryHeaders", reinterpret_cast<uint64_t>(&host_WinHttpQueryHeaders)},
         {"WinHttpGetDefaultProxyConfiguration", reinterpret_cast<uint64_t>(&host_WinHttpGetDefaultProxyConfiguration)},
         {"WinHttpGetIEProxyConfigForCurrentUser", reinterpret_cast<uint64_t>(&host_WinHttpGetIEProxyConfigForCurrentUser)},
     };
@@ -1687,12 +2157,15 @@ void registerExtraHostModules() {
         {"InternetOpenW", reinterpret_cast<uint64_t>(&host_InternetOpenW)},
         {"InternetConnectW", reinterpret_cast<uint64_t>(&host_InternetConnectW)},
         {"InternetOpenUrlW", reinterpret_cast<uint64_t>(&host_InternetOpenUrlW)},
+        {"HttpOpenRequestA", reinterpret_cast<uint64_t>(&host_HttpOpenRequestA)},
         {"HttpOpenRequestW", reinterpret_cast<uint64_t>(&host_HttpOpenRequestW)},
+        {"HttpSendRequestA", reinterpret_cast<uint64_t>(&host_HttpSendRequestA)},
         {"HttpSendRequestW", reinterpret_cast<uint64_t>(&host_HttpSendRequestW)},
         {"InternetCloseHandle", reinterpret_cast<uint64_t>(&host_InternetCloseHandle)},
         {"InternetGetConnectedState", reinterpret_cast<uint64_t>(&host_InternetGetConnectedState)},
         {"InternetOpenA", reinterpret_cast<uint64_t>(&host_InternetOpenA)},
         {"InternetOpenUrlA", reinterpret_cast<uint64_t>(&host_InternetOpenUrlA)},
+        {"InternetReadFile", reinterpret_cast<uint64_t>(&host_InternetReadFile)},
     };
 
     HostModule hid;

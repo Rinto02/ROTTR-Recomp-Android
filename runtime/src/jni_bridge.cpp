@@ -38,6 +38,7 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/vulkan_renderer.h"
 #include "rottr/saf_fs.h"
+#include "rottr/http_bridge.h"
 #include "rottr/win32_host.h"
 #include "rottr/settings.h"
 #include "input/input_types.h"
@@ -1051,6 +1052,7 @@ Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
 static void build_saf_index(JNIEnv* env, jobject resolver, jobject tree) {
     if (resolver == nullptr || tree == nullptr) return;
     if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    rottr::httpBridgeInitialize(env);
     jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
     if (folderClass == nullptr || env->ExceptionCheck()) {
         if (env->ExceptionCheck()) env->ExceptionClear();
@@ -1179,6 +1181,8 @@ JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         JNIEnv* env, jclass, jint fd, jobject resolver, jobject tree,
         jstring reportDirectory, jstring commandLineText) {
+    if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    rottr::httpBridgeInitialize(env);
     LOGI("Starting guest PE mapping and execution startup");
         if (!stop_guest_execution())
             return env->NewStringUTF(
@@ -1670,6 +1674,8 @@ JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeSetSaveDirectory(
         JNIEnv* env, jclass, jstring path) {
     if (path == nullptr) return;
+    if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    rottr::httpBridgeInitialize(env);
     const char* utfPath = env->GetStringUTFChars(path, nullptr);
     if (utfPath == nullptr) return;
     const std::string directory(utfPath);
@@ -1686,49 +1692,5 @@ Java_com_rottr_recomp_NativeBridge_nativeTrimMemory(JNIEnv*, jclass, jint level)
     LOGI("onTrimMemory(level=%d): released decode cache; guest state kept", level);
 }
 
-JNIEXPORT jlong JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpOpen(JNIEnv*, jclass, jstring, jint, jstring, jstring, jint) {
-    return 0;
-}
-
-JNIEXPORT jint JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpConnect(JNIEnv*, jclass, jlong, jstring, jint) {
-    return 0;
-}
-
-JNIEXPORT jlong JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpOpenRequest(JNIEnv*, jclass, jlong, jstring, jstring, jstring, jstring, jobjectArray, jint) {
-    return 0;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpSendRequest(JNIEnv*, jclass, jlong, jstring, jbyteArray, jint, jint) {
-    return JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpReceiveResponse(JNIEnv*, jclass, jlong) {
-    return JNI_FALSE;
-}
-
-JNIEXPORT jint JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpQueryDataAvailable(JNIEnv*, jclass, jlong) {
-    return 0;
-}
-
-JNIEXPORT jint JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpReadData(JNIEnv*, jclass, jlong, jbyteArray, jint) {
-    return 0;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpQueryHeaders(JNIEnv*, jclass, jlong, jint, jstring, jbyteArray, jintArray) {
-    return JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeHttpCloseHandle(JNIEnv*, jclass, jlong) {
-    return JNI_FALSE;
-}
 
 }  // extern "C"
