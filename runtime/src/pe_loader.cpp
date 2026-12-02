@@ -1335,19 +1335,28 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
     }
 
     uint64_t result = 0;
-    const bool initialized =
-            (!image->hasTls() || image->runTlsCallbacks(cpu, memory)) &&
-            image->callDllMain(cpu, memory, 1U, result) && result != 0;
+    const bool tlsOk = !image->hasTls() || image->runTlsCallbacks(cpu, memory);
+    const bool dllMainOk = image->callDllMain(cpu, memory, 1U, result);
+    const bool initialized = tlsOk && dllMainOk && result != 0;
+
+    const bool isOwnershipModule = isOwnershipCheckModule(entry->name);
+    if (!initialized && isOwnershipModule) {
+        // Steam/EOS ownership gate: DllMain returned FALSE (no Steam client).
+        // Report HG-1 but allow boot to continue; game will call SteamAPI_Init
+        // and handle the failure gracefully.
+        noteOwnershipGateUnavailable(entry->name, "DllMain returned FALSE");
+        // Treat as initialized so boot proceeds.
+    }
 
     for (Module& module : modules_) {
         if (module.image.get() != image) continue;
         module.initializing = false;
-        module.initialized = initialized;
-        module.failed = !initialized;
+        module.initialized = initialized || isOwnershipModule;
+        module.failed = !initialized && !isOwnershipModule;
         break;
     }
     if (!initialized && entry != nullptr) noteFailedModule(entry->name);
-    return initialized;
+    return initialized || isOwnershipModule;
 }
 
 bool PeModuleRegistry::runTlsCallbacks(PeImage* image, rottr_cpu& cpu,
