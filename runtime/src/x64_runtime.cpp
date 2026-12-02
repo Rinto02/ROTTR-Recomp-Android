@@ -1,6 +1,7 @@
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/arm64_translator_runtime.h"
+#include "rottr/x64_cpu_backend.h"
 #include "rottr/x64_exec.h"
 
 #include <atomic>
@@ -216,17 +217,7 @@ bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted
 
 X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
                            uint64_t instructionBudget) {
-#if defined(ROTTR_X64_EXEC)
-    // Default Play path: Zydis-driven executor (step B2). Build with
-    // -DROTTR_X64_EXEC=OFF to use the old interpreter/translator dispatch.
-    X64RunResult result = runX64Exec(cpu, memory, instructionBudget);
-#elif defined(__aarch64__)
-    X64RunResult result =
-            arm64::runX64Translated(cpu, memory, instructionBudget);
-#else
-    X64RunResult result =
-            runX64Interpreter(cpu, memory, instructionBudget);
-#endif
+    X64RunResult result = runOnActiveCpuBackend(cpu, memory, instructionBudget);
     g_lastStopReason.store(static_cast<int>(result.reason));
     g_lastStopRip.store(cpu.rip);
     g_lastStopFaultAddress.store(result.faultAddress);

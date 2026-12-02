@@ -157,6 +157,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_cpu_backend.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decoder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_decode.cpp
@@ -184,6 +185,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_translator.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_translator_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_cache.cpp
+    ${ROTTR_FEX_SOURCES}
 )
 target_include_directories(rottr_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/include
@@ -200,6 +202,15 @@ endif()
 option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
 if(ROTTR_X64_EXEC)
     target_compile_definitions(rottr_core PUBLIC ROTTR_X64_EXEC=1)
+endif()
+# S32: optional FEXCore backend. Set ROTTR_CPU_BACKEND=fex to build the FEXCore
+# adapter next (fex_backend.cpp) and select it as the active CPU core. This is a
+# new third-party dependency: the owner accepted it; do not flip it silently.
+set(ROTTR_CPU_BACKEND "" CACHE STRING "CPU backend: empty (default builtin executor) or fex")
+if(ROTTR_CPU_BACKEND STREQUAL "fex")
+    target_compile_definitions(rottr_core PUBLIC ROTTR_CPU_BACKEND_FEX=1)
+    list(APPEND ROTTR_FEX_SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/fex_backend.cpp)
 endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

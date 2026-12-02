@@ -1,10 +1,29 @@
 #include "rottr/x64_runtime.h"
+#include "rottr/x64_cpu_backend.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <array>
 
 int main() {
+    // Default build: builtin executor, no external FEXCore core linked.
+    if (rottr::activeCpuBackend() != rottr::CpuBackendId::BuiltinExecutor) {
+        std::puts("FAIL: expected the builtin executor in the default build");
+        return 1;
+    }
+    if (rottr::hasExternalCpuBackend()) {
+        std::puts("FAIL: no external core is linked in this build");
+        return 1;
+    }
+
+    const char* name = rottr::cpuBackendName(rottr::activeCpuBackend());
+    if (name == nullptr || std::strcmp(name, "x64_exec executor") != 0) {
+        std::puts("FAIL: cpuBackendName mismatch");
+        return 1;
+    }
+
+    // A complete Windows x64 game runtime is not linked yet.
     if (rottr::hasWindowsX64ExecutionBackend()) {
         std::puts("Unexpected: a complete Windows x64 game runtime is not linked");
         return 1;

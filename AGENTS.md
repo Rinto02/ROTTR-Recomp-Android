@@ -69,7 +69,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S29** Audit AVX/VEX against CPUID (code done, phone pending)
 - [x] **S30** Handle any unsupported instruction from the device (code done, phone pending)
 - [ ] **S31** Speed up the interpreter
-- [ ] **S32** FEXCore spike (ask the owner first)
+- [ ] **S32** FEXCore spike (ask the owner first) — CPU backend interface added; FEXCore download/build and ≥300 MIPS measurement pending (phone)
 
 ### Phase F. Graphics
 - [x] **S33** Prove DXVK loads and a device is created (code done, phone pending)
