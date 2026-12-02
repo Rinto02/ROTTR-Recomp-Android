@@ -411,6 +411,11 @@ target_link_libraries(test_s46_census_coverage PRIVATE rottr_core)
 target_compile_options(test_s46_census_coverage PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s46_census_coverage COMMAND test_s46_census_coverage)
 
+add_executable(test_s47_connection_audit tests/test_s47_connection_audit.cpp)
+target_link_libraries(test_s47_connection_audit PRIVATE rottr_core)
+target_compile_options(test_s47_connection_audit PRIVATE -Wall -Wextra -Werror -std=c++17)
+add_test(NAME s47_connection_audit COMMAND test_s47_connection_audit)
+
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
