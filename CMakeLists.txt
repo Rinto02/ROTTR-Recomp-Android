@@ -207,10 +207,25 @@ endif()
 # adapter next (fex_backend.cpp) and select it as the active CPU core. This is a
 # new third-party dependency: the owner accepted it; do not flip it silently.
 set(ROTTR_CPU_BACKEND "" CACHE STRING "CPU backend: empty (default builtin executor) or fex")
+set(ROTTR_FEX_SOURCE_DIR "" CACHE PATH "Path to FEXCore checkout; required when ROTTR_CPU_BACKEND=fex")
 if(ROTTR_CPU_BACKEND STREQUAL "fex")
+    if(NOT ROTTR_FEX_SOURCE_DIR)
+        message(FATAL_ERROR "ROTTR_CPU_BACKEND=fex requires ROTTR_FEX_SOURCE_DIR to point at a FEXCore checkout")
+    endif()
     target_compile_definitions(rottr_core PUBLIC ROTTR_CPU_BACKEND_FEX=1)
     list(APPEND ROTTR_FEX_SOURCES
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/fex_backend.cpp)
+
+    # FEXCore is a large third-party C++20 project. It only supports Linux and
+    # Windows hosts in its own CMake platform check; Android cross-compilation
+    # is not supported by FEXCore's build system. Building here requires a
+    # native aarch64 Linux toolchain (or a host where CMAKE_SYSTEM_NAME is
+    # "Linux"). The FEXCore source is NOT committed to this repo; point
+    # ROTTR_FEX_SOURCE_DIR at a checked-out copy.
+    add_subdirectory(${ROTTR_FEX_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fex-core)
+    target_link_libraries(rottr_core PUBLIC FEXCore::FEXCore)
+    target_include_directories(rottr_core PUBLIC
+        ${ROTTR_FEX_SOURCE_DIR}/FEXCore/include)
 endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
