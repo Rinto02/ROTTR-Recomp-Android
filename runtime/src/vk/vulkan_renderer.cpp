@@ -5,6 +5,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
+#include <thread>
 #include <string>
 #include <fstream>
 #include <vector>
@@ -500,6 +502,8 @@ bool VulkanRenderer::drawFrame(float seconds) {
     if (device_ == VK_NULL_HANDLE) return false;
     if (swapchain_ == VK_NULL_HANDLE) return createSwapchain();
     
+    // S36: Handle pause/resume - if we're in a paused state, wait for resume
+    // The Android lifecycle manages this via onPause/onResume
     // S36: Handle pause/resume - if we're in a paused state, wait for resume
     // The Android lifecycle manages this via onPause/onResume
     // S36: Handle pause/resume - if we're in a paused state, wait for resume

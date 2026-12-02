@@ -66,6 +66,11 @@ void logDxvkProbeComplete();
 
 }  // namespace rottr
 
+// S38: Pipeline cache persistence functions
+namespace rottr {
+void savePipelineCache();
+}
+
 class BootReportSession {
 public:
     explicit BootReportSession(const std::string& directory);
