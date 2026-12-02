@@ -415,6 +415,31 @@ target_link_libraries(test_s38_shader_cache PRIVATE rottr_core)
 target_compile_options(test_s38_shader_cache PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s38_shader_cache COMMAND test_s38_shader_cache)
 
+add_executable(test_s39_audio tests/test_s39_audio.cpp)
+target_link_libraries(test_s39_audio PRIVATE rottr_core)
+target_compile_options(test_s39_audio PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s39_audio COMMAND test_s39_audio)
+
+add_executable(test_s40_xaudio2 tests/test_s40_xaudio2.cpp)
+target_link_libraries(test_s40_xaudio2 PRIVATE rottr_core)
+target_compile_options(test_s40_xaudio2 PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s40_xaudio2 COMMAND test_s40_xaudio2)
+
+add_executable(test_s41_waveout tests/test_s41_waveout.cpp)
+target_link_libraries(test_s41_waveout PRIVATE rottr_core)
+target_compile_options(test_s41_waveout PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s41_waveout COMMAND test_s41_waveout)
+
+add_executable(test_s42_input tests/test_s42_input.cpp)
+target_link_libraries(test_s42_input PRIVATE rottr_core)
+target_compile_options(test_s42_input PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s42_input COMMAND test_s42_input)
+
+add_executable(test_s43_bink tests/test_s43_bink.cpp)
+target_link_libraries(test_s43_bink PRIVATE rottr_core)
+target_compile_options(test_s43_bink PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s43_bink COMMAND test_s43_bink)
+
 add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
 target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
 target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)

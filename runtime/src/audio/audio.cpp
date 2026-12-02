@@ -530,8 +530,77 @@ extern "C" int audio_get_backend(void) {
 
 // Phase 6: Get buffer underrun count (for AAudio)
 extern "C" uint64_t audio_get_underruns(void) {
-    // TODO: Track underruns
-    return 0;
+    return g_audio_underruns.load();
+}
+
+// S39: Audio pull callback - called by guest to feed audio data
+// The guest calls this to push audio data to the host output
+extern "C" void rottr_audio_pull(int16_t* samples, uint32_t sampleCount) {
+    if (!g_audio.initialized || !samples || sampleCount == 0) {
+        return;
+    }
+
+#if defined(__ANDROID__)
+    if (g_audio.activeBackend == AudioEngineState::Backend::AAUDIO) {
+        // AAudio: write to ring buffer
+        uint32_t bufferSize = g_audio.aaudioBuffer.size();
+        uint32_t writePos = g_audio.aaudioBufferWritePos.load();
+        uint32_t readPos = g_audio.aaudioBufferReadPos.load();
+
+        uint32_t available;
+        if (writePos >= readPos) {
+            available = bufferSize - (writePos - readPos);
+        } else {
+            available = readPos - writePos;
+        }
+
+        uint32_t toWrite = std::min(sampleCount, available);
+
+        if (toWrite > 0) {
+            uint32_t firstPart = std::min(toWrite, bufferSize - writePos);
+            std::memcpy(g_audio.aaudioBuffer.data() + writePos, samples, firstPart * sizeof(int16_t));
+            if (firstPart < toWrite) {
+                std::memcpy(g_audio.aaudioBuffer.data(), samples + firstPart, (toWrite - firstPart) * sizeof(int16_t));
+            }
+            g_audio.aaudioBufferWritePos = (writePos + toWrite) % bufferSize;
+        }
+    } else {
+        // OpenSL ES: use buffer queue
+        std::lock_guard<std::mutex> lock(g_audio.bufferMutex);
+
+        if (g_audio.freeBuffers.empty()) {
+            g_audio_underruns.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        auto buffer = std::move(g_audio.freeBuffers.front());
+        g_audio.freeBuffers.pop();
+
+        uint32_t toWrite = std::min(sampleCount, static_cast<uint32_t>(buffer.size()));
+        std::memcpy(buffer.data(), samples, toWrite * sizeof(int16_t));
+        buffer.resize(toWrite);
+
+        g_audio.filledBuffers.push(std::move(buffer));
+    }
+#else
+    g_audio.framesWritten += sampleCount / static_cast<uint32_t>(g_audio.channels);
+#endif
+}
+
+// S39: WASAPI event signaling (stub for Windows compatibility)
+extern "C" void audio_signal_wasapi_event(uint32_t eventType) {
+    (void)eventType;
+}
+
+// S39: Underrun counter
+static std::atomic<uint64_t> g_audio_underruns{0};
+
+extern "C" uint64_t audio_get_underruns(void) {
+    return g_audio_underruns.load();
+}
+
+extern "C" void audio_increment_underruns(void) {
+    g_audio_underruns.fetch_add(1, std::memory_order_relaxed);
 }
 
 // --- XAudio2 Emulation Stubs ---
