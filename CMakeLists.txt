@@ -317,6 +317,11 @@ target_link_libraries(test_x64_interpreter PRIVATE rottr_core)
 target_compile_options(test_x64_interpreter PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_interpreter COMMAND test_x64_interpreter)
 
+add_executable(test_s22_pipes tests/test_s22_pipes.cpp)
+target_link_libraries(test_s22_pipes PRIVATE rottr_core)
+target_compile_options(test_s22_pipes PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s22_pipes COMMAND test_s22_pipes)
+
 add_executable(test_s20_thread_context tests/test_s20_thread_context.cpp)
 target_link_libraries(test_s20_thread_context PRIVATE rottr_core)
 target_compile_options(test_s20_thread_context PRIVATE -Wall -Wextra -Werror)

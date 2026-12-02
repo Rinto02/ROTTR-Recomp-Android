@@ -9732,8 +9732,25 @@ extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, ui
 extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!AreFileApisANSI\\n"); return 0;
 }
+// ---- S22: named pipes ----
+// Named pipes are cross-process IPC and are not available on Android, so
+// CreateNamedPipe always fails. Every call below therefore reports the failure
+// Windows documents for a pipe that does not exist or an invalid handle, and
+// logs UNIMPL: it never pretends a pipe was opened.
 extern "C" uint64_t host_CallNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CallNamedPipeA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CallNamedPipeA\n");
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_CallNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!CallNamedPipeW\n");
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
+}
+extern "C" uint64_t host_DisconnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    fprintf(stderr, "UNIMPL kernel32.dll!DisconnectNamedPipe\n");
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 extern "C" uint64_t host_ChangeTimerQueueTimer(uint64_t q, uint64_t t, uint64_t due, uint64_t period, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolChangeTimerQueueTimer(q, t, due, period);
@@ -9754,7 +9771,9 @@ extern "C" uint64_t host_CompareStringEx(uint64_t, uint64_t, uint64_t, uint64_t,
     fprintf(stderr, "UNIMPL kernel32.dll!CompareStringEx\\n"); return 0;
 }
 extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ConnectNamedPipe\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!ConnectNamedPipe\n");
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!ConvertFiberToThread\\n"); return 0;
@@ -10277,7 +10296,9 @@ extern "C" uint64_t host_TerminateThread(uint64_t, uint64_t, uint64_t, uint64_t,
     fprintf(stderr, "UNIMPL kernel32.dll!TerminateThread\\n"); return 0;
 }
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!TransactNamedPipe\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!TransactNamedPipe\n");
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 extern "C" uint64_t host_UnregisterWait(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolUnregisterWait(w, 0, false);
@@ -10307,10 +10328,14 @@ extern "C" uint64_t host_DeleteTimerQueue(uint64_t queue, uint64_t completionEve
     return poolDeleteTimerQueue(queue, completionEvent);
 }
 extern "C" uint64_t host_WaitNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!WaitNamedPipeA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!WaitNamedPipeA\n");
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
 }
 extern "C" uint64_t host_WaitNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!WaitNamedPipeW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!WaitNamedPipeW\n");
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
 }
 extern "C" uint64_t host_lstrcmpA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!lstrcmpA\\n"); return 0;
@@ -10654,6 +10679,8 @@ void registerHostModules() {
         {"AllocConsole", reinterpret_cast<uint64_t>(&host_AllocConsole)},
         {"AreFileApisANSI", reinterpret_cast<uint64_t>(&host_AreFileApisANSI)},
         {"CallNamedPipeA", reinterpret_cast<uint64_t>(&host_CallNamedPipeA)},
+        {"CallNamedPipeW", reinterpret_cast<uint64_t>(&host_CallNamedPipeW)},
+        {"DisconnectNamedPipe", reinterpret_cast<uint64_t>(&host_DisconnectNamedPipe)},
         {"ChangeTimerQueueTimer", reinterpret_cast<uint64_t>(&host_ChangeTimerQueueTimer)},
         {"CloseThreadpoolTimer", reinterpret_cast<uint64_t>(&host_CloseThreadpoolTimer)},
         {"CloseThreadpoolWait", reinterpret_cast<uint64_t>(&host_CloseThreadpoolWait)},

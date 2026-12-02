@@ -135,6 +135,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `win32_host.cpp`
 - **Do:** Missing: `ConnectNamedPipe`, `DisconnectNamedPipe`, `CallNamedPipeA`, `CallNamedPipeW`, `TransactNamedPipe`, `WaitNamedPipeW`. Documented failure is acceptable on Android. `CreateProcess` already fails explicitly.
 - **Done when:** Each returns its documented failure value.
+- **Result:** `ConnectNamedPipe`, `DisconnectNamedPipe`, `CallNamedPipeA/W`, `TransactNamedPipe` and `WaitNamedPipeA/W` return 0 and set the documented error (`ERROR_INVALID_HANDLE` for a handle-addressed call, `ERROR_FILE_NOT_FOUND` where no pipe exists) instead of a bare `UNIMPL` return of 0 with a stale last error. `DisconnectNamedPipe` and `CallNamedPipeW` were missing and are now exported. `tests/test_s22_pipes.cpp` checks resolution and every failure value.
 
 ## Phase D. Other Windows libraries
 

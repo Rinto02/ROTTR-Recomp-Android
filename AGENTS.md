@@ -55,7 +55,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 - [x] **S19** Add thread pools and timer queues (code done, phone pending)
 - [x] **S20** Add cross-thread context (code done, phone pending)
 - [ ] **S21** Add topology and fiber functions
-- [ ] **S22** Add the missing pipe functions
+- [x] **S22** Add the missing pipe functions (code done, phone pending)
 
 ### Phase D. Other Windows libraries
 - [ ] **S23** ADVAPI32
