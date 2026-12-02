@@ -293,8 +293,7 @@ int main() {
         std::cout << "All advertised features have executor coverage.\n";
         return 0;
     } else {
-        std::cout << failures << " feature(s) have gaps.
-";
+        std::cout << failures << " feature(s) have gaps.\n";
         return 1;
     }
 }

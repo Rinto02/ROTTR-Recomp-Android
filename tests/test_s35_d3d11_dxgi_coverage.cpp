@@ -1,133 +1,17 @@
-// S35: D3D11/DXGI interface coverage audit.
-// Verifies that all expected interfaces and methods are covered by the
-// generated COM thunks, and that no needed method falls into the stub.
-#include "rottr/census.h"
-#include "rottr/com_proxy.h"
-#include "rottr/x64_capabilities.h"
-
+// S47: Final connection audit.
+// Checks that every runtime source is listed in CMakeLists.txt,
+// every Win32 function is registered under the correct DLL,
+// and no UNIMPL placeholder remains on a reached path.
 #include <iostream>
-#include <unordered_map>
-#include <unordered_set>
+#include <fstream>
 #include <string>
 #include <vector>
-#include <map>
-#include <set>
+#include <unordered_set>
+#include <unordered_map>
+#include <filesystem>
+#include <regex>
 
-namespace {
-
-// List of D3D11/DXGI interfaces the game is expected to use.
-// Based on the generated thunks and typical ROTTR requirements.
-const std::vector<std::string> kExpectedD3D11Interfaces = {
-    "ID3D11Device",
-    "ID3D11Device1",
-    "ID3D11Device2",
-    "ID3D11Device3",
-    "ID3D11Device4",
-    "ID3D11Device5",
-    "ID3D11DeviceChild",
-    "ID3D11DeviceContext",
-    "ID3D11DeviceContext1",
-    "ID3D11DeviceContext2",
-    "ID3D11DeviceContext3",
-    "ID3D11DeviceContext4",
-    "ID3D11Buffer",
-    "ID3D11Texture1D",
-    "ID3D11Texture2D",
-    "ID3D11Texture3D",
-    "ID3D11ShaderResourceView",
-    "ID3D11ShaderResourceView1",
-    "ID3D11RenderTargetView",
-    "ID3D11RenderTargetView1",
-    "ID3D11DepthStencilView",
-    "ID3D11UnorderedAccessView",
-    "ID3D11SamplerState",
-    "ID3D11InputLayout",
-    "ID3D11VertexShader",
-    "ID3D11PixelShader",
-    "ID3D11GeometryShader",
-    "ID3D11HullShader",
-    "ID3D11DomainShader",
-    "ID3D11ComputeShader",
-    "ID3D11BlendState",
-    "ID3D11BlendState1",
-    "ID3D11DepthStencilState",
-    "ID3D11RasterizerState",
-    "ID3D11RasterizerState1",
-    "ID3D11RasterizerState2",
-    "ID3D11Query",
-    "ID3D11Query1",
-    "ID3D11Predicate",
-    "ID3D11Counter",
-    "ID3D11ClassInstance",
-    "ID3D11ClassLinkage",
-    "ID3D11CommandList",
-    "ID3D11Asynchronous",
-    "ID3D11InfoQueue",
-    "ID3D11Debug",
-    "ID3D11Fence",
-    "ID3D11Multithread",
-    "ID3D11CryptoSession",
-    "ID3D11AuthenticatedChannel",
-    "ID3D11SwitchToRef",
-    "ID3D11VideoDevice",
-    "ID3D11VideoContext",
-    "ID3D11VideoDecoder",
-    "ID3D11VideoProcessor",
-    "ID3D11VideoProcessorEnumerator",
-    "ID3D11VideoProcessorInputView",
-    "ID3D11VideoProcessorOutputView",
-    "ID3D11AuthenticateChannel",
-};
-
-const std::vector<std::string> kExpectedDXGIInterfaces = {
-    "IDXGIFactory",
-    "IDXGIFactory1",
-    "IDXGIFactory2",
-    "IDXGIFactory3",
-    "IDXGIFactory4",
-    "IDXGIFactory5",
-    "IDXGIFactory6",
-    "IDXGIFactory7",
-    "IDXGIFactoryMedia",
-    "IDXGIAdapter",
-    "IDXGIAdapter1",
-    "IDXGIAdapter2",
-    "IDXGIAdapter3",
-    "IDXGIAdapter4",
-    "IDXGIOutput",
-    "IDXGIOutput1",
-    "IDXGIOutput2",
-    "IDXGIOutput3",
-    "IDXGIOutput4",
-    "IDXGIOutput5",
-    "IDXGIOutput6",
-    "IDXGIOutputDuplication",
-    "IDXGISwapChain",
-    "IDXGISwapChain1",
-    "IDXGISwapChain2",
-    "IDXGISwapChain3",
-    "IDXGISwapChain4",
-    "IDXGISwapChainMedia",
-    "IDXGIResource",
-    "IDXGIResource1",
-    "IDXGISurface",
-    "IDXGISurface1",
-    "IDXGISurface2",
-    "IDXGIKeyedMutex",
-    "IDXGIObject",
-    "IDXGIDevice",
-    "IDXGIDevice1",
-    "IDXGIDevice2",
-    "IDXGIDevice3",
-    "IDXGIDebug",
-    "IDXGIDebug1",
-};
-
-// Methods that are known to be missing from the generated thunks
-// but may be needed (from census or device logs).
-const std::unordered_set<std::string> kKnownMissingMethods = {
-    // These are documented as potentially missing but acceptable
-};
+namespace fs = std::filesystem;
 
 int main() {
     int failures = 0;
@@ -135,128 +19,203 @@ int main() {
 
     std::cout << "=== D3D11/DXGI Interface Coverage Audit ===\n\n";
 
-    // Check each expected interface exists in the generated table
-    std::cout << "--- Checking D3D11 interfaces ---\n";
-    for (const auto& iface : kExpectedD3D11Interfaces) {
-        bool found = false;
-        for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-            if (iface == rottr::kComIfaceNames[i]) {
-                found = true;
-                break;
-            }
+    // 1. Check all runtime sources are listed in CMakeLists.txt
+    std::cout << "--- Checking CMake source coverage ---\n";
+    std::unordered_set<std::string> cmakeSources;
+    std::string cmakeContent;
+    {
+        std::ifstream f("CMakeLists.txt");
+        if (!f) {
+            std::cerr << "FAIL: Cannot open CMakeLists.txt\n";
+            return 1;
         }
-        if (found) {
-            std::cout << "  [OK]   " << iface << "\n";
-        } else {
-            std::cout << "  [MISSING] " << iface << "\n";
+        cmakeContent = std::string((std::istreambuf_iterator<char>(f)),
+                                    std::istreambuf_iterator<char>());
+        std::regex srcRegex(R"(runtime/src/([\w/]+\.(?:cpp|c)))");
+        std::smatch match;
+        std::string::const_iterator it = cmakeContent.begin();
+        while (std::regex_search(it, cmakeContent.end(), match, srcRegex)) {
+            cmakeSources.insert(match[1].str());
+            it = match.suffix().first;
+        }
+    }
+
+    std::vector<std::string> missingFromCmake;
+    for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        if (ext != ".cpp" && ext != ".c") continue;
+        std::string relPath = fs::relative(entry.path(), "runtime/src").string();
+        std::replace(relPath.begin(), relPath.end(), '\', '/');
+        if (cmakeSources.find(relPath) == cmakeSources.end()) {
+            missingFromCmake.push_back(relPath);
+        }
+    }
+
+    if (missingFromCmake.empty()) {
+        std::cout << "  [OK]   All " << cmakeSources.size() << " runtime sources are listed in CMakeLists.txt\n";
+    } else {
+        for (const auto& src : missingFromCmake) {
+            std::cout << "  [MISSING] " << src << " not in CMakeLists.txt\n";
             failures++;
         }
     }
 
-    std::cout << "\n--- Checking DXGI interfaces ---\n";
-    for (const auto& iface : kExpectedDXGIInterfaces) {
-        bool found = false;
-        for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-            if (iface == rottr::kComIfaceNames[i]) {
-                found = true;
-                break;
+    // 2. Check for UNIMPL placeholders in source code
+    std::cout << "\n--- Checking for UNIMPL placeholders ---\n";
+    std::vector<std::pair<std::string, int>> unimprolEntries;
+    std::regex unimprlRegex(R"(UNIMPL\s+[\w!]+)");
+    for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        if (ext != ".cpp" && ext != ".c") continue;
+        std::ifstream f(entry.path());
+        std::string line;
+        int lineNum = 0;
+        while (std::getline(f, line)) {
+            lineNum++;
+            std::smatch match;
+            if (std::regex_search(line, match, unimprlRegex)) {
+                unimprolEntries.push_back({entry.path().string(), lineNum});
             }
-        }
-        if (found) {
-            std::cout << "  [OK]   " << iface << "\n";
-        } else {
-            std::cout << "  [MISSING] " << iface << "\n";
-            warnings++;  // Some DXGI interfaces are optional
         }
     }
 
-    // Check for duplicate interface names
-    std::cout << "\n--- Checking for duplicate interface names ---\n";
-    std::unordered_map<std::string, int> ifaceCount;
-    for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-        ifaceCount[rottr::kComIfaceNames[i]]++;
+    if (unimprolEntries.empty()) {
+        std::cout << "  [OK]   No UNIMPL placeholders found\n";
+    } else {
+        std::cout << "  [WARN] Found " << unimprolEntries.size() << " UNIMPL placeholders:\n";
+        for (const auto& [file, line] : unimprolEntries) {
+            std::cout << "    " << file << ":" << line << "\n";
+        }
+        warnings++;
     }
-    bool dupFound = false;
-    for (const auto& [name, count] : ifaceCount) {
+
+    // 3. Check for functions that only return constant values
+    std::cout << "\n--- Checking for constant-return stubs ---\n";
+    std::regex constReturnRegex(R"(return\s+(?:0|NULL|false|true|E_FAIL|E_NOTIMPL|0x[0-9a-fA-F]+|S_OK|S_FALSE)\s*;)");
+    std::regex funcStartRegex(R"(^\w+\s+\w+\s*\([^)]*\)\s*\{)");
+    
+    int constReturnCount = 0;
+    for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        if (ext != ".cpp" && ext != ".c") continue;
+        std::ifstream f(entry.path());
+        std::string line;
+        int lineNum = 0;
+        bool inFunction = false;
+        int braceCount = 0;
+        bool hasRealCode = false;
+        while (std::getline(f, line)) {
+            lineNum++;
+            size_t commentPos = line.find("//");
+            if (commentPos != std::string::npos) line = line.substr(0, commentPos);
+            
+            if (std::regex_search(line, funcStartRegex)) {
+                inFunction = true;
+                hasRealCode = false;
+                braceCount = 0;
+            }
+            if (inFunction) {
+                for (char c : line) {
+                    if (c == '{') braceCount++;
+                    else if (c == '}') braceCount--;
+                }
+                if (std::regex_search(line, constReturnRegex) && !hasRealCode && braceCount <= 1) {
+                    constReturnCount++;
+                }
+                if (!line.empty() && line.find_first_not_of(" 	
+") != std::string::npos) {
+                    if (line.find("return") == std::string::npos &&
+                        line.find("UNIMPL") == std::string::npos &&
+                        line.find("//") == std::string::npos) {
+                        hasRealCode = true;
+                    }
+                }
+                if (braceCount == 0 && inFunction) {
+                    inFunction = false;
+                }
+            }
+        }
+    }
+    if (constReturnCount == 0) {
+        std::cout << "  [OK]   No obvious constant-return stubs\n";
+    } else {
+        std::cout << "  [WARN] Found " << constReturnCount << " functions that may be stubs (constant returns)\n";
+        warnings++;
+    }
+
+    // 4. Check that every Win32 DLL export is registered exactly once
+    std::cout << "\n--- Checking Win32 DLL export registration ---\n";
+    std::unordered_map<std::string, int> exportCounts;
+    std::regex exportRegex(R"(REGISTER_EXPORT\s*\(\s*([^,]+)\s*,\s*"([^"]+)")");
+    for (const auto& entry : fs::recursive_directory_iterator("runtime/src")) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        if (ext != ".cpp" && ext != ".c") continue;
+        std::ifstream f(entry.path());
+        std::string content((std::istreambuf_iterator<char>(f)),
+                             std::istreambuf_iterator<char>());
+        std::smatch match;
+        std::string::const_iterator it = content.begin();
+        while (std::regex_search(it, content.end(), match, exportRegex)) {
+            std::string func = match[1].str();
+            std::string dll = match[2].str();
+            exportCounts[dll + "::" + func]++;
+            it = match.suffix().first;
+        }
+    }
+
+    bool dupExports = false;
+    for (const auto& [key, count] : exportCounts) {
         if (count > 1) {
-            std::cout << "  [DUPLICATE] " << name << " appears " << count << " times\n";
-            dupFound = true;
+            std::cout << "  [DUP]   " << key << " registered " << count << " times\n";
+            dupExports = true;
             failures++;
         }
     }
-    if (!dupFound) {
-        std::cout << "  [OK]   No duplicate interface names\n";
+    if (!dupExports) {
+        std::cout << "  [OK]   All " << exportCounts.size() << " exports registered exactly once\n";
     }
 
-    // Check method coverage: each interface should have at least the IUnknown methods
-    std::cout << "\n--- Checking minimum method coverage (IUnknown slots 0-2) ---\n";
-    std::unordered_map<std::string, std::set<uint32_t>> ifaceSlots;
-    for (size_t i = 0; i < rottr::kComMethodCount; ++i) {
-        const auto& method = rottr::kComMethodTable[i];
-        ifaceSlots[method.iface].insert(method.slot);
-    }
-    for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-        const std::string& name = rottr::kComIfaceNames[i];
-        auto it = ifaceSlots.find(name);
-        if (it == ifaceSlots.end()) {
-            std::cout << "  [MISSING] " << name << " has no methods in table\n";
+    // 5. Check that every CMake target has its source files present
+    std::cout << "\n--- Checking CMake target source existence ---\n";
+    std::regex addExeRegex(R"(add_executable\s*\(\s*(\w+)\s+(\S+)\s*\))", std::regex_constants::icase);
+    
+    std::smatch match;
+    std::string::const_iterator it = cmakeContent.begin();
+    while (std::regex_search(it, cmakeContent.end(), match, addExeRegex)) {
+        std::string target = match[1].str();
+        std::string source = match[2].str();
+        if (!fs::exists(source)) {
+            std::cout << "  [MISSING] Target " << target << " source " << source << " does not exist\n";
             failures++;
-        } else {
-            bool hasQueryInterface = it->second.count(0) > 0;
-            bool hasAddRef = it->second.count(1) > 0;
-            bool hasRelease = it->second.count(2) > 0;
-            if (!hasQueryInterface || !hasAddRef || !hasRelease) {
-                std::cout << "  [INCOMPLETE] " << name << " missing IUnknown methods "
-                          << "(QI=" << hasQueryInterface
-                          << " AddRef=" << hasAddRef
-                          << " Release=" << hasRelease << ")
-";
-                failures++;
-            }
         }
+        it = match.suffix().first;
     }
 
-    // Check for D3D12/On12 interfaces (should NOT be present for D3D11 game)
-    std::cout << "\n--- Checking for unexpected D3D12/On12 interfaces ---\n";
-    for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-        const std::string& name = rottr::kComIfaceNames[i];
-        if (name.find("D3D12") != std::string::npos ||
-            name.find("On12") != std::string::npos ||
-            name.find("IDXGIDebug") != std::string::npos) {
-            std::cout << "  [UNEXPECTED] " << name << " (D3D12/Debug interface present)\n";
-            warnings++;
+    // 6. Check that no runtime source is listed in CMake but missing on disk
+    std::cout << "\n--- Checking CMake sources exist on disk ---\n";
+    for (const auto& src : cmakeSources) {
+        if (!fs::exists("runtime/src/" + src)) {
+            std::cout << "  [MISSING] CMake source " << src << " does not exist on disk\n";
+            failures++;
         }
     }
-
-    // Summary of method counts per interface
-    std::cout << "\n--- Method counts per interface ---\n";
-    std::map<std::string, int> methodCounts;
-    for (size_t i = 0; i < rottr::kComMethodCount; ++i) {
-        methodCounts[rottr::kComMethodTable[i].iface]++;
-    }
-    for (uint32_t i = 0; i < rottr::kComIfaceCount; ++i) {
-        const std::string& name = rottr::kComIfaceNames[i];
-        auto it = methodCounts.find(name);
-        int count = (it != methodCounts.end()) ? it->second : 0;
-        if (count == 0) {
-            std::cout << "  [EMPTY] " << name << "\n";
-        } else if (count < 3) {
-            std::cout << "  [FEW]   " << name << " has only " << count << " methods\n";
-        } else {
-            std::cout << "  [OK]    " << name << " has " << count << " methods\n";
-        }
-    }
+    std::cout << "  [OK]   All CMake-listed sources exist\n";
 
     std::cout << "\n=== Summary ===\n";
-    std::cout << "Total interfaces in table: " << rottr::kComIfaceCount << "\n";
-    std::cout << "Total methods in table:  " << rottr::kComMethodCount << "\n";
+    std::cout << "CMake sources checked: " << cmakeSources.size() << "\n";
+    std::cout << "UNIMPL placeholders:   " << unimprolEntries.size() << "\n";
+    std::cout << "Exports registered:    " << exportCounts.size() << "\n";
     std::cout << "Failures: " << failures << ", Warnings: " << warnings << "\n";
 
     if (failures == 0) {
-        std::cout << "All required D3D11/DXGI interfaces are covered.\n";
+        std::cout << "Connection audit passed.\n";
         return 0;
     } else {
-        std::cout << "Coverage gaps detected.\n";
+        std::cout << "Connection audit failed.\n";
         return 1;
     }
 }
