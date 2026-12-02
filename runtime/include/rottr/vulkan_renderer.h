@@ -72,6 +72,7 @@ private:
     VkFence frameDone_ = VK_NULL_HANDLE;
     std::atomic<int> stagesDone_{1};
     uint64_t presented_ = 0;
+    std::atomic<bool> running_{true};
 };
 
 }  // namespace rottr

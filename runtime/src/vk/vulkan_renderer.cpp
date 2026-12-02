@@ -421,6 +421,18 @@ bool VulkanRenderer::record(uint32_t imageIndex, float seconds) {
 bool VulkanRenderer::drawFrame(float seconds) {
     if (device_ == VK_NULL_HANDLE) return false;
     if (swapchain_ == VK_NULL_HANDLE) return createSwapchain();
+    
+    // S36: Handle pause/resume - if we're in a paused state, wait for resume
+    // The Android lifecycle manages this via onPause/onResume
+    // S36: Handle pause/resume - if we're in a paused state, wait for resume
+    // The Android lifecycle manages this via onPause/onResume
+    if (!g_running.load()) {
+        rottr::logBootReport("DXVK load probe: frame skipped - game paused");
+        // Game is paused, wait briefly and retry
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        return true;
+    }
+    
     if (!check(vkWaitForFences(device_, 1, &frameDone_, VK_TRUE, kFenceTimeoutNs), "vkWaitForFences"))
         return false;
 
@@ -457,7 +469,11 @@ bool VulkanRenderer::drawFrame(float seconds) {
     const VkResult shown = vkQueuePresentKHR(queue_, &present);
     if (shown == VK_ERROR_OUT_OF_DATE_KHR) return recreateSwapchain();
     if (shown != VK_SUBOPTIMAL_KHR && !check(shown, "vkQueuePresentKHR")) return false;
-    if (++presented_ == 1) logf(false, "first frame presented");
+    if (++presented_ == 1) {
+        logf(false, "first frame presented");
+        rottr::logBootReport("DXVK load probe: FIRST GAME FRAME PRESENTED");
+        rottr::updateBootReportVulkanState(true, presented_);
+    }
 
     // SUBOPTIMAL can persist on rotated Android displays; rebuild only if the size changed.
     if (shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR) {

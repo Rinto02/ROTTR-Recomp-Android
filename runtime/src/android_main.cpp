@@ -69,11 +69,13 @@ static void onStart(ANativeActivity* activity) {
 static void onResume(ANativeActivity* activity) {
     (void)activity;
     LOGI("onResume");
+    rottr::logBootReport("DXVK load probe: onResume - game resumed");
 }
 
 static void onPause(ANativeActivity* activity) {
     (void)activity;
     LOGI("onPause");
+    rottr::logBootReport("DXVK load probe: onPause - game paused");
 }
 
 static void onStop(ANativeActivity* activity) {
@@ -165,7 +167,8 @@ static void onNativeWindowCreated(ANativeActivity* activity, ANativeWindow* wind
             g_android_state.screenWidth = width;
             g_android_state.screenHeight = height;
             LOGI("Window resized: %dx%d", width, height);
-            // TODO: Handle resize in graphics/video
+            graphics_on_resize(width, height);
+            rottr::logBootReport("DXVK load probe: window resized to %ux%u", width, height);
         }
     }
 }
