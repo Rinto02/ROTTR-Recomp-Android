@@ -44,6 +44,72 @@ constexpr uint64_t kArithmeticFlags = kFlagCarry | kFlagParity | kFlagAuxiliary 
 
 std::mutex g_unalignedAtomicMutex;
 
+// S31: Page-translation cache (TLB-like) for guest memory
+// Direct-mapped cache with 256 entries (power of two for fast indexing)
+// Each entry caches a 4KB page translation: guest RIP -> host pointer + permissions
+struct PageTranslationCache {
+    struct Entry {
+        uint64_t guestPage = 0;     // Guest 4KB page base address
+        void* hostPage = nullptr;   // Host pointer to page base
+        uint32_t prot = 0;          // Page permissions
+        uint64_t epoch = 0;         // Invalidation epoch
+        bool valid = false;
+    };
+    
+    static constexpr size_t kEntries = 256;  // Power of two
+    Entry entries[kEntries];
+    uint64_t epoch = 0;
+    
+    void sync() {
+        // Check if we need to invalidate due to global epoch changes
+        // In a real implementation, we'd check a global epoch counter
+        // For now, just track our own epoch
+    }
+    
+    void flush() {
+        for (auto& entry : entries_) {
+            entry.valid = false;
+        }
+    }
+    
+    void* translate(uint64_t guestAddr, uint32_t requiredProt, X64GuestMemory& mem) {
+        const uint64_t pageBase = guestAddr & ~0xFFFull;
+        const size_t index = (pageBase >> 12) & (kEntries - 1);
+        Entry& entry = entries_[index];
+        
+        if (entry.valid && entry.guestPage == (guestAddr & ~0xFFFull) && 
+            (entry.prot & 0x7) == 0x7) {  // Read/write/exec
+            return static_cast<char*>(entry.hostPage) + (guestAddr & 0xFFF);
+        }
+        
+        // Cache miss - do full translation
+        rottr_mem_result r;
+        if (rottr_guest_check(mem_, guestAddr, 1, 0x7, &r) != 1) {
+            return nullptr;
+        }
+        
+        // Cache the translation
+        entries_[pageBase >> 12 & (kEntries - 1)] = {guestAddr & ~0xFFFull, r.host, 0x7, 0, true};
+        return r.host;
+    }
+    
+    void invalidate(uint64_t address, size_t size) {
+        if (size == 0) {
+            for (auto& entry : entries_) entry.valid = false;
+            return;
+        }
+        uint64_t end = address + size;
+        for (uint64_t addr = address; addr < end; addr += 0x1000) {
+            size_t index = (addr >> 12) & (kEntries - 1);
+            entries_[index].valid = false;
+        }
+    }
+    
+private:
+    Entry entries_[kEntries];
+    X64GuestMemory mem_;
+};
+
 enum class AtomicOp { Add, Sub, Or, And, Xor, Exchange };
 enum class StringKind { Movs, Cmps, Scas, Lods, Stos };
 
@@ -421,6 +487,69 @@ private:
         uint64_t imm = 0;
         size_t size = 8;
     };
+
+    // S31: Page-translation cache for hot memory access
+    struct PageTranslationCache {
+        struct Entry {
+            uint64_t guestPage = 0;
+            void* hostPage = nullptr;
+            uint32_t prot = 0;
+            uint64_t epoch = 0;
+            bool valid = false;
+        };
+        
+        static constexpr size_t kEntries = 256;
+        Entry entries[256];
+        
+        void flush() {
+            for (auto& entry : entries_) entry.valid = false;
+        }
+        
+        void* translate(uint64_t guestAddr, uint32_t requiredProt, X64GuestMemory& mem) {
+            const uint64_t pageBase = guestAddr & ~0xFFFull;
+            const size_t index = (pageBase >> 12) & 255;
+            Entry& entry = entries_[index];
+            
+            if (entry.valid && entry.guestPage == (guestAddr & ~0xFFFull) && 
+                (entry.prot & 0x7) == 0x7) {
+                return static_cast<char*>(entry.hostPage) + (guestAddr & 0xFFF);
+            }
+            
+            rottr_mem_result r;
+            if (rottr_guest_check(mem, guestAddr, 1, 0x7, &r) != 1) {
+                return nullptr;
+            }
+            
+            entries_[((guestAddr & ~0xFFFull) >> 12) & 255] = {guestAddr & ~0xFFFull, r.host, 0x7, 0, true};
+            return r.host;
+        }
+        
+        void invalidate(uint64_t address, size_t size) {
+            if (size == 0) {
+                for (auto& entry : entries_) entry.valid = false;
+                return;
+            }
+            uint64_t end = address + size;
+            for (uint64_t addr = address; addr < end; addr += 0x1000) {
+                entries_[(addr >> 12) & 255].valid = false;
+            }
+        }
+        
+        void flush() {
+            for (auto& entry : entries_) entry.valid = false;
+        }
+
+    private:
+        struct Entry {
+            uint64_t guestPage = 0;
+            void* hostPage = nullptr;
+            uint32_t prot = 0;
+            bool valid = false;
+        };
+        Entry entries[256];
+    };
+    
+    PageTranslationCache tlb_;
 
     // ---- failure bookkeeping ----
     bool memFault(uint64_t address) {
