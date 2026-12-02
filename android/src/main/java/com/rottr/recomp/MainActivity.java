@@ -127,7 +127,39 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel", null).show();
             return;
         }
-        showBootScreen();
+        // S45: If census.json doesn't exist, run analysis first, then show boot screen.
+        // This runs in the background so the UI doesn't block.
+        java.io.File censusFile = LogUtils.getCensusFile();
+        if (censusFile == null || !censusFile.isFile()) {
+            LogUtils.i(TAG, "census.json not found; running automatic analysis before play");
+            analyzeGameFolderThenPlay();
+        } else {
+            showBootScreen();
+        }
+    }
+
+    private void analyzeGameFolderThenPlay() {
+        if (gameFolder == null) return;
+        final Uri folder = gameFolder;
+        new Thread(() -> {
+            try {
+                LogUtils.i(TAG, "Starting automatic whole-folder PE census");
+                String[] files = GameFolder.listPeFiles(getContentResolver(), folder);
+                String json = NativeBridge.analyzeGameFiles(getContentResolver(), files);
+                java.io.File directory = LogUtils.getLogDirectory();
+                if (directory == null || (!directory.isDirectory() && !directory.mkdirs()))
+                    throw new java.io.IOException("Diagnostics directory is unavailable");
+                java.io.File output = new java.io.File(directory, "census.json");
+                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(output)) {
+                    stream.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    stream.getFD().sync();
+                }
+                LogUtils.i(TAG, "Automatic PE census complete: report=" + output.getAbsolutePath());
+            } catch (Exception error) {
+                LogUtils.exception("automatic analyze selected game folder", error);
+            }
+            runOnUiThread(this::showBootScreen);
+        }, "ROTTR-auto-census").start();
     }
 
     private void analyzeGameFolder() {

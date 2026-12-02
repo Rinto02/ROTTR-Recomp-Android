@@ -269,6 +269,13 @@ public final class LogUtils {
         return canWriteRootStorage();
     }
 
+    /** Returns the census.json file in the log directory. */
+    public static synchronized File getCensusFile() {
+        File dir = getLogDirectory();
+        if (dir == null) return null;
+        return new File(dir, "census.json");
+    }
+
     public static synchronized void close() {
         append("=== ROTTR diagnostic session ended ===");
         if (logcatProcess != null) {
