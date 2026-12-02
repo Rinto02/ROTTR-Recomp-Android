@@ -396,6 +396,11 @@ target_link_libraries(test_s29_audit PRIVATE rottr_core)
 target_compile_options(test_s29_audit PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s29_audit COMMAND test_s29_audit)
 
+add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
+target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
+target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s34_com_callback COMMAND test_s34_com_callback)
+
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
