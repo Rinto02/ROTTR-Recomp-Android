@@ -17,6 +17,14 @@
  * public Protect field. */
 #define ROTTR_MEM_GUARD_INTERNAL 0x08u
 
+/* S31: direct-mapped cache of recently validated single-page accesses. An
+ * entry packs the page index, the permission bits that were valid and the
+ * invalidation epoch into one atomically replaced 64-bit word. Any change to
+ * page state, protection or a guard page bumps the epoch, so a stale entry
+ * can never grant an access that the software page table forbids. */
+#define ROTTR_TLB_ENTRIES 64u
+#define ROTTR_TLB_PAGE_MASK 0xffffffu  /* 24-bit page index = 64 GB of 4 KB pages */
+
 struct rottr_guest_mem {
     void *base;                 /* mmap'd host address of the reservation */
     size_t size;                /* reservation size in bytes */
@@ -27,7 +35,39 @@ struct rottr_guest_mem {
     rottr_mem_region_info *regions;
     size_t region_count;
     size_t region_capacity;
+    atomic_uint tlb_epoch;      /* bumped on every page state/protection change */
+    _Atomic uint64_t tlb[ROTTR_TLB_ENTRIES];
 };
+
+static uint64_t tlb_key(size_t page, uint32_t prot, uint32_t epoch)
+{
+    return ((uint64_t)epoch << 32) | ((uint64_t)(prot & 0xffu) << 24) |
+           ((uint64_t)page & ROTTR_TLB_PAGE_MASK);
+}
+
+static void tlb_invalidate_one(rottr_guest_mem *mem)
+{
+    atomic_fetch_add_explicit(&mem->tlb_epoch, 1u, memory_order_release);
+}
+
+static void tlb_store(rottr_guest_mem *mem, size_t page, uint32_t prot)
+{
+    const uint32_t epoch =
+            atomic_load_explicit(&mem->tlb_epoch, memory_order_relaxed);
+    atomic_store_explicit(&mem->tlb[page & (ROTTR_TLB_ENTRIES - 1u)],
+                          tlb_key(page, prot, epoch), memory_order_relaxed);
+}
+
+static int tlb_lookup(const rottr_guest_mem *mem, size_t page, uint32_t prot)
+{
+    const uint32_t epoch =
+            atomic_load_explicit(&mem->tlb_epoch, memory_order_acquire);
+    const uint64_t key = atomic_load_explicit(
+            &mem->tlb[page & (ROTTR_TLB_ENTRIES - 1u)], memory_order_relaxed);
+    if ((uint32_t)(key >> 32) != epoch) return 0;
+    if ((size_t)(key & ROTTR_TLB_PAGE_MASK) != page) return 0;
+    return (((uint32_t)(key >> 24) & 0xffu) & prot) == prot;
+}
 
 /* Hook implemented in win32_host.cpp; may be absent in some builds. */
 extern void rottr_heap_release_guest_memory(void *mem);
@@ -55,6 +95,8 @@ struct host_window {
 };
 
 static struct host_window g_windows[ROTTR_MAX_WINDOWS];
+/* S31: the common case is no registered window, so skip the spinlock. */
+static atomic_int g_window_count;
 /* One recursive lock for the region table and page state: guest threads
  * allocate and free concurrently, and the public calls nest. */
 static pthread_mutex_t g_table_mutex;
@@ -101,6 +143,9 @@ static int window_translate(uintptr_t addr, size_t size, rottr_mem_result *resul
 {
     int i;
     int handled = 0;
+    if (atomic_load_explicit(&g_window_count, memory_order_acquire) == 0) {
+        return 0;
+    }
     window_lock();
     for (i = 0; i < ROTTR_MAX_WINDOWS; i++) {
         struct host_window *w = &g_windows[i];
@@ -149,6 +194,7 @@ int rottr_register_host_window(void *host, size_t size, void **outGuest)
     g_windows[i].guest = addr;
     g_windows[i].host = host;
     g_windows[i].size = size;
+    atomic_fetch_add_explicit(&g_window_count, 1, memory_order_release);
     window_unlock();
 
     if (outGuest != NULL) {
@@ -164,6 +210,7 @@ void rottr_unregister_host_window(void *guest)
     for (i = 0; i < ROTTR_MAX_WINDOWS; i++) {
         if (g_windows[i].used && g_windows[i].guest == (uintptr_t)guest) {
             g_windows[i].used = 0;
+            atomic_fetch_sub_explicit(&g_window_count, 1, memory_order_release);
             break;
         }
     }
@@ -217,6 +264,7 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
 {
     rottr_guest_mem *mem;
     size_t page_count;
+    size_t i;
 
     if (size == 0) {
         return NULL;
@@ -272,6 +320,11 @@ rottr_guest_mem *rottr_guest_reserve(size_t size)
     }
     mem->size = size;
     mem->page_count = page_count;
+    /* Epoch 0 would match a zero-filled cache entry: start at 1. */
+    atomic_init(&mem->tlb_epoch, 1u);
+    for (i = 0; i < ROTTR_TLB_ENTRIES; i++) {
+        atomic_init(&mem->tlb[i], 0);
+    }
     return mem;
 }
 
@@ -475,6 +528,7 @@ static void * rottr_guest_reserve_region_unlocked(rottr_guest_mem *mem, void *ad
             return NULL;
         }
     }
+    tlb_invalidate_one(mem);
     return (void *)((uintptr_t)mem->base + region_base);
 }
 
@@ -517,6 +571,7 @@ static int rottr_guest_release_region_unlocked(rottr_guest_mem *mem, void *addr,
     }
 
     remove_region_at(mem, (size_t)idx);
+    tlb_invalidate_one(mem);
     return 0;
 }
 
@@ -576,6 +631,7 @@ static int rottr_guest_commit_pages_unlocked(rottr_guest_mem *mem, uintptr_t add
     }
     apply_mprotect(mem, first, last,
                    mem->prot[first]); /* best effort; software check is authoritative */
+    tlb_invalidate_one(mem);
     return 0;
 }
 
@@ -605,6 +661,7 @@ static int rottr_guest_decommit_pages_unlocked(rottr_guest_mem *mem, uintptr_t a
         mem->prot[i] = ROTTR_MEM_NONE;
     }
     apply_mprotect(mem, first, last, ROTTR_MEM_NONE);
+    tlb_invalidate_one(mem);
     return 0;
 }
 
@@ -638,6 +695,7 @@ static int rottr_guest_protect_pages_unlocked(rottr_guest_mem *mem, uintptr_t ad
         mem->prot[i] = (uint8_t)prot;
     }
     apply_mprotect(mem, first, last, prot);
+    tlb_invalidate_one(mem);
     return 0;
 }
 
@@ -677,6 +735,16 @@ int rottr_guest_check(rottr_guest_mem *mem, uintptr_t addr, size_t size,
     if (check_range(mem, addr, size, &first, &last) != 0) {
         return 0;
     }
+    /* S31: a single-page access served from the validated-page cache avoids a
+     * second pass over the page table. Protection, commit and guard changes
+     * bump tlb_epoch, so a stale entry is never used. */
+    if (first == last && mem->page_count <= ROTTR_TLB_PAGE_MASK &&
+        tlb_lookup(mem, first, prot)) {
+        result->host = (void *)((uintptr_t)mem->base +
+                                (addr - (uintptr_t)mem->base));
+        result->ok = 1;
+        return 1;
+    }
     for (i = first; i <= last; i++) {
         if (mem->prot[i] & ROTTR_MEM_GUARD_INTERNAL) {
             /* One-shot guard page: record the fault address, clear the guard
@@ -687,11 +755,15 @@ int rottr_guest_check(rottr_guest_mem *mem, uintptr_t addr, size_t size,
                                  (uintptr_t)i * ROTTR_GUEST_PAGE_SIZE;
             mem->prot[i] &= (uint8_t)~ROTTR_MEM_GUARD_INTERNAL;
             apply_mprotect(mem, i, i, mem->prot[i]);
+            tlb_invalidate_one(mem);
         }
         if (mem->state[i] != ROTTR_REGION_COMMITTED ||
             (mem->prot[i] & prot) != prot) {
             return 0;
         }
+    }
+    if (first == last && mem->page_count <= ROTTR_TLB_PAGE_MASK) {
+        tlb_store(mem, first, mem->prot[first]);
     }
     result->host = (void *)((uintptr_t)mem->base + (addr - (uintptr_t)mem->base));
     result->ok = 1;
@@ -764,6 +836,7 @@ int rottr_guest_take_guard(rottr_guest_mem *mem, uintptr_t addr, size_t size)
                                  (uintptr_t)i * ROTTR_GUEST_PAGE_SIZE;
             mem->prot[i] &= (uint8_t)~ROTTR_MEM_GUARD_INTERNAL;
             apply_mprotect(mem, i, i, mem->prot[i]);
+            tlb_invalidate_one(mem);
             hit = 1;
         }
     }

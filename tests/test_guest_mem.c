@@ -130,6 +130,26 @@ int main(void)
         check_fail("adjacent pages enforced independently",
                    rottr_guest_check(mem, p0 + 4095, 1, ROTTR_MEM_READ, &r) == 0 &&
                    rottr_guest_check(mem, p0 + 4096, 1, ROTTR_MEM_READ, &r) == 1);
+
+        /* S31: the validated-page cache must never survive a protection or
+         * commit change on the page it describes. */
+        check_fail("cache seeded by an allowed access",
+                   rottr_guest_check(mem, p1, 1, ROTTR_MEM_READ, &r) == 1);
+        check_fail("protection change invalidates cached permission",
+                   rottr_guest_protect_pages(mem, p1, 4096, ROTTR_MEM_NONE) == 0 &&
+                   rottr_guest_check(mem, p1, 1, ROTTR_MEM_READ, &r) == 0);
+        check_fail("read-only page rejects write after cache seed",
+                   rottr_guest_protect_pages(mem, p1, 4096, ROTTR_MEM_READ) == 0 &&
+                   rottr_guest_check(mem, p1, 1, ROTTR_MEM_WRITE, &r) == 0);
+        check_fail("re-commit and recache",
+                   rottr_guest_commit_pages(mem, p1, 4096) == 0 &&
+                   rottr_guest_check(mem, p1 + 8, 1, ROTTR_MEM_READ, &r) == 1);
+        check_fail("decommit invalidates cached page",
+                   rottr_guest_decommit_pages(mem, p1, 4096) == 0 &&
+                   rottr_guest_check(mem, p1 + 8, 1, ROTTR_MEM_READ, &r) == 0);
+        check_fail("re-commit restores access",
+                   rottr_guest_commit_pages(mem, p1, 4096) == 0 &&
+                   rottr_guest_check(mem, p1 + 8, 1, ROTTR_MEM_WRITE, &r) == 1);
     }
 
     /* ---- Step 7: release and query regions, 64 KB granularity ---- */

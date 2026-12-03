@@ -406,6 +406,11 @@ target_link_libraries(test_x64_cpuid PRIVATE rottr_core)
 target_compile_options(test_x64_cpuid PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_cpuid COMMAND test_x64_cpuid)
 
+add_executable(test_s31_interpreter tests/test_s31_interpreter.cpp)
+target_link_libraries(test_s31_interpreter PRIVATE rottr_core)
+target_compile_options(test_s31_interpreter PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s31_interpreter COMMAND test_s31_interpreter)
+
 add_executable(test_x64_vex_audit tests/test_x64_vex_audit.cpp)
 target_link_libraries(test_x64_vex_audit PRIVATE rottr_core)
 target_compile_options(test_x64_vex_audit PRIVATE -Wall -Wextra -Werror)

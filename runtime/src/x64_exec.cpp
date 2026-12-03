@@ -27,6 +27,7 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -49,6 +50,27 @@ constexpr uint64_t kArithmeticFlags = kFlagCarry | kFlagParity | kFlagAuxiliary 
                                       kFlagZero | kFlagSign | kFlagOverflow;
 
 std::mutex g_unalignedAtomicMutex;
+
+// S31: how many guest instructions may run between two safe points.
+constexpr uint64_t kSafePointInterval = 64;
+
+// S31: number of Jcc instructions dispatched by the fused compare-and-branch
+// path instead of a full loop iteration. Diagnostic only, so it stays a plain
+// thread-local increment on the hot path.
+thread_local uint64_t g_fusedBranches = 0;
+
+// True when `address` starts with the short (0x70-0x7F) or near
+// (0x0F 0x80-0x8F) encoding of a conditional branch. Reading the two opcode
+// bytes avoids a second decode for the instructions that are not followed by
+// a branch, which is the common case.
+bool looksLikeJcc(const X64GuestMemory& memory, uint64_t address) {
+    if (memory.data == nullptr || address < memory.base) return false;
+    const uint64_t offset = address - memory.base;
+    if (offset + 2 > memory.size) return false;
+    const uint8_t* p = memory.data + offset;
+    return (p[0] >= 0x70 && p[0] <= 0x7f) ||
+           (p[0] == 0x0f && p[1] >= 0x80 && p[1] <= 0x8f);
+}
 
 enum class AtomicOp { Add, Sub, Or, And, Xor, Exchange };
 enum class StringKind { Movs, Cmps, Scas, Lods, Stos };
@@ -2731,8 +2753,17 @@ X64RunResult Executor::run(uint64_t budget) {
 #endif
     };
 
+    // S31: the branch-fusion A/B switch used by the performance test (and
+    // available on the phone for diagnosis). Read once per guest call.
+    const bool fusionDisabled = std::getenv("ROTTR_X64_NO_FUSION") != nullptr;
+
     while (executed < budget) {
-        if (pollX64ExecutionControl(cpu_, executed)) {
+        // S31: stop requests and safe points are polled every 64 instructions
+        // instead of before every instruction. The status polls were a large
+        // share of the loop cost; one safe point per 64 instructions keeps
+        // stop-the-world and pause latency in the tens of microseconds.
+        if ((executed & (kSafePointInterval - 1U)) == 0 &&
+            pollX64ExecutionControl(cpu_, executed)) {
             result.reason = X64StopReason::StopRequested;
             break;
         }
@@ -2808,6 +2839,41 @@ X64RunResult Executor::run(uint64_t budget) {
         if (flow == Flow::Halt) {
             result.reason = X64StopReason::Halted;
             break;
+        }
+
+        // S31: a conditional branch almost always directly follows the compare
+        // that sets its flags. Dispatch it here, as one step, instead of
+        // repeating the poll, decode and copy for it on the next iteration.
+        // The branch only reads flags, so running it before the next safe
+        // point changes no architectural state.
+        if (!fusionDisabled && flow == Flow::Next && executed < budget &&
+            looksLikeJcc(mem_, cpu_.rip)) {
+            const uint64_t branchRip = cpu_.rip;
+            const X64Instruction* branch = nullptr;
+            if (cache.decode(mem_, branchRip, branch) == X64DecodeStatus::Ok) {
+                start_ = branchRip;
+                next_ = branchRip + branch->info.length;
+                cur_ = *branch;
+                const Flow branchFlow = execJcc(cur_.info.mnemonic);
+                if (branchFlow == Flow::Fail) {
+                    if (!exceptionHandled_) {
+                        result.reason = stop_;
+                        result.faultAddress = faultAddress_;
+                        if (stop_ == X64StopReason::UnsupportedInstruction) {
+                            reportUnsupported(cur_.bytes, cur_.info.length,
+                                              ZydisMnemonicGetString(
+                                                      cur_.info.mnemonic));
+                        }
+                        break;
+                    }
+                    exceptionHandled_ = false;
+                } else {
+                    if (branchFlow == Flow::Next) cpu_.rip = next_;
+                    ++executed;
+                    updateBootReportInstructionCount(executed);
+                    ++g_fusedBranches;
+                }
+            }
         }
     }
     // K5.3: report the per-thread guest instruction execution rate.
@@ -7105,6 +7171,10 @@ X64RunResult runX64Exec(rottr_cpu& cpu, const X64GuestMemory& memory,
                         uint64_t instructionBudget) {
     Executor executor(cpu, memory);
     return executor.run(instructionBudget);
+}
+
+uint64_t x64ExecFusedBranchCount() {
+    return g_fusedBranches;
 }
 
 bool x64ExecIsDefaultBackend() {
