@@ -5,12 +5,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <chrono>
-#include <thread>
-#include <string>
-#include <fstream>
-#include <vector>
-#include <cstdint>
 
 namespace rottr {
 namespace {
@@ -61,64 +55,20 @@ bool VulkanRenderer::init(const char* surfaceExtension, const SurfaceFactory& cr
     requested_ = {width, height};
     presented_ = 0;
 
-    // S38: Load pipeline cache from disk if available
-    std::string cachePath = "/data/data/com.rottr.recomp/files/dxvk-pipeline-cache.bin";
-    FILE* cacheFile = std::fopen("/data/data/com.rottr.recomp/files/dxvk-pipeline-cache.bin", "rb");
-    std::vector<uint8_t> cacheBlob;
-    if (cacheFile) {
-        std::fseek(cacheFile, 0, SEEK_END);
-        long fileSize = std::ftell(cacheFile);
-        std::fseek(cacheFile, 0, SEEK_SET);
-        if (fileSize > 0) {
-            cacheBlob.resize(fileSize);
-            std::fread(cacheBlob.data(), 1, fileSize, cacheFile);
-        }
-        std::fclose(cacheFile);
-    }
-    pipelineCacheBlob_ = std::move(cacheBlob);
-
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "ROTTR-Recomp";
     app.apiVersion = VK_API_VERSION_1_1;
     const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension};
-    VkInstanceCreateInfo instanceInfo{};
-    instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    instanceInfo.pApplicationInfo = &app;
-    instanceInfo.enabledExtensionCount = 2;
-    instanceInfo.ppEnabledExtensionNames = extensions;
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    info.pApplicationInfo = &app;
+    info.enabledExtensionCount = 2;
+    info.ppEnabledExtensionNames = extensions;
     logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
          extensions[0], extensions[1], width, height);
 
-    // S38: Create pipeline cache if we have cached data
-    VkPipelineCacheCreateInfo cacheInfo{};
-    cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    if (!pipelineCacheBlob_.empty()) {
-        VkPipelineCacheCreateInfo cacheInfo{};
-        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-        cacheInfo.initialDataSize = pipelineCacheBlob_.size();
-        cacheInfo.pInitialData = pipelineCacheBlob_.data();
-        VkPipelineCache tempCache = VK_NULL_HANDLE;
-        if (vkCreatePipelineCache(physical_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
-            // Store for device creation
-            pipelineCacheBlob_ = std::move(pipelineCacheBlob_); // Keep the blob for device creation
-        }
-    }
-
-    VkApplicationInfo app{};
-    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "ROTTR-Recomp";
-    app.apiVersion = VK_API_VERSION_1_1;
-    const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension};
-    VkInstanceCreateInfo instanceInfo{};
-    instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    instanceInfo.pApplicationInfo = &app;
-    instanceInfo.enabledExtensionCount = 2;
-    instanceInfo.ppEnabledExtensionNames = extensions;
-    logf(false, "Vulkan init requested: API 1.1, extensions %s and %s, requested surface %ux%u",
-         extensions[0], extensions[1], width, height);
-
-    const bool ok = check(vkCreateInstance(&instanceInfo, nullptr, &instance_), "vkCreateInstance") &&
+    const bool ok = check(vkCreateInstance(&info, nullptr, &instance_), "vkCreateInstance") &&
                     check(createSurface(instance_, &surface_), "create surface") &&
                     pickDevice() && createDevice() && createSwapchain();
     if (!ok) destroy();
@@ -196,19 +146,6 @@ bool VulkanRenderer::createDevice() {
     info.pQueueCreateInfos = &queue;
     info.enabledExtensionCount = 1;
     info.ppEnabledExtensionNames = &swapchainExtension;
-    
-    // S38: Use pipeline cache if available
-    if (!pipelineCacheBlob_.empty()) {
-        VkPipelineCacheCreateInfo cacheInfo{};
-        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-        cacheInfo.initialDataSize = pipelineCacheBlob_.size();
-        cacheInfo.pInitialData = pipelineCacheBlob_.data();
-        VkPipelineCache tempCache = VK_NULL_HANDLE;
-        if (vkCreatePipelineCache(device_, &cacheInfo, nullptr, &tempCache) == VK_SUCCESS) {
-            info.pPipelineCache = tempCache;
-        }
-    }
-    
     if (!check(vkCreateDevice(physical_, &info, nullptr, &device_), "vkCreateDevice")) return false;
     vkGetDeviceQueue(device_, queueFamily_, 0, &queue_);
 
@@ -336,12 +273,8 @@ bool VulkanRenderer::createSwapchain() {
     info.compositeAlpha = alpha;
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // always supported; paces to the display
     info.clipped = VK_TRUE;
-    rottr::logBootReport("DXVK load probe: Vulkan vkCreateSwapchainKHR called");
-    if (!check(vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_), "vkCreateSwapchainKHR")) {
-        rottr::logBootReport("DXVK load probe: vkCreateSwapchainKHR FAILED");
+    if (!check(vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_), "vkCreateSwapchainKHR"))
         return false;
-    }
-    rottr::logBootReport("DXVK load probe: vkCreateSwapchainKHR SUCCEEDED");
 
     VkAttachmentDescription color{};
     color.format = format_;
@@ -412,31 +345,16 @@ bool VulkanRenderer::createSwapchain() {
 }
 
 void VulkanRenderer::destroySwapchain() {
-    // S38: Save pipeline cache before destroying
-    savePipelineCache();
-    
     for (VkSemaphore s : renderDone_) vkDestroySemaphore(device_, s, nullptr);
     for (VkFramebuffer f : framebuffers_) vkDestroyFramebuffer(device_, f, nullptr);
     for (VkImageView v : views_) vkDestroyImageView(device_, v, nullptr);
+    renderDone_.clear();
+    framebuffers_.clear();
+    views_.clear();
     if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
     if (swapchain_ != VK_NULL_HANDLE) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     renderPass_ = VK_NULL_HANDLE;
     swapchain_ = VK_NULL_HANDLE;
-}
-
-void VulkanRenderer::savePipelineCache() {
-    if (device_ != VK_NULL_HANDLE && pipelineCacheBlob_.empty()) {
-        // TODO: Save pipeline cache to disk
-        // VkPipelineCacheCreateInfo info{};
-        // info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-        // size_t sz = 0;
-        // if (vkGetPipelineCacheData(device_, pipelineCache_, &sz, nullptr) == VK_SUCCESS && sz > 0) {
-        //     std::vector<uint8_t> blob(sz);
-        //     vkGetPipelineCacheData(device_, pipelineCache_, &sz, blob.data());
-        //     std::ofstream cacheFile(cachePath, std::ios::binary);
-        //     cacheFile.write(reinterpret_cast<char*>(blob.data()), blob.size());
-        // }
-    }
 }
 
 bool VulkanRenderer::recreateSwapchain() {
@@ -499,16 +417,6 @@ bool VulkanRenderer::record(uint32_t imageIndex, float seconds) {
 bool VulkanRenderer::drawFrame(float seconds) {
     if (device_ == VK_NULL_HANDLE) return false;
     if (swapchain_ == VK_NULL_HANDLE) return createSwapchain();
-    
-    // S36: Handle pause/resume - if we're in a paused state, wait for resume
-    // The Android lifecycle manages this via onPause/onResume
-    if (!g_running.load()) {
-        rottr::logBootReport("DXVK load probe: frame skipped - game paused");
-        // Game is paused, wait briefly and retry
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
-        return true;
-    }
-    
     if (!check(vkWaitForFences(device_, 1, &frameDone_, VK_TRUE, kFenceTimeoutNs), "vkWaitForFences"))
         return false;
 
@@ -545,11 +453,7 @@ bool VulkanRenderer::drawFrame(float seconds) {
     const VkResult shown = vkQueuePresentKHR(queue_, &present);
     if (shown == VK_ERROR_OUT_OF_DATE_KHR) return recreateSwapchain();
     if (shown != VK_SUBOPTIMAL_KHR && !check(shown, "vkQueuePresentKHR")) return false;
-    if (++presented_ == 1) {
-        logf(false, "first frame presented");
-        rottr::logBootReport("DXVK load probe: FIRST GAME FRAME PRESENTED");
-        rottr::updateBootReportVulkanState(true, presented_);
-    }
+    if (++presented_ == 1) logf(false, "first frame presented");
 
     // SUBOPTIMAL can persist on rotated Android displays; rebuild only if the size changed.
     if (shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR) {
