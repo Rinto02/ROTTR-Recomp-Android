@@ -5,6 +5,8 @@
 #include "com_thunks_gen.h"
 #include "rottr/com_proxy.h"
 
+#include "rottr/boot_report.h"
+
 #include "rottr/dxvk_probe.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
