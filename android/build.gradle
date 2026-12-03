@@ -2,6 +2,8 @@
 buildscript {
     repositories {
         google()
+        // Google-hosted Maven Central mirror avoids rate limits on repo.maven.apache.org.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -70,6 +72,8 @@ androidComponents {
 
 repositories {
     google()
+    // Keep the mirror ahead of Maven Central for AndroidX and transitive dependencies.
+    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
     mavenCentral()
 }
 
