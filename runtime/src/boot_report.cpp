@@ -619,13 +619,10 @@ void logDxvkDeviceCreationStart() {
 }
 
 void logDxvkDeviceCreationResult(bool success, uint32_t hr) {
-    if (success) {
-        logBootReport("DXVK load probe: D3D11 device creation SUCCEEDED (hr=0x" + 
-                       std::to_string(hr) + ")");
-    } else {
-        logBootReport("DXVK load probe: D3D11 device creation FAILED (hr=0x" + 
-                       std::to_string(hr) + ")");
-    }
+    char line[128];
+    std::snprintf(line, sizeof(line), "DXVK load probe: D3D11 device creation %s (hr=0x%08X)",
+                  success ? "SUCCEEDED" : "FAILED", static_cast<unsigned>(hr));
+    logBootReport(line);
 }
 
 void logDxvkProbeComplete() {

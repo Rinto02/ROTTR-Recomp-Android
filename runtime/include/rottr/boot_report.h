@@ -54,8 +54,7 @@ void updateBootReportInstructionCount(uint64_t executed);
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
 void logBootReport(const char* message);
 
-namespace rottr {
-// S33: DXVK load probe functions
+// S33: DXVK load probe lines (written to the boot report log).
 void logDxvkLoadStart();
 void logDxvkRendererInitResult(bool success);
 void logDxvkSwapchainCreationStart();
@@ -63,13 +62,6 @@ void logDxvkSwapchainCreationResult(bool success);
 void logDxvkDeviceCreationStart();
 void logDxvkDeviceCreationResult(bool success, uint32_t hr);
 void logDxvkProbeComplete();
-
-}  // namespace rottr
-
-// S38: Pipeline cache persistence functions
-namespace rottr {
-void savePipelineCache();
-}
 
 class BootReportSession {
 public:
