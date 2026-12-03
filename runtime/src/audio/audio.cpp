@@ -14,6 +14,7 @@
 #include "audio/audio_types.h"
 
 #include "audio/audio_mix.h"
+#include "audio/voice_mixer.h"
 #include "rottr/boot_report.h"
 
 #include <algorithm>
@@ -92,6 +93,8 @@ aaudio_data_callback_result_t dataCallback(AAudioStream*,
     const rottr::AudioFill fill = rottr::audioFill(
             out, static_cast<size_t>(numFrames), channels, &pullForDevice, nullptr);
     if (fill.underrun) g_engine.underruns.fetch_add(1, std::memory_order_relaxed);
+    // S40: mix the XAudio2 and DirectSound voices the guest submitted.
+    rottr::audioVoiceMix(out, static_cast<size_t>(numFrames), channels);
     drainFallback(out, static_cast<size_t>(numFrames) * channels);
 
     const float volume = g_engine.volume.load(std::memory_order_relaxed);

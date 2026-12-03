@@ -274,6 +274,8 @@ if(ANDROID AND NOT ROTTR_TERMUX_HOST)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/vulkan_backend.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/voice_mixer.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/guest_audio_structs.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/xaudio_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/wasapi_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/dsound_host.cpp
@@ -697,6 +699,14 @@ add_executable(test_s37_bc_fallback tests/test_s37_bc_fallback.cpp
 target_include_directories(test_s37_bc_fallback PRIVATE runtime/include runtime/src)
 target_compile_options(test_s37_bc_fallback PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s37_bc_fallback COMMAND test_s37_bc_fallback)
+
+# S40: XAudio2 / DirectSound voice mixing.
+add_executable(test_s40_voice_mixer tests/test_s40_voice_mixer.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/voice_mixer.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/guest_audio_structs.cpp)
+target_include_directories(test_s40_voice_mixer PRIVATE runtime/include runtime/src)
+target_compile_options(test_s40_voice_mixer PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s40_voice_mixer COMMAND test_s40_voice_mixer)
 
 # S36: swapchain/present policy and presented-frame statistics.
 add_executable(test_s39_audio_mix tests/test_s39_audio_mix.cpp
