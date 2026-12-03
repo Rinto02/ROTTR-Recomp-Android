@@ -250,7 +250,7 @@ int main(int argc, char** argv) {
         return child(argv[2], true, argv[3]);
     }
 
-    // /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+    // ROTTR_TEST_TMP keeps test files in an isolated writable directory.
     const char* tmpDir = std::getenv("ROTTR_TEST_TMP");
     char path[512] = {};
     std::snprintf(path, sizeof(path), "%s/rottr_step41_%ld.bin",
