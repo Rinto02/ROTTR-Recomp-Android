@@ -176,6 +176,8 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_user.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_extra.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/voice_mixer.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/waveout.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_locale.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/saf_fs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/settings.cpp
@@ -272,9 +274,7 @@ if(ANDROID AND NOT ROTTR_ANDROID_HOST_TESTS)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/vulkan_backend.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/voice_mixer.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/guest_audio_structs.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/waveout.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/xaudio_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/wasapi_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/dsound_host.cpp
