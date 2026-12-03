@@ -97,7 +97,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 
 ### Phase F. Graphics
 - [ ] **S33** Prove DXVK loads and a device is created (audit 2 Dec: only build packaging changed; add probe and report lines)
-- [ ] **S34** Support guest COM callbacks (audit 2 Dec: no test for host-to-guest COM call)
+- [x] **S34** Support guest COM callbacks
+  - Guest objects get native host surrogates whose thunks marshal AAPCS64 arguments into the Win64 guest call (`callGuestProcArgs`). `test_s34_com_guest` calls guest-implemented `ID3DInclude` and `ID3D11DeviceChild` from host code (register + stack args, QI/AddRef/Release). (audit 2 Dec: no test for host-to-guest COM call)
 - [ ] **S35** Verify D3D11/DXGI interface coverage (audit 2 Dec: no interface audit)
 - [ ] **S36** Present the first game frame (audit 2 Dec: no swap-chain, Present or resize work)
 - [ ] **S37** Connect the BC6H/BC7 fallback if the phone needs it (audit 2 Dec: rottr_bc_decode is never called)

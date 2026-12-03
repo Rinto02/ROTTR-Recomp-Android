@@ -688,31 +688,36 @@ uint64_t resolveGuestCallback(uint64_t handle) {
     return 0;
 }
 
-bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
-                   const X64GuestMemory& memory,
-                   uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9,
-                   uint64_t& outResult) {
-    uint64_t guestAddr = resolveGuestCallback(handle);
-    if (!guestAddr) return false;
+bool callGuestProcArgs(uint64_t guestAddr, rottr_cpu& cpu,
+                       const X64GuestMemory& memory, const uint64_t* args,
+                       size_t argCount, uint64_t& outResult) {
+    if (!guestAddr || args == nullptr || argCount == 0) return false;
 
     const rottr_cpu savedCpu = cpu;
     const uint64_t originalRsp = cpu.gpr[4];
+    const size_t stackCount = argCount > 4 ? argCount - 4 : 0;
+    const uint64_t reserve = 0x28U + static_cast<uint64_t>(stackCount) * 8U;
     if (!memory.writable || memory.data == nullptr ||
         originalRsp < memory.base ||
         originalRsp - memory.base > memory.size ||
-        originalRsp - memory.base < 0x28U)
+        originalRsp - memory.base < reserve)
         return false;
-    const uint64_t entryOffset = originalRsp - memory.base - 0x28U;
-    if (memory.size - entryOffset < sizeof(uint64_t)) return false;
+    const uint64_t entryOffset = originalRsp - memory.base - reserve;
+    if (memory.size - entryOffset < reserve) return false;
 
-    // Set up Windows x64 calling convention args.
-    cpu.gpr[1] = rcx;   // RCX
-    cpu.gpr[2] = rdx;   // RDX
-    cpu.gpr[8] = r8;    // R8
-    cpu.gpr[9] = r9;    // R9
+    // Set up Windows x64 calling convention args: RCX, RDX, R8, R9, then the
+    // caller's shadow space and the remaining arguments on the guest stack.
+    if (argCount > 0) cpu.gpr[1] = args[0];  // RCX
+    if (argCount > 1) cpu.gpr[2] = args[1];  // RDX
+    if (argCount > 2) cpu.gpr[8] = args[2];  // R8
+    if (argCount > 3) cpu.gpr[9] = args[3];  // R9
+    for (size_t i = 0; i < stackCount; ++i) {
+        std::memcpy(memory.data + entryOffset + 0x28U + i * 8U,
+                    &args[4 + i], sizeof(uint64_t));
+    }
 
     // Reserve the 32-byte Windows home area and place the return sentinel.
-    cpu.gpr[4] = originalRsp - 0x28U;
+    cpu.gpr[4] = originalRsp - reserve;
     std::memcpy(memory.data + entryOffset,
                 &kGuestReturnSentinel, 8);
 
@@ -754,6 +759,16 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
         }
     }
     return false;
+}
+
+bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
+                   const X64GuestMemory& memory,
+                   uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9,
+                   uint64_t& outResult) {
+    const uint64_t guestAddr = resolveGuestCallback(handle);
+    if (!guestAddr) return false;
+    const uint64_t args[4] = {rcx, rdx, r8, r9};
+    return callGuestProcArgs(guestAddr, cpu, memory, args, 4, outResult);
 }
 
 }  // namespace rottr

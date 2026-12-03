@@ -4,11 +4,15 @@
 
 #include "com_thunks_gen.h"
 
+#include "rottr/boot_report.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <new>
+#include <string>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -129,6 +133,89 @@ bool callAapcs64Method(void* function, const ComMethodMeta& method,
     return true;
 }
 
+// ---- S34: host surrogates for guest-implemented COM objects ----
+//
+// A guest object that implements an interface (for example ID3DInclude) can be
+// handed to host code. `GuestComObject` is a native object whose first field is
+// a vtable of generated AAPCS64 thunks. Each thunk forwards its arguments to
+// rottr_com_guest_dispatch, which calls the guest vtable slot through the x64
+// executor with the Windows x64 convention.
+struct GuestComObject {
+    void** vtable;  // must stay first: host code reads the vtable at offset 0
+    uint64_t guestThis;
+    uint64_t guestVtable;
+    uint32_t ifaceId;
+    uint32_t refs;
+};
+
+std::unordered_map<uint64_t, GuestComObject*> g_guestObjects;
+std::unordered_map<uint32_t, std::vector<void*>> g_hostVtables;
+
+// Slots without a generated method still need a callable native entry point.
+// A host call there fails with E_NOTIMPL instead of jumping through null.
+uint64_t com_host_notimpl() {
+    logBootReport("UNIMPL com!guest object has no method for this vtable slot");
+    return 0x80004001u;
+}
+
+// Builds (once) the native vtable for `ifaceId`. Caller holds g_mu.
+const std::vector<void*>& hostVtableFor(uint32_t ifaceId) {
+    std::vector<void*>& slots = g_hostVtables[ifaceId];
+    if (!slots.empty()) return slots;
+    const auto iface = g_ifaceSlots.find(ifaceId);
+    if (iface == g_ifaceSlots.end()) return slots;
+    slots.assign(iface->second.size(),
+                 reinterpret_cast<void*>(&com_host_notimpl));
+    for (size_t slot = 0; slot < iface->second.size(); ++slot) {
+        const uint32_t methodIndex = iface->second[slot];
+        if (methodIndex < kComMethodCount)
+            slots[slot] = const_cast<void*>(kComHostThunkTable[methodIndex]);
+    }
+    return slots;
+}
+
+// Registers a guest object as a host-callable surrogate. Caller holds g_mu.
+// The guest pointer must already carry its own reference (COM QueryInterface
+// and create both hand over a referenced interface).
+uint64_t registerGuestObject(uint64_t guestThis, uint64_t guestVtable,
+                             uint32_t ifaceId) {
+    const std::vector<void*>& vt = hostVtableFor(ifaceId);
+    if (vt.empty() || guestThis == 0 || guestVtable == 0) return 0;
+    GuestComObject* object = new (std::nothrow) GuestComObject;
+    if (object == nullptr) return 0;
+    object->vtable = const_cast<void**>(vt.data());
+    object->guestThis = guestThis;
+    object->guestVtable = guestVtable;
+    object->ifaceId = ifaceId;
+    object->refs = 1;
+    const uint64_t host = reinterpret_cast<uint64_t>(object);
+    g_guestObjects[host] = object;
+    return host;
+}
+
+bool guestVtableSlot(uint64_t guestVtable, uint32_t slot, uint64_t& function) {
+    function = 0;
+    return guestRead(guestVtable + static_cast<uint64_t>(slot) * 8U, &function,
+                     sizeof(function)) && function != 0;
+}
+
+// Calls Release on a guest interface pointer the host is not going to keep.
+// Uses the active guest CPU; silently does nothing when there is none.
+void releaseGuestPointer(uint64_t guestPointer) {
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || guestPointer == 0) return;
+    uint64_t guestVtable = 0;
+    uint64_t release = 0;
+    if (!guestRead(guestPointer, &guestVtable, sizeof(guestVtable)) ||
+        !guestVtableSlot(guestVtable, 2, release))
+        return;
+    const uint64_t args[1] = {guestPointer};
+    uint64_t ignored = 0;
+    const rottr_cpu outer = *cpu;
+    if (!callGuestProcArgs(release, *cpu, *memory, args, 1, ignored))
+        *cpu = outer;  // a failed callback must not clobber the caller
+}
 
 }  // namespace
 
@@ -383,6 +470,139 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
                               ROTTR_MEM_RELEASE);
         }
         return result;
+    }
+    return result;
+}
+
+// ---- S34: host-to-guest COM calls ----
+
+uint64_t com_guest_object_create(uint64_t guestVtable, uint64_t guestThis,
+                                 uint32_t ifaceId) {
+    if (guestVtable == 0 || guestThis == 0) return 0;
+    com_proxy_init();
+    std::lock_guard<std::mutex> lk(g_mu);
+    return registerGuestObject(guestThis, guestVtable, ifaceId);
+}
+
+uint64_t rottr_com_guest_dispatch(uint32_t ifaceId, uint32_t slot,
+                                  uint64_t hostObject, const uint64_t* args,
+                                  uint32_t argCount) {
+    if (hostObject == 0 || args == nullptr || argCount == 0)
+        return 0x80070057u;  // E_INVALIDARG
+    com_proxy_init();
+
+    GuestComObject* object = nullptr;
+    uint32_t methodIndex = 0xffffffffu;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto found = g_guestObjects.find(hostObject);
+        if (found != g_guestObjects.end()) object = found->second;
+        const auto iface = g_ifaceSlots.find(ifaceId);
+        if (iface != g_ifaceSlots.end() && slot < iface->second.size())
+            methodIndex = iface->second[slot];
+    }
+    if (object == nullptr || object->ifaceId != ifaceId)
+        return 0x80004005u;  // E_FAIL
+    if (methodIndex >= kComMethodCount) return 0x80004001u;  // E_NOTIMPL
+
+    const ComMethodMeta& method = kComMethodTable[methodIndex];
+    if (method.argCount != argCount) return 0x80070057u;  // E_INVALIDARG
+    for (uint32_t i = 0; i < method.argCount; ++i) {
+        if (method.argKinds[i] == COM_ARG_FLOAT) {
+            std::string message = "UNIMPL com!";
+            message += method.iface;
+            message += "::";
+            message += method.name;
+            message += " (float argument needs FP-register marshalling)";
+            logBootReport(message.c_str());
+            return 0x80004001u;  // E_NOTIMPL
+        }
+    }
+
+    rottr_cpu* cpu = activeGuestCpu();
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr) {
+        logBootReport("UNIMPL com!host-to-guest call outside a guest call");
+        return 0x80004005u;  // E_FAIL
+    }
+
+    uint64_t function = 0;
+    if (!guestVtableSlot(object->guestVtable, slot, function)) {
+        logBootReport("UNIMPL com!guest object has no method for this slot");
+        return 0x80004001u;  // E_NOTIMPL
+    }
+
+    std::array<uint64_t, 16> guestArgs{};
+    const uint32_t count = std::min<uint32_t>(argCount, 16);
+    for (uint32_t i = 1; i < count; ++i) guestArgs[i] = args[i];
+    guestArgs[0] = object->guestThis;
+
+    uint64_t result = 0;
+    const rottr_cpu outer = *cpu;
+    if (!callGuestProcArgs(function, *cpu, *memory, guestArgs.data(), count,
+                           result)) {
+        // A faulting COM method fails this call only; give the caller back
+        // the guest state it had before the callback.
+        *cpu = outer;
+        std::string message = "UNIMPL com!";
+        message += method.iface;
+        message += "::";
+        message += method.name;
+        message += " (guest method did not return)";
+        logBootReport(message.c_str());
+        return 0x80004005u;  // E_FAIL
+    }
+
+    if (std::strcmp(method.name, "QueryInterface") == 0 &&
+        static_cast<int32_t>(result) >= 0) {
+        uint64_t returned = 0;
+        if (!guestRead(args[2], &returned, sizeof(returned)) || returned == 0)
+            return 0x80004005u;  // E_FAIL
+        uint8_t requestedIid[16] = {};
+        const bool haveIid = guestRead(args[1], requestedIid, sizeof(requestedIid));
+        const bool wantsUnknown =
+            haveIid && std::memcmp(requestedIid, kIidUnknown,
+                                   sizeof(requestedIid)) == 0;
+        const uint32_t requested = haveIid ? ifaceIdForIid(args[1])
+                                           : kUnknownIfaceId;
+        uint64_t surrogate = 0;
+        if (returned == object->guestThis &&
+            (wantsUnknown || requested == object->ifaceId)) {
+            surrogate = hostObject;
+        } else if (requested != kUnknownIfaceId) {
+            uint64_t returnedVtable = 0;
+            if (guestRead(returned, &returnedVtable, sizeof(returnedVtable)) &&
+                returnedVtable != 0) {
+                std::lock_guard<std::mutex> lk(g_mu);
+                surrogate = registerGuestObject(returned, returnedVtable,
+                                                requested);
+            }
+        }
+        if (surrogate == 0) {
+            const uint64_t nullInterface = 0;
+            releaseGuestPointer(returned);
+            guestWrite(args[2], &nullInterface, sizeof(nullInterface));
+            return 0x80004002u;  // E_NOINTERFACE
+        }
+        if (!guestWrite(args[2], &surrogate, sizeof(surrogate)))
+            return 0x80004005u;  // E_FAIL
+        return result;
+    }
+
+    if (std::strcmp(method.name, "AddRef") == 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        ++object->refs;
+        return result;
+    }
+    if (std::strcmp(method.name, "Release") == 0) {
+        bool drop = result == 0;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (object->refs != 0) --object->refs;
+            if (object->refs == 0) drop = true;
+            if (drop) g_guestObjects.erase(hostObject);
+        }
+        if (drop) delete object;
     }
     return result;
 }

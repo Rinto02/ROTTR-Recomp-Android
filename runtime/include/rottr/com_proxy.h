@@ -25,6 +25,23 @@ uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId);
 // Returns the host object behind a guest proxy, or nullptr.
 void* com_proxy_host_object(uint64_t guestProxy);
 
+// ---- S34: host-to-guest COM callbacks ----
+// Creates a native COM object that forwards calls to a guest-implemented
+// interface. `guestThis` points at the guest object and `guestVtable` at its
+// vtable (both guest addresses). The returned pointer is a native object whose
+// vtable entries marshal their arguments to the guest method and execute it.
+// Returns 0 for an unknown interface or bad arguments.
+uint64_t com_guest_object_create(uint64_t guestVtable, uint64_t guestThis,
+                                 uint32_t ifaceId);
+
+// Dispatch behind the generated native thunks. Called on the host thread that
+// is already executing guest code (the active guest CPU and memory provide the
+// call context). Arguments follow the method metadata; float arguments are
+// refused with E_NOTIMPL rather than reading the wrong register class.
+uint64_t rottr_com_guest_dispatch(uint32_t ifaceId, uint32_t slot,
+                                  uint64_t hostObject, const uint64_t* args,
+                                  uint32_t argCount);
+
 // Resolves a guest GUID pointer to a generated interface id, or 0xffffffff.
 uint32_t com_proxy_iface_id_from_iid(uint64_t iidAddress);
 

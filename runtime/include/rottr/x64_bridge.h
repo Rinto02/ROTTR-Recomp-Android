@@ -127,6 +127,15 @@ bool callGuestProc(uint64_t handle, rottr_cpu& cpu,
                    uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9,
                    uint64_t& outResult);
 
+// Call the guest function at `guestAddr` with `argCount` Windows x64 integer
+// arguments: args[0..3] go in RCX/RDX/R8/R9, args[4..] on the guest stack
+// after the shadow space. Float arguments are not accepted (they would need
+// XMM0-3 marshalling); callers that have them must reject the call instead.
+// Used by the host-to-guest COM callback path (S34).
+bool callGuestProcArgs(uint64_t guestAddr, rottr_cpu& cpu,
+                       const X64GuestMemory& memory, const uint64_t* args,
+                       size_t argCount, uint64_t& outResult);
+
 // Process exit (step 31).
 bool isExitRequested();
 uint32_t getExitCode();

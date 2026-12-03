@@ -59,6 +59,9 @@ else()
         message(FATAL_ERROR "COM thunk generator did not produce com_thunks_gen.cpp")
     endif()
     set(COM_GEN_SRC "${COM_GEN_DIR}/com_thunks_gen.cpp")
+    # S34: native entry points that let host code call a guest-implemented COM
+    # interface through the x64 executor.
+    set(COM_HOST_GEN_SRC "${COM_GEN_DIR}/com_host_thunks_gen.cpp")
 endif()
 set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -230,6 +233,22 @@ if(ROTTR_CPU_BACKEND STREQUAL "fex")
 endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# S34: build the COM proxy and its host-to-guest callback thunks into the
+# portable core on an AArch64 host, so the callback path is host-testable.
+# The Android build below keeps compiling them into rottr_runtime.
+set(ROTTR_COM_HOST_BUILD OFF)
+if(COM_GEN_SRC AND ROTTR_TERMUX_HOST AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    enable_language(ASM)
+    target_sources(rottr_core PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
+        ${COM_GEN_SRC}
+        ${COM_HOST_GEN_SRC}
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/aapcs64_call.S)
+    target_include_directories(rottr_core PRIVATE ${COM_GEN_DIR})
+    target_compile_definitions(rottr_core PUBLIC ROTTR_HAVE_COM_GEN=1)
+    set(ROTTR_COM_HOST_BUILD ON)
+endif()
+
 if(ANDROID AND NOT ROTTR_TERMUX_HOST)
     set(COM_AAPCS_SRC "")
     if(COM_GEN_SRC)
@@ -261,6 +280,7 @@ if(ANDROID AND NOT ROTTR_TERMUX_HOST)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
         ${COM_GEN_SRC}
+        ${COM_HOST_GEN_SRC}
         ${COM_AAPCS_SRC}
     )
     target_include_directories(rottr_runtime PUBLIC
@@ -405,6 +425,14 @@ add_executable(test_x64_cpuid tests/test_x64_cpuid.cpp)
 target_link_libraries(test_x64_cpuid PRIVATE rottr_core)
 target_compile_options(test_x64_cpuid PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_cpuid COMMAND test_x64_cpuid)
+
+if(ROTTR_COM_HOST_BUILD)
+    add_executable(test_s34_com_guest tests/test_s34_com_guest.cpp)
+    target_link_libraries(test_s34_com_guest PRIVATE rottr_core)
+    target_include_directories(test_s34_com_guest PRIVATE ${COM_GEN_DIR})
+    target_compile_options(test_s34_com_guest PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME s34_com_guest COMMAND test_s34_com_guest)
+endif()
 
 add_executable(test_s31_interpreter tests/test_s31_interpreter.cpp)
 target_link_libraries(test_s31_interpreter PRIVATE rottr_core)
