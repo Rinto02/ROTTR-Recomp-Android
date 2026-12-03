@@ -116,7 +116,7 @@ namespace {
     return condition;
 }
 
-// /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+// ROTTR_TEST_TMP keeps test files in an isolated writable directory.
 std::string testRoot() {
     const char* env = std::getenv("ROTTR_TEST_TMP");
     return std::string(env ? env : "/tmp") + "/rottr_step4_test";
