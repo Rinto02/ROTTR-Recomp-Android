@@ -10,7 +10,7 @@ include(FetchContent)
 # An Android-targeting compiler without an NDK sysroot can still build the
 # portable core and host unit tests, but cannot package the JNI/DXVK targets.
 if(ANDROID AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_ANDROID_NDK)
-    set(ROTTR_ANDROID_HOST_TESTS ON CACHE BOOL "Build portable core + host tests on Termux" FORCE)
+    set(ROTTR_ANDROID_HOST_TESTS ON CACHE BOOL "Build portable core + host tests for Android-targeting host compilers" FORCE)
 endif()
 
 # F1: DXVK Native is fetched at configure time and enabled by default on Android.
@@ -198,9 +198,8 @@ target_include_directories(rottr_core PUBLIC
     ${softfloat_SOURCE_DIR}/source/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(rottr_core PUBLIC Zydis softfloat ${CMAKE_DL_LIBS})
-if(ROTTR_TERMUX_HOST)
-    # Termux clang defines __ANDROID__, but liblog and the Android host modules
-    # only exist in the NDK/APK build. Use the portable fallbacks instead.
+if(ROTTR_ANDROID_HOST_TESTS)
+    # This host build lacks the NDK's liblog and Android modules; use portable fallbacks.
     target_compile_definitions(rottr_core PUBLIC ROTTR_HOST_BUILD=1)
 endif()
 # B2: run guest code through the Zydis-driven executor by default. Configure
@@ -239,7 +238,7 @@ set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # portable core on an AArch64 host, so the callback path is host-testable.
 # The Android build below keeps compiling them into rottr_runtime.
 set(ROTTR_COM_HOST_BUILD OFF)
-if(COM_GEN_SRC AND ROTTR_TERMUX_HOST AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+if(COM_GEN_SRC AND ROTTR_ANDROID_HOST_TESTS AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     enable_language(ASM)
     target_sources(rottr_core PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
@@ -252,7 +251,7 @@ if(COM_GEN_SRC AND ROTTR_TERMUX_HOST AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64
     set(ROTTR_COM_HOST_BUILD ON)
 endif()
 
-if(ANDROID AND NOT ROTTR_TERMUX_HOST)
+if(ANDROID AND NOT ROTTR_ANDROID_HOST_TESTS)
     set(COM_AAPCS_SRC "")
     if(COM_GEN_SRC)
         if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
