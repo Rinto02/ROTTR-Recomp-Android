@@ -1580,8 +1580,11 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
             // S36: report the paused surface so a resume that never delivers a
             // new Surface is visible in the boot report instead of a frozen app.
             const uint32_t generation = g_wsiWindowGeneration.fetch_add(1) + 1;
-            rottr::logBootReport("DXVK load probe: WSI window detached generation=%u",
-                                 generation);
+            char message[96];
+            std::snprintf(message, sizeof(message),
+                          "DXVK load probe: WSI window detached generation=%u",
+                          generation);
+            rottr::logBootReport(message);
         } else {
             stop_rendering();
         }
@@ -1617,9 +1620,12 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
         LOGI("Updated active DXVK WSI window generation=%u buffer=%dx%d; "
              "Presenter will recreate a lost surface",
              generation, ANativeWindow_getWidth(window), ANativeWindow_getHeight(window));
-        rottr::logBootReport("DXVK load probe: WSI window replaced generation=%u buffer=%dx%d",
-                             generation, ANativeWindow_getWidth(window),
-                             ANativeWindow_getHeight(window));
+        char message[128];
+        std::snprintf(message, sizeof(message),
+                      "DXVK load probe: WSI window replaced generation=%u buffer=%dx%d",
+                      generation, ANativeWindow_getWidth(window),
+                      ANativeWindow_getHeight(window));
+        rottr::logBootReport(message);
         return JNI_TRUE;
     }
     if (window == g_window && g_renderer != nullptr) {
