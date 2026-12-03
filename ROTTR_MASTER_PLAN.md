@@ -77,7 +77,7 @@ These permissions don't override your coding agent's own permission settings.
 
 ## 3. Development setup (desktop)
 
-Use a normal desktop development environment (Linux recommended). Do not set up or use Termux for this repository.
+Use a normal desktop development environment (Linux recommended).
 
 Install the host tools required by the CMake test build: Git, CMake, a C/C++ compiler, and Python 3. The Android APK is built by the GitHub Actions workflow using its pinned Android SDK/NDK container; a local Android SDK is not required for host tests.
 
