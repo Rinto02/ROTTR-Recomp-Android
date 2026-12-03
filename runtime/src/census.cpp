@@ -3,6 +3,7 @@
 #include "rottr/pe_inspect.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_decode.h"
+#include "rottr/x64_vex_support.h"
 
 #include <Zydis/Zydis.h>
 
@@ -329,57 +330,12 @@ bool supportedMnemonic(const std::string& mnemonic, const std::string& extension
         return supported.find(mnemonic) != supported.end();
     if (extension == "X87")
         return supportedX87.find(mnemonic) != supportedX87.end();
-    // B7.2 VEX-encoded forms (AVX/AVX2 ISA extension).
-    static const std::unordered_set<std::string> supportedAvx = {
-        "vaddps", "vaddpd", "vsubps", "vsubpd", "vmulps", "vmulpd", "vdivps", "vdivpd",
-        "vminps", "vminpd", "vmaxps", "vmaxpd", "vsqrtps", "vsqrtpd",
-        "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
-        "vmovaps", "vmovups", "vmovapd", "vmovupd", "vmovdqa", "vmovdqu",
-        "vpxor", "vpand", "vpandn", "vpor",
-        "vpaddb", "vpaddw", "vpaddd", "vpaddq", "vpsubb", "vpsubw", "vpsubd", "vpsubq",
-        "vpmullw", "vpmulld",
-        "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
-        "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
-        "vpsllw", "vpslld", "vpsllq", "vpsrlw", "vsrld", "vsrlq", "vpsraw", "vpsrad",
-        "vpslldq", "vpsrldq",
-        "vpsignb", "vpsignw", "vpsignd", "vpshufb",
-        "vpsllvw", "vpsllvd", "vpsllvq", "vpsrlvw", "vpsrlvd", "vpsrlvq",
-        "vpsravw", "vpsravd", "vpermd", "vpermps", "vperm2i128",
-        "vbroadcastss", "vbroadcastsd", "vbroadcasti128",
-        "vmaskmovps", "vmaskmovpd",
-        "vgatherdps", "vgatherqps", "vgatherdpd", "vgatherqpd",
-        "vpminsb", "vpminsd", "vpmaxsb", "vpmaxsd",
-        "vpminub", "vpminuw", "vpminud", "vpmaxub", "vpmaxuw", "vpmaxud",
-        "vpavgb", "vpavgw", "vpsadbw", "vpmaddwd",
-        "vpmovmskb", "vmovmskps", "vmovmskpd"
-    };
-    if (extension == "AVX" || extension == "AVX2")
-        return supportedAvx.find(mnemonic) != supportedAvx.end();
-    static const std::unordered_set<std::string> supportedFma = {
-        "vfmadd132ps", "vfmadd213ps", "vfmadd231ps",
-        "vfmadd132pd", "vfmadd213pd", "vfmadd231pd",
-        "vfmsub132ps", "vfmsub213ps", "vfmsub231ps",
-        "vfmsub132pd", "vfmsub213pd", "vfmsub231pd",
-        "vfnmadd132ps", "vfnmadd213ps", "vfnmadd231ps",
-        "vfnmadd132pd", "vfnmadd213pd", "vfnmadd231pd",
-        "vfnmsub132ps", "vfnmsub213ps", "vfnmsub231ps",
-        "vfnmsub132pd", "vfnmsub213pd", "vfnmsub231pd",
-        "vfmadd132ss", "vfmadd213ss", "vfmadd231ss",
-        "vfmadd132sd", "vfmadd213sd", "vfmadd231sd",
-        "vfmsub132ss", "vfmsub213ss", "vfmsub231ss",
-        "vfmsub132sd", "vfmsub213sd", "vfmsub231sd",
-        "vfnmadd132ss", "vfnmadd213ss", "vfnmadd231ss",
-        "vfnmadd132sd", "vfnmadd213sd", "vfnmadd231sd",
-        "vfnmsub132ss", "vfnmsub213ss", "vfnmsub231ss",
-        "vfnmsub132sd", "vfnmsub213sd", "vfnmsub231sd"
-    };
-    if (extension == "FMA")
-        return supportedFma.find(mnemonic) != supportedFma.end();
-    static const std::unordered_set<std::string> supportedF16c = {
-        "vcvtph2ps", "vcvtps2ph", "vcvtph2pd", "vcvtpd2ph"
-    };
-    if (extension == "F16C")
-        return supportedF16c.find(mnemonic) != supportedF16c.end();
+    // B7.2 VEX-encoded forms (AVX/AVX2/FMA/F16C). The executor's handler
+    // table is the only source of truth, so the census cannot report a VEX
+    // instruction as supported when execVex has no case for it (S29 audit).
+    if (extension == "AVX" || extension == "AVX2" || extension == "FMA" ||
+        extension == "F16C")
+        return x64VexMnemonicSupported(mnemonic.c_str());
     static const std::unordered_set<std::string> supportedAes = {
         "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc",
         "aeskeygenassist"

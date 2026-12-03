@@ -179,6 +179,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `x64_exec.cpp`, `x64_capabilities.h`
 - **Do:** No complete VEX audit exists. Every advertised CPU feature must have its instructions handled.
 - **Done when:** A test or table checks advertised features against handlers.
+- **Result:** `runtime/include/rottr/x64_vex_support.h` lists the 153 VEX mnemonics `execVex` handles and is used by `census.cpp` (which previously reported `vsrld`/`vsrlq`, which do not exist, and missed `vpsrld`/`vpsrlq`). CPUID still hides AVX (leaf 1 ECX bit 28), AVX2 (leaf 7 EBX bit 5) and F16C; FMA3 stays advertised because all 48 FMA3 mnemonics have handlers. The audit found three executor defects, all fixed: (1) the packed-float and integer `switch` blocks returned `Flow::Fail` for a non-matching mnemonic, so VPSIGN/VPSHUFB/VPSLLV/VPERM*/VBROADCAST/VGATHER/VMASKMOV/FMA/F16C were dead code; (2) VMOVAPS/VMOVUPS/… and VSQRTPS/VSQRTPD have two operands but loaded operand 2; (3) VPERMD/VPERMPS took `vvvv` as data and `rm` as indices, the reverse of Intel's order. `test_x64_vex_audit` checks the table against the Zydis mnemonic enum, CPUID advertisement, and executes VMOVAPS (256-bit copy and VEX.128 upper zeroing), VADDPS, VSQRTPS and VPERMD with reference values; VPERMD was reported as an unsupported instruction before the fix.
 
 ### S30. Handle any unsupported instruction from the device
 - **Where:** `x64_decode.cpp`, `x64_exec.cpp`

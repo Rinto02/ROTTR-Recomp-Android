@@ -8,6 +8,7 @@
 #include "rottr/exception_dispatch.h"
 #include "rottr/win32_host.h"
 #include "rottr/x64_decode.h"
+#include "rottr/x64_vex_support.h"
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" {
@@ -3203,20 +3204,21 @@ Executor::Flow Executor::execVex() {
         return true;
     };
 
-    // VMOVAPS/VMOVUPS/VMOVAPD/VMOVUPD/VMOVDQA/VMOVDQU (dest = src2).
+    // VMOVAPS/VMOVUPS/VMOVAPD/VMOVUPD/VMOVDQA/VMOVDQU (dest = src).
+    // Two visible operands: dst, src. The VEX.vvvv field is reserved here.
     if (m == ZYDIS_MNEMONIC_VMOVAPS || m == ZYDIS_MNEMONIC_VMOVUPS ||
         m == ZYDIS_MNEMONIC_VMOVAPD || m == ZYDIS_MNEMONIC_VMOVUPD ||
         m == ZYDIS_MNEMONIC_VMOVDQA || m == ZYDIS_MNEMONIC_VMOVDQU) {
         uint8_t b[32];
-        if (!loadV(2, b)) return Flow::Fail;
+        if (!loadV(1, b)) return Flow::Fail;
         const bool y = isYmm(0);
         if (!storeV(0, b, !y)) return Flow::Fail;
         return Flow::Next;
     }
-    // Unary VSQRTPS/VSQRTPD (dest = sqrt(src2)).
+    // Unary VSQRTPS/VSQRTPD (dest = sqrt(src)). Two visible operands.
     if (m == ZYDIS_MNEMONIC_VSQRTPS || m == ZYDIS_MNEMONIC_VSQRTPD) {
         uint8_t b[32];
-        if (!loadV(2, b)) return Flow::Fail;
+        if (!loadV(1, b)) return Flow::Fail;
         const bool pd = (m == ZYDIS_MNEMONIC_VSQRTPD);
         const bool y = isYmm(0);
         const int lanes = y ? (pd ? 4 : 8) : (pd ? 2 : 4);
@@ -3235,6 +3237,7 @@ Executor::Flow Executor::execVex() {
         Op op = Op::Add;
         bool pd = false;
         bool logic = false;
+        bool isBinary = true;
         switch (m) {
             case ZYDIS_MNEMONIC_VADDPS: op = Op::Add; break;
             case ZYDIS_MNEMONIC_VADDPD: op = Op::Add; pd = true; break;
@@ -3256,8 +3259,12 @@ Executor::Flow Executor::execVex() {
             case ZYDIS_MNEMONIC_VORPD: op = Op::Or; pd = true; logic = true; break;
             case ZYDIS_MNEMONIC_VXORPS: op = Op::Xor; logic = true; break;
             case ZYDIS_MNEMONIC_VXORPD: op = Op::Xor; pd = true; logic = true; break;
-            default: return Flow::Fail;
+            default: isBinary = false; break;
         }
+        // A non-matching mnemonic must fall through to the handlers below;
+        // returning Fail inside this switch made every later VEX form
+        // unreachable (S29 audit: VPERMD/VPSHUFB/FMA were dead code).
+        if (isBinary) {
         uint8_t a[32];
         uint8_t b[32];
         if (!loadV(1, a)) return Flow::Fail;
@@ -3307,6 +3314,7 @@ Executor::Flow Executor::execVex() {
         }
         if (!storeV(0, out, !y)) return Flow::Fail;
         return Flow::Next;
+        }
     }
     // B7.2b VEX integer forms (logic, add/sub, mul, compare, shift, movmsk).
     {
@@ -3349,7 +3357,8 @@ Executor::Flow Executor::execVex() {
             case ZYDIS_MNEMONIC_VPSRLDQ: op = VOp::Srldq; esz = 1; break;
             default: have = false; break;
         }
-        if (!have) return Flow::Fail;
+        // Fall through to the later VEX handlers when this is not an integer op.
+        if (have) {
         uint8_t a[32];
         uint8_t b[32];
         if (!loadV(1, a)) return Flow::Fail;
@@ -3448,6 +3457,7 @@ Executor::Flow Executor::execVex() {
         }
         if (!storeV(0, out, !y)) return Flow::Fail;
         return Flow::Next;
+        }
     }
 
     // B7.2c VEX integer min/max/avg/sad/madd + movmsk.
@@ -3495,7 +3505,7 @@ Executor::Flow Executor::execVex() {
             case ZYDIS_MNEMONIC_VPMADDWD: op = MOp::Madd; esz = 2; break;
             default: have = false; break;
         }
-        if (!have) return Flow::Fail;
+        if (have) {
         uint8_t a[32];
         uint8_t b[32];
         if (!loadV(1, a)) return Flow::Fail;
@@ -3569,6 +3579,7 @@ Executor::Flow Executor::execVex() {
         }
         if (!storeV(0, out, !y)) return Flow::Fail;
         return Flow::Next;
+        }
     }
 
     // B7.3 AVX2: VPSIGN*/VPSHUFB, VPSLLV/VPSRLV/VPSRAV, VPERMD/VPERMPS/VPERM2I128,
@@ -3985,12 +3996,13 @@ Executor::Flow Executor::execVex() {
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
-        // VPERMD: permute 32-bit integers from src1 using indices in src2.
+        // VPERMD is VPERMD dst, idx(vvvv), data(rm): the indices are in the
+        // second operand, not the third.
         if (m == ZYDIS_MNEMONIC_VPERMD) {
             uint8_t a[32];
             uint8_t b[32];
-            if (!loadV(1, a)) return Flow::Fail;
-            if (!loadV(2, b)) return Flow::Fail;
+            if (!loadV(2, a)) return Flow::Fail;
+            if (!loadV(1, b)) return Flow::Fail;
             const bool y = isYmm(0);
             const int total = y ? 32 : 16;
             const int esz = 4;
@@ -4004,12 +4016,12 @@ Executor::Flow Executor::execVex() {
             if (!storeV(0, out, !y)) return Flow::Fail;
             return Flow::Next;
         }
-        // VPERMPS: permute 32-bit floats (same as VPERMD for our purposes).
+        // VPERMPS is VPERMPS dst, idx(vvvv), data(rm), like VPERMD.
         if (m == ZYDIS_MNEMONIC_VPERMPS) {
             uint8_t a[32];
             uint8_t b[32];
-            if (!loadV(1, a)) return Flow::Fail;
-            if (!loadV(2, b)) return Flow::Fail;
+            if (!loadV(2, a)) return Flow::Fail;
+            if (!loadV(1, b)) return Flow::Fail;
             const bool y = isYmm(0);
             const int total = y ? 32 : 16;
             const int esz = 4;
@@ -4234,6 +4246,15 @@ Executor::Flow Executor::execVex() {
             }
             return Flow::Next;
         }
+    }
+    // S29: kX64VexMnemonicTable must only list mnemonics with a handler above.
+    // If one reaches here, the table and the executor have drifted apart.
+    if (const char* vexName = ZydisMnemonicGetString(m);
+        vexName != nullptr && rottr::x64VexMnemonicSupported(vexName)) {
+        char line[128];
+        std::snprintf(line, sizeof(line),
+                      "S29: VEX table claims %s but execVex has no handler", vexName);
+        logBootReport(line);
     }
     return Flow::Fail;
 }
