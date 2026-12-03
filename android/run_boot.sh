@@ -39,7 +39,7 @@ adb logcat -c || true
 echo "Launching $ACTIVITY, capturing ${LIMIT}s of logcat"
 adb shell am force-stop "$PKG" || true
 adb shell am start -n "$ACTIVITY" > android/out/launch.log 2>&1
-# Termux does not always ship coreutils timeout, so cap the capture manually.
+# Cap logcat capture manually so this script does not depend on coreutils timeout.
 adb logcat -v time > "$OUT" 2>&1 &
 LOGCAT_PID=$!
 sleep "$LIMIT"
