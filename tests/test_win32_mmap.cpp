@@ -37,7 +37,7 @@ constexpr uint64_t kFileMapAllAccess = 0x000F001FULL;
 
 int main() {
     constexpr size_t kSize = 8192;
-    // /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+    // ROTTR_TEST_TMP keeps test files in an isolated writable directory.
     const char* tmp = std::getenv("ROTTR_TEST_TMP");
     const std::string pathStr =
         std::string(tmp ? tmp : "/tmp") + "/rottr_step35_map.bin";
