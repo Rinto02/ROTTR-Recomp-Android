@@ -10,6 +10,7 @@
 #include "graphics/vulkan_renderer.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <chrono>
 #include <mutex>
@@ -110,9 +111,9 @@ static bool recreateSwapchain() {
         extent.height = 720;
     }
     extent.width = std::max(capabilities.minImageExtent.width,
-                           std::min(capabilities.maxImageExtent.width, extent.width));
+                            std::min(capabilities.maxImageExtent.width, extent.width));
     extent.height = std::max(capabilities.minImageExtent.height,
-                            std::min(capabilities.maxImageExtent.height, extent.height));
+                             std::min(capabilities.maxImageExtent.height, extent.height));
 
     g_state.swapchainExtent = extent;
 
@@ -193,7 +194,7 @@ static bool recreateSwapchain() {
 
     g_state.swapchainNeedsRecreate = false;
     g_state.currentFrame = 0;
-    ROTTR_GFX_LOGI("Swapchain recreated successfully: %ux%u, %u images", 
+    ROTTR_GFX_LOGI("Swapchain recreated successfully: %ux%u, %u images",
                    extent.width, extent.height, g_state.imageCount);
     rottr::logBootReport("DXVK load probe: graphics swapchain recreation SUCCEEDED");
     return true;
@@ -210,29 +211,29 @@ extern "C" bool graphics_init(int width, int height, HWND hwnd) {
 }
 
 // S36: Initialize swapchain with Vulkan device/surface (called from Vulkan renderer)
-extern "C" bool graphics_init_swapchain(VkPhysicalDevice physicalDevice, VkDevice device, 
+extern "C" bool graphics_init_swapchain(VkPhysicalDevice physicalDevice, VkDevice device,
                                         VkQueue presentQueue, VkSurfaceKHR surface,
                                         uint32_t width, uint32_t height) {
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
-    
+
     g_state.physicalDevice = physicalDevice;
     g_state.device = device;
     g_state.presentQueue = presentQueue;
     g_state.surface = surface;
-    
+
     // Choose swapchain format
     g_state.swapchainFormat = VK_FORMAT_B8G8R8A8_UNORM;
-    
+
     if (!recreateSwapchain()) {
         ROTTR_GFX_LOGE("Failed to initialize swapchain");
         return false;
     }
-    
+
     g_state.initialized = true;
     g_state.frameTimeMs = 1000.0 / g_state.targetFPS;
     g_state.lastFrameTime = std::chrono::steady_clock::now();
     g_state.perfStats.lastFPSUpdate = std::chrono::steady_clock::now();
-    
+
     ROTTR_GFX_LOGI("Swapchain initialized: %ux%u", width, height);
     return true;
 }
@@ -243,7 +244,7 @@ extern "C" bool graphics_present(void) {
     if (!g_state.initialized) return false;
 
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
-    
+
     // If swapchain needs recreation, recreate it
     if (g_state.swapchainNeedsRecreate) {
         if (!recreateSwapchain()) {
@@ -281,7 +282,7 @@ extern "C" bool graphics_present(void) {
     // Submit render command (in real implementation, this would be the DXVK render commands)
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    
+
     VkSemaphore waitSemaphores[] = {g_state.imageAvailableSemaphores[g_state.currentFrame]};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
     submitInfo.waitSemaphoreCount = 1;
@@ -289,12 +290,12 @@ extern "C" bool graphics_present(void) {
     submitInfo.pWaitDstStageMask = waitStages;
     submitInfo.commandBufferCount = 0;
     submitInfo.pCommandBuffers = nullptr;
-    
+
     VkSemaphore signalSemaphores[] = {g_state.renderFinishedSemaphores[g_state.currentFrame]};
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = signalSemaphores;
 
-    VkResult submitResult = vkQueueSubmit(g_state.presentQueue, 1, &submitInfo, 
+    VkResult submitResult = vkQueueSubmit(g_state.presentQueue, 1, &submitInfo,
                                           g_state.inFlightFences[g_state.currentFrame]);
     if (submitResult != VK_SUCCESS) {
         ROTTR_GFX_LOGE("Failed to submit draw command: %d", submitResult);
@@ -337,7 +338,7 @@ extern "C" bool graphics_present(void) {
         auto frameEnd = std::chrono::steady_clock::now();
         double elapsed = std::chrono::duration<double, std::milli>(frameEnd - g_state.lastFrameTime).count();
         double targetFrameTime = g_state.frameTimeMs;
-        
+
         if (elapsed < targetFrameTime) {
             double sleepTime = targetFrameTime - elapsed;
             if (sleepTime > 2.0) {
@@ -358,17 +359,20 @@ extern "C" bool graphics_present(void) {
 // Handle surface resize (called when window size changes)
 extern "C" void graphics_on_resize(uint32_t width, uint32_t height) {
     if (!g_state.initialized) return;
-    
+
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
     g_state.swapchainNeedsRecreate = true;
     ROTTR_GFX_LOGI("Swapchain marked for recreate: %ux%u", width, height);
-    rottr::logBootReport("DXVK load probe: graphics resize event %ux%u", width, height);
+    char message[128];
+    std::snprintf(message, sizeof(message),
+                  "DXVK load probe: graphics resize event %ux%u", width, height);
+    rottr::logBootReport(message);
 }
 
 // Shutdown graphics subsystem.
 extern "C" void graphics_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.stateMutex);
-    
+
     // Clean up swapchain resources
     for (auto fence : g_state.inFlightFences) {
         if (fence) vkDestroyFence(g_state.device, fence, nullptr);
@@ -391,14 +395,14 @@ extern "C" void graphics_shutdown(void) {
     g_state.imageAvailableSemaphores.clear();
     g_state.renderFinishedSemaphores.clear();
     g_state.inFlightFences.clear();
-    
+
     g_state.initialized = false;
     g_state.targetFPS = 60;
     g_state.frameTimeMs = 1000.0 / 60.0;
     g_state.enableFramePacing = true;
     g_state.lastFrameTime = std::chrono::steady_clock::time_point();
     g_state.perfStats = GraphicsState::PerfStats();
-    
+
     g_state.physicalDevice = VK_NULL_HANDLE;
     g_state.device = VK_NULL_HANDLE;
     g_state.presentQueue = VK_NULL_HANDLE;
@@ -425,7 +429,7 @@ extern "C" void graphics_get_adapter_info(int& adapter_id, char* name, int max_n
     if (name && max_name_len > 0) {
         const char* adapter_name = "DXVK (D3D11 over Vulkan)";
         std::strncpy(name, adapter_name, max_name_len - 1);
-        name[max_name_len - 1] = ' ';
+        name[max_name_len - 1] = '\0';
     }
 }
 
