@@ -9,6 +9,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1537,10 +1538,10 @@ Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
 
     jclass folderClass = env->FindClass("com/rottr/recomp/GameFolder");
     if (folderClass == nullptr || env->ExceptionCheck()) return nullptr;
-    const jmethodID readMethod = env->GetStaticMethodID(
-            folderClass, "readDocument",
-            "(Landroid/content/ContentResolver;Ljava/lang/String;)[B");
-    if (readMethod == nullptr || env->ExceptionCheck()) {
+    const jmethodID openMethod = env->GetStaticMethodID(
+            folderClass, "openFileDescriptor",
+            "(Landroid/content/ContentResolver;Ljava/lang/String;)I");
+    if (openMethod == nullptr || env->ExceptionCheck()) {
         env->DeleteLocalRef(folderClass);
         return nullptr;
     }
@@ -1551,6 +1552,7 @@ Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
             throwIOException("The game-folder file index is incomplete.");
             return nullptr;
         }
+        constexpr uint64_t kMaxModuleBytes = 512ULL * 1024 * 1024;
         constexpr uint64_t kMaxCensusBytes = 2ULL * 1024 * 1024 * 1024;
         uint64_t totalBytes = 0;
         std::vector<rottr::CensusImage> images;
@@ -1572,31 +1574,43 @@ Java_com_rottr_recomp_NativeBridge_nativeAnalyzeGameFiles(
             }
             rottr::CensusImage image;
             image.name = nameChars;
-            jbyteArray contents = static_cast<jbyteArray>(
-                    env->CallStaticObjectMethod(folderClass, readMethod, resolver, uriObject));
+            const jint fd = env->CallStaticIntMethod(
+                    folderClass, openMethod, resolver, uriObject);
             env->ReleaseStringUTFChars(nameObject, nameChars);
             env->DeleteLocalRef(nameObject);
             env->DeleteLocalRef(uriObject);
-            if (env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) return nullptr;
+            if (fd < 0) {
+                throwIOException("Could not open " + image.name);
                 return nullptr;
             }
-            if (contents == nullptr) {
-                throwIOException("Could not read " + image.name);
-                return nullptr;
+
+            bool readOk = true;
+            uint8_t buffer[64 * 1024];
+            for (;;) {
+                const ssize_t count = ::read(fd, buffer, sizeof(buffer));
+                if (count < 0) {
+                    if (errno == EINTR) continue;
+                    readOk = false;
+                    break;
+                }
+                if (count == 0) break;
+                const uint64_t amount = static_cast<uint64_t>(count);
+                if (image.bytes.size() > kMaxModuleBytes - amount ||
+                    totalBytes > kMaxCensusBytes - amount) {
+                    readOk = false;
+                    break;
+                }
+                const size_t offset = image.bytes.size();
+                image.bytes.resize(offset + static_cast<size_t>(count));
+                std::memcpy(image.bytes.data() + offset, buffer,
+                        static_cast<size_t>(count));
+                totalBytes += amount;
             }
-            const jsize length = env->GetArrayLength(contents);
-            if (totalBytes > kMaxCensusBytes - static_cast<uint64_t>(length)) {
-                env->DeleteLocalRef(contents);
-                throwIOException("The EXE/DLL set exceeds the 2 GiB census memory limit.");
-                return nullptr;
-            }
-            totalBytes += static_cast<uint64_t>(length);
-            image.bytes.resize(static_cast<size_t>(length));
-            if (length != 0)
-                env->GetByteArrayRegion(contents, 0, length,
-                        reinterpret_cast<jbyte*>(image.bytes.data()));
-            env->DeleteLocalRef(contents);
-            if (env->ExceptionCheck()) {
+            ::close(fd);
+            if (!readOk) {
+                throwIOException("Could not read " + image.name
+                        + " or the EXE/DLL set exceeds the census memory limit.");
                 return nullptr;
             }
             images.push_back(std::move(image));
