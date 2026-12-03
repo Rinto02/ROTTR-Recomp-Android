@@ -4,13 +4,13 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 
 ## Read first
 1. [IMPLEMENTATION_STEPS.md](IMPLEMENTATION_STEPS.md): where, what and "done when" for every step.
-2. [ROTTR_MASTER_PLAN.md](ROTTR_MASTER_PLAN.md): permissions (section 2), Termux setup (3), checks (4), code map (5), APK build (6).
+2. [ROTTR_MASTER_PLAN.md](ROTTR_MASTER_PLAN.md): development setup (3), checks (4), code map (5), APK build (6).
 
 ## Work loop
 1. Take the first unchecked step below. If the newest phone log names a blocker, take that first.
 2. Open the same ID in the steps file. Re-check the finding in the current code; if it's already fixed, note the evidence.
 3. Implement it and add a test. One step per commit; large steps may take several commits.
-4. Run `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`.
+4. Run the desktop host checks: `cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug && cmake --build build/host-tests --parallel 2 && ctest --test-dir build/host-tests --output-on-failure && bash tools/check_repo.sh`.
 5. Tick the box here only when its "done when" is met. For code that still needs a phone, leave it unchecked and add `(code done, phone pending)`.
 6. Commit with `[skip ci]` unless you need an APK. Push normally and verify with `git ls-remote origin main`.
 7. Continue with the next step. If one is blocked, write the reason beside it and take the next step that doesn't depend on it.
@@ -20,17 +20,17 @@ The CI build compiles and runs every host test before the APK, so a test that do
 Also reverted: the S38 edits to vulkan_renderer.cpp (duplicated code, did not compile). S38 pipeline cache and render scale must be re-implemented cleanly.
 S28 extF80_sqrt is fixed: `x64_exec.cpp` now includes SoftFloat's `platform.h`, which defines `LITTLEENDIAN`; without it the translation unit's `extFloat80_t` had the opposite field order to the library and every `extF80_*` call got a mis-ordered struct. The x87 test (FNINIT, FLD/FSTP, FCHS, FABS, FSQRT, FLDCW/FNSTCW, FXCH) passes.
 
-## Rules for this stage: write code, build and test in Termux, debug on the phone later
+## Rules for this stage: write code, build and test on a desktop host, debug on the phone later
 Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, write real code for every unchecked step.
 1. **Don't stop between steps.** Finish a step, commit, push, take the next unchecked one. Stop only for a hard blocker (below) or when every step is done.
 2. **Real code only.** No placeholder, no empty function, no constant return that pretends to work, no TODO in place of logic. An API you can't implement properly returns its documented failure code and logs `UNIMPL dll!function`. A step that stays UNIMPL stays unchecked.
 3. **Test every step.** Add a test that fails before the change and passes after. Show the test name and its result. A test that cannot fail does not count. Never weaken a test.
-4. **Termux checks before every commit:** `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`. If a tool is missing, say which and what it blocks. Don't report a skipped test as passed.
-5. **No APK build and no GitHub Actions in this stage.** Write and host-test only. Mark graphics/audio/input/video work "(code done, phone pending)", never ticked, because only a phone log proves it.
+4. **Desktop host checks before every commit:** configure with CMake, build all host targets, run CTest, then run `bash tools/check_repo.sh`. If a required tool is missing, report it and what it blocks. Don't report a skipped test as passed.
+5. **Use GitHub Actions for APK builds.** Push normally when an APK/CI result is needed, inspect the workflow run and failed job logs, and fix failures before continuing. Mark graphics/audio/input/video work "(code done, phone pending)", never ticked, because only a phone log proves it.
 6. **Ticks:** tick only when the step's "done when" is met by a named test or a log. Otherwise leave it unticked with the evidence or the blocker beside it. Never tick "already present" without naming the code and test.
 7. **Report truthfully:** after each commit print the commit hash, files changed, tests run (names and results), and what is not proven. Separate written, host-tested, APK-built, phone-tested.
 8. **Hard blockers:** a step that needs a new dependency (FEXCore, S32), a license, a device log, or an owner decision: write the reason beside it and take the next step.
-9. **Commit style:** one step per commit, message `S##: what changed [skip ci]`, push without force, verify with `git ls-remote origin main`. Fetch and fast-forward first; another agent may push to the same repo.
+9. **Commit style:** one step per commit, message `S##: what changed`. Push without force, verify the remote commit, and monitor the resulting GitHub Actions run. Fetch and fast-forward first; another agent may push to the same repo.
 10. **Order:** S12, S16, S49, S50, S27 to S30, S34, S33, S35 to S38, S39 to S43, S44 to S46, S47 last. S48 needs the owner's phone log.
 
 ## Hard rules
@@ -38,7 +38,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - Never bypass, fake or patch Steam, EOS, ownership or DRM checks; never patch the EXE or DLLs.
 - No fake success. Unimplemented calls return their documented failure and log `UNIMPL dll!function` (silent success only for cosmetic calls).
 - Don't weaken or delete tests, disable DXVK or COM thunks, or remove features to hide an error.
-- APK builds in native Termux are allowed using the installed NDK 29. GitHub Actions workflow keeps NDK 27. Don't start GitHub Actions.
+- Build host tests on a desktop Linux environment. GitHub Actions builds the Android APK with its pinned NDK/toolchain; inspect the run after each push that triggers CI.
 - Ask the owner before new dependencies, license acceptance, force pushes or changes outside the repo.
 - Don't claim anything works unless you ran it. Report written, host-tested, APK-built and phone-tested separately.
 
@@ -46,7 +46,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 
 ### Phase 0. Baseline
 - [x] **S01** Make the `win32_crt_provider` test independent of directory order
-- [x] **S02** Record the Termux baseline (code done, phone pending)
+- [x] **S02** Record the initial host/CI baseline (desktop host checks; APK build is handled by GitHub Actions)
 - [x] **S03** Get the phone evidence (boot_report shows bink2w64.dll TLS/DllMain failure)
 - [x] **S04** Implement the real missing imports (code done, phone pending)
   - Device log: `ReleaseMutex` and `ReleaseSemaphore` were implemented but never registered, so image mapping reported them missing. Registered and tested.
