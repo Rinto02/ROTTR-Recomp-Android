@@ -69,7 +69,7 @@ namespace {
 
 static const size_t kFindDataSize = 310;
 
-// /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+// ROTTR_TEST_TMP keeps test files in an isolated writable directory.
 static std::string testRoot() {
     const char* env = std::getenv("ROTTR_TEST_TMP");
     return std::string(env ? env : "/tmp") + "/rottr_step34_test";
