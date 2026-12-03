@@ -270,6 +270,14 @@ bool start_rendering(ANativeWindow* window) {
         return false;
     }
     rottr::logDxvkRendererInitResult(true);
+    {
+        // S37: record what the phone GPU can do with BC textures. DXVK samples
+        // BC directly, so this decides whether the CPU decode path is relevant.
+        char line[96];
+        std::snprintf(line, sizeof(line), "S37: textureCompressionBC=%d",
+                      renderer->textureCompressionBc() ? 1 : 0);
+        rottr::logBootReport(line);
+    }
     rottr::logDxvkSwapchainCreationStart();
     renderer->setStagesDone(g_stagesDone);
     graphics_reset_frame_stats();

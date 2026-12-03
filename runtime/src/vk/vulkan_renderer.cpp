@@ -127,6 +127,10 @@ bool VulkanRenderer::pickDevice() {
              VK_API_VERSION_MAJOR(device.apiVersion),
              VK_API_VERSION_MINOR(device.apiVersion),
              VK_API_VERSION_PATCH(device.apiVersion), device.driverVersion);
+        VkPhysicalDeviceFeatures features{};
+        vkGetPhysicalDeviceFeatures(candidate, &features);
+        logf(false, "device[%u] textureCompressionBC=%s", deviceIndex,
+             features.textureCompressionBC == VK_TRUE ? "yes" : "no");
         uint32_t families = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
         std::vector<VkQueueFamilyProperties> properties(families);
@@ -146,6 +150,7 @@ bool VulkanRenderer::pickDevice() {
             if (present && (properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
                 physical_ = candidate;
                 queueFamily_ = i;
+                bcCompression_ = features.textureCompressionBC == VK_TRUE;
                 logf(false, "Selected Vulkan device[%u] queue[%u] for graphics and present",
                      deviceIndex, i);
                 return true;

@@ -1,6 +1,7 @@
 #include "graphics/vulkan_backend.h"
 #include "graphics/dxgi_vk_format.h"
 #include "rottr/dxvk_caps_shim.h"
+#include "rottr/bc_decode.h"
 #include "rottr/boot_report.h"
 
 #include <algorithm>
@@ -33,6 +34,12 @@ VkImageLayout readableLayout(uint32_t bindFlags) {
 VulkanBackend::VulkanBackend(VkPhysicalDevice physical, VkDevice device, VkQueue queue, uint32_t family)
     : physical_(physical), device_(device), queue_(queue) {
     if (device_ == VK_NULL_HANDLE || queue_ == VK_NULL_HANDLE) return;
+    // S37: record and act on the real device capability instead of assuming it.
+    VkPhysicalDeviceFeatures features{};
+    if (physical_ != VK_NULL_HANDLE) vkGetPhysicalDeviceFeatures(physical_, &features);
+    rottr::DxvkCaps caps;
+    caps.textureCompressionBC = features.textureCompressionBC == VK_TRUE;
+    supportsBc_ = rottr::dxvk_caps_shim_check_bc_support(caps);
     VkCommandPoolCreateInfo info{}; info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     info.queueFamilyIndex = family;
@@ -169,24 +176,51 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
         desc.mipLevels == 0 || desc.arraySize == 0 || desc.sampleCount == 0) return false;
     const FormatInfo* format = findFormat(desc.format); if (!format) return false;
 
-    // S37: Check if BC6H/BC7 decode fallback is needed
-    // If the format is a BC format and BC compression is not supported by the GPU,
-    // the texture data will need to be decoded on the CPU using bc_decode.cpp
-    bool needsBcDecode = false;
-    if (format->compressed) {
-        // Check if BC compression is supported via caps
-        // This will be checked at runtime via dxvk_caps_shim_check_bc_support
-        needsBcDecode = true;
+    // S37: a GPU without textureCompressionBC cannot sample a BC image. Decode
+    // every supplied subresource to RGBA8 and upload that instead.
+    std::vector<std::vector<uint8_t>> decodedStorage;
+    std::vector<SubresourceData> decodedSubresources;
+    const SubresourceData* uploadData = initial;
+    const FormatInfo* storageFormat = format;
+    if (format->compressed && !supportsBc_) {
+        if (initial == nullptr) return false;  // no CPU data to decode from
+        storageFormat = findFormat(format->srgb ? DxgiFormat::R8G8B8A8UnormSrgb
+                                                : DxgiFormat::R8G8B8A8Unorm);
+        if (storageFormat == nullptr) return false;
+        const size_t subresourceCount = static_cast<size_t>(desc.mipLevels) * desc.arraySize;
+        decodedStorage.resize(subresourceCount);
+        decodedSubresources.assign(subresourceCount, SubresourceData{});
+        for (uint32_t layer = 0; layer < desc.arraySize; ++layer) {
+            for (uint32_t mip = 0; mip < desc.mipLevels; ++mip) {
+                const size_t index = static_cast<size_t>(layer) * desc.mipLevels + mip;
+                const uint32_t width = std::max(1U, desc.width >> mip);
+                const uint32_t height = std::max(1U, desc.height >> mip);
+                const SubresourceData& sub = initial[index];
+                if (!rottr::rottr_bc_decode_rgba8(static_cast<uint32_t>(desc.format),
+                                                  sub.data, width, height,
+                                                  sub.rowPitch, decodedStorage[index]))
+                    return false;
+                decodedSubresources[index].data = decodedStorage[index].data();
+                decodedSubresources[index].rowPitch = width * 4;
+                decodedSubresources[index].slicePitch = 0;
+            }
+        }
+        uploadData = decodedSubresources.data();
+        char line[128];
+        std::snprintf(line, sizeof(line),
+                      "S37: textureCompressionBC=0; decoded BC texture %ux%u (format %u) to RGBA8",
+                      desc.width, desc.height, static_cast<unsigned>(desc.format));
+        rottr::logBootReport(line);
     }
     uint32_t maxDimension = std::max(desc.width, desc.height);
     uint32_t maxMipLevels = 1;
     while (maxDimension > 1) { maxDimension >>= 1U; ++maxMipLevels; }
-    if (desc.mipLevels > maxMipLevels || (initial && (desc.sampleCount != 1 || format->depthStencil))) return false;
+    if (desc.mipLevels > maxMipLevels || (uploadData && (desc.sampleCount != 1 || storageFormat->depthStencil))) return false;
     Allocation a; a.kind = ResourceKind::Texture2D; a.width = desc.width; a.height = desc.height;
-    a.mipLevels = desc.mipLevels; a.arraySize = desc.arraySize; a.format = static_cast<VkFormat>(format->vkFormat);
+    a.mipLevels = desc.mipLevels; a.arraySize = desc.arraySize; a.format = static_cast<VkFormat>(storageFormat->vkFormat);
     a.bindFlags = desc.bindFlags; a.samples = static_cast<VkSampleCountFlagBits>(desc.sampleCount);
     a.subresourceLayouts.assign(static_cast<size_t>(desc.mipLevels) * desc.arraySize, VK_IMAGE_LAYOUT_UNDEFINED);
-    a.aspect = format->depthStencil ? (desc.format == DxgiFormat::D24UnormS8Uint ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) : VK_IMAGE_ASPECT_DEPTH_BIT) : VK_IMAGE_ASPECT_COLOR_BIT;
+    a.aspect = storageFormat->depthStencil ? (desc.format == DxgiFormat::D24UnormS8Uint ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) : VK_IMAGE_ASPECT_DEPTH_BIT) : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (desc.bindFlags & BindShaderResource) usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if (desc.bindFlags & BindRenderTarget) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -209,7 +243,7 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
     view.image = a.image; view.viewType = desc.arraySize > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     view.format = a.format; view.subresourceRange = {a.aspect, 0, desc.mipLevels, 0, desc.arraySize};
     if (vkCreateImageView(device_, &view, nullptr, &a.view) != VK_SUCCESS) { destroyAllocation(a); return false; }
-    if (initial) {
+    if (uploadData) {
         if (desc.sampleCount != 1) { destroyAllocation(a); return false; }
         const uint64_t subresourceCount64 = static_cast<uint64_t>(desc.mipLevels) * desc.arraySize;
         if (subresourceCount64 > std::numeric_limits<uint32_t>::max()) { destroyAllocation(a); return false; }
@@ -217,19 +251,19 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physical_, &properties);
         VkDeviceSize alignment = std::max<VkDeviceSize>(4, properties.limits.optimalBufferCopyOffsetAlignment);
-        alignment = std::max<VkDeviceSize>(alignment, format->bytesPerBlock);
+        alignment = std::max<VkDeviceSize>(alignment, storageFormat->bytesPerBlock);
         struct Upload { VkBufferImageCopy region; const uint8_t* data; uint32_t rowPitch; uint32_t rows; VkDeviceSize offset; };
         std::vector<Upload> uploads; uploads.reserve(subresourceCount);
         VkDeviceSize stagingSize = 0;
         for (uint32_t layer = 0; layer < desc.arraySize; ++layer) {
             for (uint32_t mip = 0; mip < desc.mipLevels; ++mip) {
                 const uint32_t index = layer * desc.mipLevels + mip;
-                const SubresourceData& sub = initial[index];
+                const SubresourceData& sub = uploadData[index];
                 const uint32_t width = std::max(1U, desc.width >> mip);
                 const uint32_t height = std::max(1U, desc.height >> mip);
-                const uint32_t blocksX = width / format->blockWidth + (width % format->blockWidth != 0U);
-                const uint32_t rows = height / format->blockHeight + (height % format->blockHeight != 0U);
-                const uint64_t tightRow64 = static_cast<uint64_t>(blocksX) * format->bytesPerBlock;
+                const uint32_t blocksX = width / storageFormat->blockWidth + (width % storageFormat->blockWidth != 0U);
+                const uint32_t rows = height / storageFormat->blockHeight + (height % storageFormat->blockHeight != 0U);
+                const uint64_t tightRow64 = static_cast<uint64_t>(blocksX) * storageFormat->bytesPerBlock;
                 if (!sub.data || tightRow64 == 0 || tightRow64 > UINT32_MAX) { destroyAllocation(a); return false; }
                 const uint32_t tightRow = static_cast<uint32_t>(tightRow64);
                 const uint32_t sourceRow = sub.rowPitch ? sub.rowPitch : tightRow;
@@ -266,9 +300,9 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
         for (const Upload& upload : uploads) {
             uint8_t* dst = static_cast<uint8_t*>(mapped) + upload.offset;
             for (uint32_t row = 0; row < upload.rows; ++row)
-                std::memcpy(dst + static_cast<size_t>(row) * (upload.region.imageExtent.width / format->blockWidth + (upload.region.imageExtent.width % format->blockWidth != 0U)) * format->bytesPerBlock,
+                std::memcpy(dst + static_cast<size_t>(row) * (upload.region.imageExtent.width / storageFormat->blockWidth + (upload.region.imageExtent.width % storageFormat->blockWidth != 0U)) * storageFormat->bytesPerBlock,
                             upload.data + static_cast<size_t>(row) * upload.rowPitch,
-                            static_cast<size_t>(upload.region.imageExtent.width / format->blockWidth + (upload.region.imageExtent.width % format->blockWidth != 0U)) * format->bytesPerBlock);
+                            static_cast<size_t>(upload.region.imageExtent.width / storageFormat->blockWidth + (upload.region.imageExtent.width % storageFormat->blockWidth != 0U)) * storageFormat->bytesPerBlock);
         }
         vkUnmapMemory(device_, staging.memory);
         VkCommandBuffer command = VK_NULL_HANDLE;
@@ -293,26 +327,6 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
         if (!endCommands(command)) { destroyAllocation(staging); destroyAllocation(a); return false; }
         destroyAllocation(staging);
         std::fill(a.subresourceLayouts.begin(), a.subresourceLayouts.end(), toRead.newLayout);
-    }
-
-    // S37: If BC decode is needed and BC compression is not supported,
-    // decode the texture data on CPU using bc_decode.cpp
-    if (needsBcDecode) {
-        // Check if BC compression is supported at runtime
-        rottr::DxvkCaps caps;
-        caps.textureCompressionBC = false;  // This will be overridden by actual caps check
-        rottr::dxvk_caps_shim_check_bc_support(caps);
-        
-        if (!caps.textureCompressionBC) {
-            // Decode BC compressed texture data using CPU fallback
-            // This would decode the uploaded texture data using bc_decode.cpp
-            // For now, we log that BC decode would be needed
-            char bcLine[96];
-            std::snprintf(bcLine, sizeof(bcLine),
-                          "S37: BC decode fallback would be used for texture format %d",
-                          static_cast<int>(desc.format));
-            rottr::logBootReport(bcLine);
-        }
     }
 
     handle = nextHandle_++; allocations_.emplace(handle, a); return true;

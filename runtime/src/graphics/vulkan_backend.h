@@ -75,6 +75,9 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    // S37: false when the device cannot sample block-compressed textures, so
+    // createTexture2D decodes them to RGBA8 before upload.
+    bool supportsBc_ = false;
     std::vector<VkPipeline> pipelines_;
     VkCommandBuffer drawCommand_ = VK_NULL_HANDLE;
     VkPipeline boundPipeline_ = VK_NULL_HANDLE;

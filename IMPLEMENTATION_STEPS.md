@@ -234,6 +234,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `graphics/bc_decode.cpp`, `dxvk_caps_shim.cpp`
 - **Do:** The decoder is built and tested but only mentioned in a log message; no texture path calls `rottr_bc_decode`. First check whether the phone GPU supports BC textures.
 - **Done when:** Capability recorded; if unsupported, textures render correctly.
+- **Result (code done, phone pending):** the capability now comes from `vkGetPhysicalDeviceFeatures` for the selected device (`VulkanRenderer::textureCompressionBc()`), is logged as `S37: textureCompressionBC=0/1` in the boot report, and `dxvk_caps_shim_check_bc_support` returns the decision instead of only logging. `VulkanBackend` stores it and `createTexture2D` now really decodes: when the device cannot sample BC, every supplied subresource is converted with `rottr_bc_decode_rgba8` (`runtime/src/graphics/bc_decode.cpp`, honours row pitch and partial blocks) and the image is created as R8G8B8A8 (sRGB variants keep sRGB) before the normal upload; a BC texture with no CPU data fails instead of uploading an unreadable image. The old "BC decode fallback would be used" log is gone. Host test `s37_bc_fallback` covers block order, row pitch, partial blocks, BC7 parity with the direct decoder and rejected inputs. DXVK samples BC through its own Vulkan device, so the phone log is what decides whether that capability is enough.
 
 ### S38. Verify the shader cache and add render scale
 - **Where:** `jni_bridge.cpp`, launcher, DXVK config

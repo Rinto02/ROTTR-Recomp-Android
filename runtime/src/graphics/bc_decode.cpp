@@ -19,6 +19,23 @@ namespace {
 
 inline uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
+// Bytes per 4x4 block for the formats rottr_bc_decode handles; 0 if unknown.
+uint32_t blockBytes(uint32_t format) {
+    switch (format) {
+        case 71: case 72:  // BC1
+        case 80: case 81:  // BC4
+            return 8;
+        case 74: case 75:  // BC2
+        case 77: case 78:  // BC3
+        case 83: case 84:  // BC5
+        case 95: case 96:  // BC6H
+        case 98: case 99:  // BC7
+            return 16;
+        default:
+            return 0;
+    }
+}
+
 inline uint8_t floatToUnorm8(float value) {
     if (!std::isfinite(value) || value <= 0.0f) return 0;
     if (value >= 1.0f) return 255;
@@ -166,6 +183,44 @@ bool rottr_bc_decode(uint32_t format, const void* blocks, uint32_t width,
                     d[1] = block[si + 1];
                     d[2] = block[si + 2];
                     d[3] = block[si + 3];
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool rottr_bc_decode_rgba8(uint32_t format, const void* blocks, uint32_t width,
+                           uint32_t height, uint32_t row_pitch,
+                           std::vector<uint8_t>& rgba) {
+    const uint32_t bytes = blockBytes(format);
+    if (bytes == 0 || blocks == nullptr || width == 0 || height == 0) return false;
+
+    const uint32_t blocksX = (width + 3) / 4;
+    const uint32_t blocksY = (height + 3) / 4;
+    const uint64_t tightRow = static_cast<uint64_t>(blocksX) * bytes;
+    if (tightRow > UINT32_MAX) return false;
+    const uint32_t sourceRow =
+            row_pitch == 0 ? static_cast<uint32_t>(tightRow) : row_pitch;
+    if (sourceRow < tightRow) return false;
+    if (blocksX != 0 && blocksY > UINT32_MAX / blocksX) return false;
+
+    rgba.assign(static_cast<size_t>(width) * height * 4, 0);
+    const uint8_t* src = static_cast<const uint8_t*>(blocks);
+    uint8_t tile[16 * 4];
+    for (uint32_t by = 0; by < blocksY; ++by) {
+        for (uint32_t bx = 0; bx < blocksX; ++bx) {
+            const uint8_t* block = src + static_cast<size_t>(by) * sourceRow +
+                                   static_cast<size_t>(bx) * bytes;
+            if (!rottr_bc_decode(format, block, 4, 4, tile)) return false;
+            for (uint32_t py = 0; py < 4; ++py) {
+                const uint32_t y = by * 4 + py;
+                if (y >= height) break;
+                for (uint32_t px = 0; px < 4; ++px) {
+                    const uint32_t x = bx * 4 + px;
+                    if (x >= width) break;
+                    std::memcpy(&rgba[(static_cast<size_t>(y) * width + x) * 4],
+                                &tile[(py * 4 + px) * 4], 4);
                 }
             }
         }

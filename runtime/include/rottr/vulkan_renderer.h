@@ -34,6 +34,9 @@ public:
     // May be called from any thread: how many boot stages have really completed.
     void setStagesDone(int count) { stagesDone_.store(count); }
     uint64_t presentedFrames() const { return presented_; }
+    // S37: whether the selected device can sample block-compressed textures.
+    // Valid after init(); false when no device was selected.
+    bool textureCompressionBc() const { return bcCompression_; }
 
     // Borrowed handles; valid only after init() and until destroy().
     VkPhysicalDevice physicalDevice() const { return physical_; }
@@ -72,6 +75,7 @@ private:
     VkFence frameDone_ = VK_NULL_HANDLE;
     std::atomic<int> stagesDone_{1};
     uint64_t presented_ = 0;
+    bool bcCompression_ = false;
 };
 
 }  // namespace rottr

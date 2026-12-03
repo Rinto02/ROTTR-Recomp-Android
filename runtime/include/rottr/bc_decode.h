@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace rottr {
 
@@ -12,5 +13,15 @@ namespace rottr {
 // Returns false for unsupported formats or invalid arguments.
 bool rottr_bc_decode(uint32_t format, const void* blocks, uint32_t width,
                      uint32_t height, void* rgba);
+
+// S37: decodes one BC subresource from block data into tightly packed RGBA8
+// (width * height * 4 bytes, row stride width * 4) for an upload to a GPU that
+// cannot sample block-compressed formats. `row_pitch` is the byte distance
+// between compressed rows; 0 means tightly packed. Returns false for a format
+// this decoder does not handle, invalid arguments, or a row pitch smaller than
+// one compressed row.
+bool rottr_bc_decode_rgba8(uint32_t format, const void* blocks, uint32_t width,
+                           uint32_t height, uint32_t row_pitch,
+                           std::vector<uint8_t>& rgba);
 
 }  // namespace rottr

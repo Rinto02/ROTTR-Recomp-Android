@@ -690,6 +690,12 @@ target_include_directories(test_bc_decode PRIVATE runtime/include runtime/src)
 target_compile_options(test_bc_decode PRIVATE -Wall -Wextra -Werror)
 add_test(NAME bc_decode COMMAND test_bc_decode)
 
+add_executable(test_s37_bc_fallback tests/test_s37_bc_fallback.cpp
+    runtime/src/graphics/bc_decode.cpp)
+target_include_directories(test_s37_bc_fallback PRIVATE runtime/include runtime/src)
+target_compile_options(test_s37_bc_fallback PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s37_bc_fallback COMMAND test_s37_bc_fallback)
+
 # S36: swapchain/present policy and presented-frame statistics.
 add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp
     runtime/src/graphics/graphics.cpp)

@@ -24,7 +24,9 @@ struct DxvkCaps {
 // Disables unsupported capabilities in \p caps and logs each active fallback.
 void dxvk_caps_shim_apply(DxvkCaps& caps);
 
-// S37: Check BC6H/BC7 decode fallback capability.
-void dxvk_caps_shim_check_bc_support(const DxvkCaps& caps);
+// S37: records whether the device samples block-compressed textures. Returns
+// true when textureCompressionBC is available; false means BC textures must be
+// decoded by rottr_bc_decode before upload.
+bool dxvk_caps_shim_check_bc_support(const DxvkCaps& caps);
 
 }  // namespace rottr
