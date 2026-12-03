@@ -18,7 +18,7 @@ using namespace rottr::arm64;
 
 namespace {
 
-// /tmp does not exist in Termux; ROTTR_TEST_TMP points at a writable dir.
+// ROTTR_TEST_TMP keeps test files in an isolated writable directory.
 const std::string kTempFile = [] {
     const char* env = std::getenv("ROTTR_TEST_TMP");
     return std::string(env ? env : "/tmp") + "/rottr-arm64-emitter-" +
