@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     private LauncherScreen launcher;
     private boolean storagePromptShown;
     private boolean bootScreenVisible;
+    private boolean censusRunning;
     private PowerManager.WakeLock wakeLock;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -144,9 +145,11 @@ public class MainActivity extends Activity {
     }
 
     private void analyzeGameFolderThenPlay() {
-        if (gameFolder == null) return;
+        if (gameFolder == null || censusRunning) return;
+        censusRunning = true;
         final Uri folder = gameFolder;
         new Thread(() -> {
+            Exception failure = null;
             try {
                 LogUtils.i(TAG, "Starting automatic whole-folder PE census");
                 String[] files = GameFolder.listPeFiles(getContentResolver(), folder);
@@ -161,9 +164,27 @@ public class MainActivity extends Activity {
                 }
                 LogUtils.i(TAG, "Automatic PE census complete: report=" + output.getAbsolutePath());
             } catch (Exception error) {
+                failure = error;
                 LogUtils.exception("automatic analyze selected game folder", error);
             }
-            runOnUiThread(this::showBootScreen);
+            final Exception result = failure;
+            runOnUiThread(() -> {
+                censusRunning = false;
+                if (isDestroyed()) return;
+                if (result != null) {
+                    new AlertDialog.Builder(this).setTitle("Census failed")
+                            .setMessage("Could not analyze the selected game folder: "
+                                    + result.getMessage())
+                            .setPositiveButton("OK", null).show();
+                    return;
+                }
+                if (!folder.equals(gameFolder)) {
+                    Toast.makeText(this, "The selected game folder changed during analysis. Press Play again.",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                showBootScreen();
+            });
         }, "ROTTR-auto-census").start();
     }
 
@@ -175,6 +196,11 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel", null).show();
             return;
         }
+        if (censusRunning) {
+            Toast.makeText(this, "Game analysis is already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        censusRunning = true;
         final Uri folder = gameFolder;
         new Thread(() -> {
             try {
@@ -219,6 +245,8 @@ public class MainActivity extends Activity {
                         + error.getMessage();
                 runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Census failed")
                         .setMessage(message).setPositiveButton("OK", null).show());
+            } finally {
+                runOnUiThread(() -> censusRunning = false);
             }
         }, "ROTTR-static-census").start();
     }
