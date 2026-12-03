@@ -173,6 +173,7 @@ These functions exist but return false or dead values. They can mislead the game
 - **Where:** `runtime/src/x64_exec.cpp`
 - **Do:** The old ledger marks x87 compare/transcendental/environment coverage partial. Compare handled mnemonics with the x87 set and the boot report; fix gaps.
 - **Done when:** Instruction tests against reference values.
+- **Result:** The executor already handled every mnemonic in `isX87()` (arithmetic, compare, transcendental and environment). The real gap was `extF80_sqrt` returning garbage: `x64_exec.cpp` included `softfloat.h` without `platform.h`, so `LITTLEENDIAN` was unset and its `extFloat80_t` had the opposite field order to the library's, affecting every `extF80_*` call. Including `platform.h` fixes it. `test_x87` covers FNINIT, FLD/FSTP round trip, FCHS, FABS, FSQRT (`sqrt(4.0) == 2.0`), FLDCW/FNSTCW and FXCH; it passes, and the same SoftFloat probe returns garbage (`sexp=0x2661`) without the include and `0x4000`/`0x8000000000000000` with it.
 
 ### S29. Audit AVX/VEX against CPUID
 - **Where:** `x64_exec.cpp`, `x64_capabilities.h`

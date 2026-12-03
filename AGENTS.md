@@ -18,7 +18,7 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 ## Test cleanup (3 Dec 2026)
 The CI build compiles and runs every host test before the APK, so a test that does not compile blocks the APK. These AI-written tests did not compile (missing headers, invalid code, no real assertions) and were removed from CMakeLists.txt and the repo: s29_audit, s33_dxvk_load, s34_com_callback, s35_d3d11_dxgi_coverage, s36_swapchain, s37_bc_decode, s38_shader_cache, s39_audio, s40_xaudio2, s41_waveout, s42_input, s43_bink, s46_census_coverage, s47_connection_audit, plus s31_tlb (S31 speed-up reverted: it cached pages without checking permissions or invalidating). Old versions are in git history. Every step above that depended on them stays unchecked and needs a real, compiling test with real assertions.
 Also reverted: the S38 edits to vulkan_renderer.cpp (duplicated code, did not compile). S38 pipeline cache and render scale must be re-implemented cleanly.
-Open under S28: SoftFloat extF80_sqrt returns wrong values in this build (FSQRT(4.0) gives signExp 0x45e6, sig 0x42e31fe7); fix it and add the FSQRT test back. The x87 test (FNINIT, FLD/FSTP, FCHS, FABS, FLDCW/FNSTCW, FXCH) was rewritten with correct opcodes and memory layout and passes.
+S28 extF80_sqrt is fixed: `x64_exec.cpp` now includes SoftFloat's `platform.h`, which defines `LITTLEENDIAN`; without it the translation unit's `extFloat80_t` had the opposite field order to the library and every `extF80_*` call got a mis-ordered struct. The x87 test (FNINIT, FLD/FSTP, FCHS, FABS, FSQRT, FLDCW/FNSTCW, FXCH) passes.
 
 ## Rules for this stage: write code, build and test in Termux, debug on the phone later
 Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, write real code for every unchecked step.
@@ -85,7 +85,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [ ] **S27** WinHTTP, WinINet, MSWSock (code done, phone pending) — real WinHTTP/WinINet via HttpBridge; offline calls return documented errors / UNIMPL, never fake success; real HTTPS GET needs phone log
 
 ### Phase E. CPU
-- [ ] **S28** Finish x87 gaps (audit 2 Dec: no x87 test; write tests, fill gaps)
+- [x] **S28** Finish x87 gaps (audit 2 Dec: no x87 test; write tests, fill gaps)
+  - Host proof: `test_x87` passes all seven cases including `FSQRT(4.0) == 2.0`. A standalone SoftFloat probe returns garbage (`sexp=0x2661`) without `platform.h` and `0x4000`/`0x8000000000000000` with it.
 - [ ] **S29** Audit AVX/VEX against CPUID (audit 2 Dec: no audit result recorded)
 - [ ] **S30** Handle any unsupported instruction from the device (audit 2 Dec: needs a device log naming an instruction)
 - [ ] **S31** Speed up the interpreter
