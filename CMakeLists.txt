@@ -737,7 +737,9 @@ add_test(NAME s36_swapchain COMMAND test_s36_swapchain)
 
 find_package(Vulkan)
 if(Vulkan_FOUND)
-  add_executable(test_vulkan tests/test_vulkan.cpp runtime/src/vk/vulkan_renderer.cpp)
+  add_executable(test_vulkan tests/test_vulkan.cpp
+      runtime/src/vk/vulkan_renderer.cpp
+      runtime/src/graphics/swapchain_policy.cpp)
   target_include_directories(test_vulkan PRIVATE runtime/include)
   target_link_libraries(test_vulkan PRIVATE Vulkan::Vulkan)
   target_compile_features(test_vulkan PRIVATE cxx_std_17)
