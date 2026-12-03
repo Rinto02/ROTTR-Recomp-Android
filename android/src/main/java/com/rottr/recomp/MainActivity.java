@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private boolean storagePromptShown;
     private boolean bootScreenVisible;
     private boolean censusRunning;
+    private AlertDialog censusDialog;
     private PowerManager.WakeLock wakeLock;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -126,6 +127,7 @@ public class MainActivity extends Activity {
     }
 
     private void onPlayPressed() {
+        LogUtils.i(TAG, "Play button pressed; game folder selected=" + (gameFolder != null));
         if (gameFolder == null) {
             new AlertDialog.Builder(this).setTitle("Select game folder")
                     .setMessage("Choose the folder containing your legally obtained Rise of the Tomb Raider game data before continuing.")
@@ -145,9 +147,21 @@ public class MainActivity extends Activity {
     }
 
     private void analyzeGameFolderThenPlay() {
-        if (gameFolder == null || censusRunning) return;
+        if (gameFolder == null) return;
+        if (censusRunning) {
+            Toast.makeText(this, "Game analysis is already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
         censusRunning = true;
         final Uri folder = gameFolder;
+        censusDialog = new AlertDialog.Builder(this)
+                .setTitle("Preparing game")
+                .setMessage("Scanning the selected folder for game executables and DLLs. "
+                        + "Large folders may take several minutes.")
+                .setCancelable(false)
+                .create();
+        censusDialog.show();
+        LogUtils.i(TAG, "Showing preparation progress while scanning " + folder);
         new Thread(() -> {
             Exception failure = null;
             try {
@@ -170,6 +184,10 @@ public class MainActivity extends Activity {
             final Exception result = failure;
             runOnUiThread(() -> {
                 censusRunning = false;
+                if (censusDialog != null) {
+                    censusDialog.dismiss();
+                    censusDialog = null;
+                }
                 if (isDestroyed()) return;
                 if (result != null) {
                     new AlertDialog.Builder(this).setTitle("Census failed")
@@ -486,6 +504,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         LogUtils.i(TAG, "onDestroy");
+        if (censusDialog != null) {
+            censusDialog.dismiss();
+            censusDialog = null;
+        }
         releaseWakeLock();
         GameExecutionService.stop(this);  // S44: stop foreground service
         try {
