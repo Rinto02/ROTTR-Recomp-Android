@@ -39,6 +39,7 @@ void applyDefaults() {
     g_values["graphics.quality"] = "high";
     g_values["graphics.shadows"] = "1";
     g_values["graphics.ssao"] = "1";
+    g_values["graphics.render_scale"] = "100";
     g_values["control.bindings"] = "default";
     g_values["launch.command_line"] = "";
 }

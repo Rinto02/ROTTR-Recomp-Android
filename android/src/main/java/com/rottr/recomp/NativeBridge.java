@@ -68,6 +68,11 @@ public final class NativeBridge {
             nativeSetDxvkShaderCachePath(path);
     }
 
+    /** Render scale percentage (25-100); the host sizes its buffer from it. */
+    public static void setRenderScale(int percent) {
+        if (sNativeAvailable) nativeSetRenderScale(percent);
+    }
+
     /** Stores saves and registry data in this app-private directory. */
     public static void setSaveDirectory(String path) {
         if (sNativeAvailable && path != null && !path.isEmpty())
@@ -126,6 +131,7 @@ public final class NativeBridge {
     private static native long nativeGuestIps();
     private static native boolean nativeGuestSwapchainActive();
     private static native void nativeSetDxvkShaderCachePath(String path);
+    private static native void nativeSetRenderScale(int percent);
     private static native void nativeSetSaveDirectory(String path);
     private static native void nativeInitTouchControls(int width, int height);
     private static native void nativeTouchDown(int pointerId, int x, int y);

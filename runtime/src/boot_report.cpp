@@ -714,11 +714,6 @@ void logDxvkProbeComplete() {
     logBootReport("DXVK load probe: completed");
 }
 
-// S38: Pipeline cache persistence
-void savePipelineCache() {
-    // TODO: Implement pipeline cache saving when needed
-}
-
 // ---- S16: ownership gate ----
 namespace {
 std::mutex g_ownershipGateMutex;

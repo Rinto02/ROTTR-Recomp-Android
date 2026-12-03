@@ -160,6 +160,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_probe.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/swapchain_policy.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/render_config.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_cpu_backend.cpp
@@ -697,6 +698,12 @@ target_compile_options(test_s37_bc_fallback PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s37_bc_fallback COMMAND test_s37_bc_fallback)
 
 # S36: swapchain/present policy and presented-frame statistics.
+add_executable(test_s38_render_config tests/test_s38_render_config.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/render_config.cpp)
+target_include_directories(test_s38_render_config PRIVATE runtime/include runtime/src)
+target_compile_options(test_s38_render_config PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s38_render_config COMMAND test_s38_render_config)
+
 add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp
     runtime/src/graphics/graphics.cpp)
 target_link_libraries(test_s36_swapchain PRIVATE rottr_core)

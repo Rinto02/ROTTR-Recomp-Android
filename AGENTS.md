@@ -106,7 +106,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
   - The live path is `vk/vulkan_renderer.cpp` + `jni_bridge.cpp`; `graphics.cpp`'s never-initialised second swapchain (empty command buffers) is gone. `rottr::planSwapchain`/`decidePresent` now size the swapchain from the surface and rebuild it on `SURFACE_LOST`/`OUT_OF_DATE`/resize instead of stopping the renderer; recorded frame times feed `graphics_get_perf_stats`. Test: `s36_swapchain`. Phone must show `BOOT_OK` from DXVK's first Present plus a frame after pause/resume.
 - [ ] **S37** Connect the BC6H/BC7 fallback if the phone needs it (code done, phone pending)
   - The device feature is now read from `vkGetPhysicalDeviceFeatures` and recorded as `S37: textureCompressionBC=` in the boot report; `VulkanBackend` asks `dxvk_caps_shim_check_bc_support` and, when BC sampling is absent, decodes every subresource with `rottr_bc_decode_rgba8` and uploads RGBA8 instead of a BC image. Test: `s37_bc_fallback`. Phone log must show the capability line; DXVK still samples BC itself.
-- [ ] **S38** Verify the shader cache and add render scale (audit 2 Dec: no render scale or cache check)
+- [ ] **S38** Verify the shader cache and add render scale (code done, phone pending)
+  - `nativeSetDxvkShaderCachePath` now inspects the directory (`inspectShaderCache`) and writes `S38: DXVK shader cache configured … entries=… bytes=…` before the run and `after run` on stop; the launcher's render-scale field (25-100 %) reaches `start_rendering`, which sizes the Android buffer (and therefore the DXVK swapchain) and logs `S38: render scale N% -> WxH`. Test: `s38_render_config`. Phone must show entries growing across a restart.
 
 ### Phase G. Audio, input and video
 - [ ] **S39** Connect an audio output engine (audit 2 Dec: audio code unchanged)

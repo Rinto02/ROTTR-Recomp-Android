@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.text.InputType;
 import android.widget.Toast;
 
@@ -45,6 +46,9 @@ public class MainActivity extends Activity {
                 NativeBridge.setSaveDirectory(saveDirectory.getAbsolutePath());
             else
                 LogUtils.e(TAG, "Could not create save directory: " + saveDirectory);
+            // S38: the render scale is applied when rendering starts.
+            NativeBridge.setRenderScale(getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getInt("render_scale", 100));
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
@@ -293,16 +297,44 @@ public class MainActivity extends Activity {
         commandLine.setHint("Arguments passed to ROTTR.exe");
         commandLine.setText(getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString("command_line", ""));
+        // S38: render scale, 25-100 % of the 1280x720 render buffer.
+        EditText renderScale = new EditText(this);
+        renderScale.setSingleLine(true);
+        renderScale.setInputType(InputType.TYPE_CLASS_NUMBER);
+        renderScale.setHint("Render scale percent (25-100)");
+        renderScale.setText(Integer.toString(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getInt("render_scale", 100)));
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.addView(commandLine);
+        fields.addView(renderScale);
         new AlertDialog.Builder(this).setTitle("ROTTR launcher")
-                .setMessage("Command-line arguments (leave empty for the default).\n\n"
+                .setMessage("Command-line arguments (leave empty for the default).\n"
+                        + "Render scale: 25-100 % of 1280x720.\n\n"
                         + logStatus())
-                .setView(commandLine)
+                .setView(fields)
                 .setPositiveButton("Save", (dialog, which) -> {
+                    int percent;
+                    try {
+                        percent = Integer.parseInt(renderScale.getText().toString().trim());
+                    } catch (NumberFormatException error) {
+                        Toast.makeText(this, "Render scale must be a number from 25 to 100",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (percent < 25 || percent > 100) {
+                        Toast.makeText(this, "Render scale must be between 25 and 100",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                             .putString("command_line",
                                     commandLine.getText().toString().trim())
+                            .putInt("render_scale", percent)
                             .apply();
-                    Toast.makeText(this, "Command line saved", Toast.LENGTH_SHORT).show();
+                    NativeBridge.setRenderScale(percent);
+                    LogUtils.i(TAG, "Render scale set to " + percent + "%");
+                    Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .setNeutralButton("Log access", (dialog, which) -> openLogAccessSettings())

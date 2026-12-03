@@ -41,6 +41,7 @@
 #include "rottr/http_bridge.h"
 #include "rottr/win32_host.h"
 #include "rottr/settings.h"
+#include "rottr/render_config.h"
 #include "input/input_types.h"
 #include "rottr/xinput.h"
 #include "graphics/graphics_types.h"
@@ -57,6 +58,36 @@ namespace {
 // Fixed game/render surface target. The Android view can scale this buffer to the display.
 constexpr int32_t kRenderWidth = 1280;
 constexpr int32_t kRenderHeight = 720;
+
+// S38: the extent the host really renders at, after the render-scale setting.
+std::atomic<int32_t> g_renderWidth{kRenderWidth};
+std::atomic<int32_t> g_renderHeight{kRenderHeight};
+// S38: DXVK's own shader cache directory, reported before and after a run.
+std::mutex g_shaderCacheMutex;
+std::string g_dxvkShaderCachePath;
+
+// S38: records what DXVK's cache directory holds. Comparing this line across
+// restarts is what proves the cache survives; the project pipeline cache used by
+// VulkanBackend is a different file and is not evidence for DXVK.
+void logDxvkShaderCache(const char* when) {
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(g_shaderCacheMutex);
+        path = g_dxvkShaderCachePath;
+    }
+    if (path.empty()) {
+        rottr::logBootReport("S38: DXVK shader cache path not configured");
+        return;
+    }
+    const rottr::ShaderCacheStatus status = rottr::inspectShaderCache(path);
+    char line[224];
+    std::snprintf(line, sizeof(line),
+                  "S38: DXVK shader cache %s path=%s exists=%d writable=%d entries=%llu bytes=%llu",
+                  when, path.c_str(), status.exists ? 1 : 0, status.writable ? 1 : 0,
+                  static_cast<unsigned long long>(status.entryCount),
+                  static_cast<unsigned long long>(status.totalBytes));
+    rottr::logBootReport(line);
+}
 
 // These lines reach the ROTTR-logs file through the app's logcat capture.
 void log_line(bool isError, const char* message) {
@@ -233,19 +264,41 @@ bool start_rendering(ANativeWindow* window) {
          ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
          ANativeWindow_getFormat(window));
 
-    // Set the native buffer size before creating the Vulkan Android surface. This keeps
-    // swapchain images at 720p instead of allocating full device-resolution buffers.
+    // S38: the render scale decides the buffer extent. DXVK creates its swapchain
+    // at the size the Android surface reports here, so scaling this buffer scales
+    // the rendered resolution while the view keeps scaling it to the display.
+    const int requestedScale = std::atoi(
+            rottr::settings_get("graphics.render_scale", "100").c_str());
+    const rottr::Extent renderExtent = rottr::scaledRenderExtent(
+            static_cast<uint32_t>(kRenderWidth), static_cast<uint32_t>(kRenderHeight),
+            requestedScale > 0 ? static_cast<uint32_t>(requestedScale) : 100u);
+    if (renderExtent.width == 0 || renderExtent.height == 0) {
+        LOGE("invalid render extent for render scale %d%%", requestedScale);
+        stop_rendering();
+        return false;
+    }
+    g_renderWidth.store(static_cast<int32_t>(renderExtent.width));
+    g_renderHeight.store(static_cast<int32_t>(renderExtent.height));
+    {
+        char line[96];
+        std::snprintf(line, sizeof(line), "S38: render scale %d%% -> %ux%u",
+                      requestedScale, renderExtent.width, renderExtent.height);
+        rottr::logBootReport(line);
+    }
     const int geometryResult = ANativeWindow_setBuffersGeometry(
-            window, kRenderWidth, kRenderHeight, 0);
+            window, static_cast<int32_t>(renderExtent.width),
+            static_cast<int32_t>(renderExtent.height), 0);
     if (geometryResult != 0) {
-        LOGE("ANativeWindow_setBuffersGeometry(1280x720) failed: %d", geometryResult);
+        LOGE("ANativeWindow_setBuffersGeometry(%ux%u) failed: %d",
+             renderExtent.width, renderExtent.height, geometryResult);
         stop_rendering();
         return false;
     }
     const int32_t bufferWidth = ANativeWindow_getWidth(window);
     const int32_t bufferHeight = ANativeWindow_getHeight(window);
-    LOGI("Native render buffer after geometry: %dx%d format=%d (target 1280x720)",
-         bufferWidth, bufferHeight, ANativeWindow_getFormat(window));
+    LOGI("Native render buffer after geometry: %dx%d format=%d (target %ux%u)",
+         bufferWidth, bufferHeight, ANativeWindow_getFormat(window),
+         renderExtent.width, renderExtent.height);
     // Not fatal: some devices still report the old size at this point.
     if (bufferWidth <= 0 || bufferHeight <= 0) {
         LOGE("invalid native buffer size");
@@ -1564,6 +1617,7 @@ Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(g_guestImageMutex);
     ++g_guestImageGeneration;
     g_guestImage.reset();
+    logDxvkShaderCache("after run");
 }
 
 JNIEXPORT void JNICALL
@@ -1571,6 +1625,7 @@ Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
     g_guestUserStopRequested.store(true);
     stop_guest_execution();
     g_guestIps.store(0, std::memory_order_relaxed);
+    logDxvkShaderCache("after run");
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1611,11 +1666,13 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
         // swapchain. Give it the same buffer geometry as the first Surface,
         // otherwise the swapchain DXVK recreates after the surface loss would
         // jump to full display resolution.
+        const int32_t scaledWidth = g_renderWidth.load();
+        const int32_t scaledHeight = g_renderHeight.load();
         const int geometry = ANativeWindow_setBuffersGeometry(
-                window, kRenderWidth, kRenderHeight, 0);
+                window, scaledWidth, scaledHeight, 0);
         if (geometry != 0) {
             LOGW("ANativeWindow_setBuffersGeometry(%dx%d) on the replacement Surface failed: %d",
-                 kRenderWidth, kRenderHeight, geometry);
+                 scaledWidth, scaledHeight, geometry);
         }
         ANativeWindow* oldWindow = nullptr;
         const uint32_t generation = g_wsiWindowGeneration.fetch_add(1) + 1;
@@ -1712,11 +1769,25 @@ Java_com_rottr_recomp_NativeBridge_nativeSetDxvkShaderCachePath(
     if (path == nullptr) return;
     const char* utfPath = env->GetStringUTFChars(path, nullptr);
     if (utfPath == nullptr) return;
-    if (setenv("DXVK_SHADER_CACHE_PATH", utfPath, 1) != 0)
-        LOGE("Could not set DXVK_SHADER_CACHE_PATH");
-    else
+    const bool set = setenv("DXVK_SHADER_CACHE_PATH", utfPath, 1) == 0;
+    if (set) {
         LOGI("DXVK shader cache path: %s", utfPath);
+        std::lock_guard<std::mutex> lock(g_shaderCacheMutex);
+        g_dxvkShaderCachePath = utfPath;
+    } else {
+        LOGE("Could not set DXVK_SHADER_CACHE_PATH");
+    }
     env->ReleaseStringUTFChars(path, utfPath);
+    logDxvkShaderCache(set ? "configured" : "configure failed");
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetRenderScale(JNIEnv*, jclass, jint percent) {
+    // S38: applied by start_rendering, which sizes the Android buffer (and so the
+    // DXVK swapchain) from this value.
+    const int clamped = percent < 25 ? 25 : (percent > 100 ? 100 : percent);
+    rottr::settings_set("graphics.render_scale", std::to_string(clamped));
+    LOGI("S38 render scale set to %d%%", clamped);
 }
 
 JNIEXPORT void JNICALL
