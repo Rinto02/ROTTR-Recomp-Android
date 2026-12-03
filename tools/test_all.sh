@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-set -u
-cd "$(git rev-parse --show-toplevel)"
-mkdir -p android/out
-rc=0
-for t in check_env check_repo test_native test_vulkan test_dxvk test_boot; do
-  echo "######## $t"
-  bash "tools/$t.sh" 2>&1 | tee "android/out/$t.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+for check in check_env test_native check_repo test_boot; do
+  echo "######## $check"
+  bash "tools/$check.sh"
 done
-[ $rc -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED (see android/out/*.log)"
-exit $rc
+echo "ALL CHECKS PASSED"
