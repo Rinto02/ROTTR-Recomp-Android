@@ -53,6 +53,9 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
+// Shared with the Android HTTP bridge in rottr_core.
+JavaVM* g_jvm = nullptr;
+
 namespace {
 
 // Fixed game/render surface target. The Android view can scale this buffer to the display.
@@ -146,7 +149,6 @@ struct GuestModuleRegistryScope {
 };
 
 std::mutex g_guestImageMutex;
-JavaVM* g_jvm = nullptr;
 std::unique_ptr<GuestImageState> g_guestImage;
 uint64_t g_guestImageGeneration = 0;
 std::mutex g_guestExecutionMutex;
