@@ -3581,15 +3581,15 @@ Executor::Flow Executor::execVex() {
         uint8_t out[32];
         memcpy(out, a, 32);
         if (op == MOp::Sad) {
-            const int groups = total / 16;  // 1 for 128, 2 for 256
+            const int groups = total / 8;  // Each 8-byte group produces one 64-bit result.
             for (int g = 0; g < groups; ++g) {
                 uint16_t sum = 0;
                 for (int j = 0; j < 8; ++j) {
-                    const int d = static_cast<int>(a[g * 16 + j]) - static_cast<int>(b[g * 16 + j]);
+                    const int d = static_cast<int>(a[g * 8 + j]) - static_cast<int>(b[g * 8 + j]);
                     sum += static_cast<uint16_t>(d < 0 ? -d : d);
                 }
-                memset(out + g * 16, 0, 8);
-                memcpy(out + g * 16 + 8, &sum, 8);
+                memset(out + g * 8, 0, 8);
+                memcpy(out + g * 8, &sum, sizeof(sum));
             }
         } else if (op == MOp::Madd) {
             const int groups = total / 4;  // 4 for 128, 8 for 256
