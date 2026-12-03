@@ -234,7 +234,7 @@ long long httpBridgeOpen(const std::string& userAgent, int accessType,
 }
 
 long long httpBridgeConnect(long long session, const std::string& serverName,
-                            int port) {
+                             int port) {
     if (g_fakeBackend.has_value()) {
         return g_fakeBackend->connect(session, serverName, port);
     }
@@ -266,7 +266,7 @@ long long httpBridgeConnect(long long session, const std::string& serverName,
 }
 
 long long httpBridgeOpenUrl(long long session, const std::string& url,
-                            int flags) {
+                             int flags) {
     if (g_fakeBackend.has_value()) {
         return g_fakeBackend->openUrl(session, url, flags);
     }
@@ -543,7 +543,7 @@ bool httpBridgeCloseHandle(long long handle) {
     }
 #if ROTTR_HAS_JNI_HTTP_BRIDGE
     if (!bridgeReady()) {
-        setError(kErrorInternetInvalidHandle);
+        setError(kErrorInvalidHandle);
         return false;
     }
     EnvScope scope;
