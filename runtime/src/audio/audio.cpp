@@ -120,6 +120,9 @@ struct AudioEngineState {
 
 static AudioEngineState g_audio;
 
+// S39/S41: buffer underrun counter shared by the AAudio and OpenSL ES paths.
+static std::atomic<uint64_t> g_audio_underruns{0};
+
 // OpenSL ES buffer queue callback
 #if defined(__ANDROID__)
 static void buffer_queue_callback(SLAndroidSimpleBufferQueueItf bq, void* context) {
@@ -593,12 +596,6 @@ extern "C" void audio_signal_wasapi_event(uint32_t eventType) {
 }
 
 // S39: Underrun counter
-static std::atomic<uint64_t> g_audio_underruns{0};
-
-extern "C" uint64_t audio_get_underruns(void) {
-    return g_audio_underruns.load();
-}
-
 extern "C" void audio_increment_underruns(void) {
     g_audio_underruns.fetch_add(1, std::memory_order_relaxed);
 }

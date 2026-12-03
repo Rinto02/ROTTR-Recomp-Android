@@ -173,7 +173,7 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
     // If the format is a BC format and BC compression is not supported by the GPU,
     // the texture data will need to be decoded on the CPU using bc_decode.cpp
     bool needsBcDecode = false;
-    if (desc.format >= DxgiFormat::BC1_TYPELESS && desc.format <= DxgiFormat::BC7_UNORM_SRGB) {
+    if (format->compressed) {
         // Check if BC compression is supported via caps
         // This will be checked at runtime via dxvk_caps_shim_check_bc_support
         needsBcDecode = true;
@@ -293,6 +293,7 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
         if (!endCommands(command)) { destroyAllocation(staging); destroyAllocation(a); return false; }
         destroyAllocation(staging);
         std::fill(a.subresourceLayouts.begin(), a.subresourceLayouts.end(), toRead.newLayout);
+    }
 
     // S37: If BC decode is needed and BC compression is not supported,
     // decode the texture data on CPU using bc_decode.cpp
@@ -306,8 +307,11 @@ bool VulkanBackend::createTexture2D(const Texture2DDesc& desc, const Subresource
             // Decode BC compressed texture data using CPU fallback
             // This would decode the uploaded texture data using bc_decode.cpp
             // For now, we log that BC decode would be needed
-            rottr::logBootReport("S37: BC decode fallback would be used for texture format " + 
-                                 std::to_string(static_cast<int>(desc.format)));
+            char bcLine[96];
+            std::snprintf(bcLine, sizeof(bcLine),
+                          "S37: BC decode fallback would be used for texture format %d",
+                          static_cast<int>(desc.format));
+            rottr::logBootReport(bcLine);
         }
     }
 
