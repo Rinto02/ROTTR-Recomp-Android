@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the device facts that matter for this project. Run in Termux.
+# Prints Android device facts. Run from an Android shell or through adb shell.
 prop() { command -v getprop >/dev/null 2>&1 && getprop "$1" || echo unknown; }
 echo "Android version : $(prop ro.build.version.release)"
 echo "SoC             : $(prop ro.soc.model)"
