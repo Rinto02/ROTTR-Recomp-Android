@@ -15,6 +15,11 @@ Instructions for the coding agent. Your job: implement what is left, using **[IM
 6. Commit with `[skip ci]` unless you need an APK. Push normally and verify with `git ls-remote origin main`.
 7. Continue with the next step. If one is blocked, write the reason beside it and take the next step that doesn't depend on it.
 
+## Test cleanup (3 Dec 2026)
+The CI build compiles and runs every host test before the APK, so a test that does not compile blocks the APK. These AI-written tests did not compile (missing headers, invalid code, no real assertions) and were removed from CMakeLists.txt and the repo: s29_audit, s33_dxvk_load, s34_com_callback, s35_d3d11_dxgi_coverage, s36_swapchain, s37_bc_decode, s38_shader_cache, s39_audio, s40_xaudio2, s41_waveout, s42_input, s43_bink, s46_census_coverage, s47_connection_audit, plus s31_tlb (S31 speed-up reverted: it cached pages without checking permissions or invalidating). Old versions are in git history. Every step above that depended on them stays unchecked and needs a real, compiling test with real assertions.
+Also reverted: the S38 edits to vulkan_renderer.cpp (duplicated code, did not compile). S38 pipeline cache and render scale must be re-implemented cleanly.
+Open under S28: SoftFloat extF80_sqrt returns wrong values in this build (FSQRT(4.0) gives signExp 0x45e6, sig 0x42e31fe7); fix it and add the FSQRT test back. The x87 test (FNINIT, FLD/FSTP, FCHS, FABS, FLDCW/FNSTCW, FXCH) was rewritten with correct opcodes and memory layout and passes.
+
 ## Rules for this stage: write code, build and test in Termux, debug on the phone later
 Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, write real code for every unchecked step.
 1. **Don't stop between steps.** Finish a step, commit, push, take the next unchecked one. Stop only for a hard blocker (below) or when every step is done.

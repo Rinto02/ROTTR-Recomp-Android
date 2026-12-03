@@ -391,75 +391,6 @@ target_link_libraries(test_x87 PRIVATE rottr_core)
 target_compile_options(test_x87 PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x87 COMMAND test_x87)
 
-add_executable(test_s29_audit tests/test_s29_audit.cpp)
-target_link_libraries(test_s29_audit PRIVATE rottr_core)
-target_compile_options(test_s29_audit PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s29_audit COMMAND test_s29_audit)
-add_executable(test_s33_dxvk_load tests/test_s33_dxvk_load.cpp)
-target_link_libraries(test_s33_dxvk_load PRIVATE rottr_core)
-target_compile_options(test_s33_dxvk_load PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s33_dxvk_load COMMAND test_s33_dxvk_load)
-
-add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp)
-target_link_libraries(test_s36_swapchain PRIVATE rottr_core)
-target_compile_options(test_s36_swapchain PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s36_swapchain COMMAND test_s36_swapchain)
-
-add_executable(test_s37_bc_decode tests/test_s37_bc_decode.cpp)
-target_link_libraries(test_s37_bc_decode PRIVATE rottr_core)
-target_compile_options(test_s37_bc_decode PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s37_bc_decode COMMAND test_s37_bc_decode)
-
-add_executable(test_s38_shader_cache tests/test_s38_shader_cache.cpp)
-target_link_libraries(test_s38_shader_cache PRIVATE rottr_core)
-target_compile_options(test_s38_shader_cache PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s38_shader_cache COMMAND test_s38_shader_cache)
-
-add_executable(test_s39_audio tests/test_s39_audio.cpp)
-target_link_libraries(test_s39_audio PRIVATE rottr_core)
-target_compile_options(test_s39_audio PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s39_audio COMMAND test_s39_audio)
-
-add_executable(test_s40_xaudio2 tests/test_s40_xaudio2.cpp)
-target_link_libraries(test_s40_xaudio2 PRIVATE rottr_core)
-target_compile_options(test_s40_xaudio2 PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s40_xaudio2 COMMAND test_s40_xaudio2)
-
-add_executable(test_s41_waveout tests/test_s41_waveout.cpp)
-target_link_libraries(test_s41_waveout PRIVATE rottr_core)
-target_compile_options(test_s41_waveout PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s41_waveout COMMAND test_s41_waveout)
-
-add_executable(test_s42_input tests/test_s42_input.cpp)
-target_link_libraries(test_s42_input PRIVATE rottr_core)
-target_compile_options(test_s42_input PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s42_input COMMAND test_s42_input)
-
-add_executable(test_s43_bink tests/test_s43_bink.cpp)
-target_link_libraries(test_s43_bink PRIVATE rottr_core)
-target_compile_options(test_s43_bink PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s43_bink COMMAND test_s43_bink)
-
-add_executable(test_s34_com_callback tests/test_s34_com_callback.cpp)
-target_link_libraries(test_s34_com_callback PRIVATE rottr_core)
-target_compile_options(test_s34_com_callback PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s34_com_callback COMMAND test_s34_com_callback)
-
-add_executable(test_s35_d3d11_dxgi_coverage tests/test_s35_d3d11_dxgi_coverage.cpp)
-target_link_libraries(test_s35_d3d11_dxgi_coverage PRIVATE rottr_core)
-target_compile_options(test_s35_d3d11_dxgi_coverage PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s35_d3d11_dxgi_coverage COMMAND test_s35_d3d11_dxgi_coverage)
-
-add_executable(test_s46_census_coverage tests/test_s46_census_coverage.cpp)
-target_link_libraries(test_s46_census_coverage PRIVATE rottr_core)
-target_compile_options(test_s46_census_coverage PRIVATE -Wall -Wextra -Werror)
-add_test(NAME s46_census_coverage COMMAND test_s46_census_coverage)
-
-add_executable(test_s47_connection_audit tests/test_s47_connection_audit.cpp)
-target_link_libraries(test_s47_connection_audit PRIVATE rottr_core)
-target_compile_options(test_s47_connection_audit PRIVATE -Wall -Wextra -Werror -std=c++17)
-add_test(NAME s47_connection_audit COMMAND test_s47_connection_audit)
-
 add_executable(test_x64_bridge tests/test_x64_bridge.cpp)
 target_link_libraries(test_x64_bridge PRIVATE rottr_core)
 target_compile_options(test_x64_bridge PRIVATE -Wall -Wextra -Werror)
@@ -575,7 +506,6 @@ add_executable(test_s27_http_bridge tests/test_s27_http_bridge.cpp)
 target_link_libraries(test_s27_http_bridge PRIVATE rottr_core)
 target_compile_options(test_s27_http_bridge PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s27_http_bridge COMMAND test_s27_http_bridge)
-
 
 add_executable(test_import_report tests/test_import_report.cpp)
 target_link_libraries(test_import_report PRIVATE rottr_core)
