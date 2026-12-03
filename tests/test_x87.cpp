@@ -148,8 +148,35 @@ int main() {
             return 1;
     }
 
-    // FSQRT is not tested here: SoftFloat's extF80_sqrt returns wrong values in
-    // this build (FSQRT(4.0) gives 45e6/42e31fe7). Tracked as open under S28 in AGENTS.md.
+    // ---- FSQRT: sqrt(4.0) = 2.0. Before the fix, extF80_sqrt received a
+    // ---- mis-ordered extFloat80_t (the translation unit did not define
+    // ---- LITTLEENDIAN via platform.h) and returned garbage.
+    {
+        constexpr uint8_t code[] = {
+            0x48, 0xb8, 0x00, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // mov rax, 0x200
+            0xdb, 0x28, 0x90,                                            // fld tword ptr [rax]
+            0xd9, 0xfa,                                                  // fsqrt
+            0xdb, 0x78, 0x10,                                            // fstp tword ptr [rax+16]
+            0xf4,                                                        // hlt
+        };
+        putExt80(&g_memory[0x200], kExpFour, kSigInt);  // 4.0
+        const auto result = run(code, sizeof(code), 16);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "FSQRT must execute")) {
+            std::fprintf(stderr, "  reason=%s fault=0x%llx\n",
+                         rottr::describeX64StopReason(result.reason),
+                         static_cast<unsigned long long>(result.faultAddress));
+            return 1;
+        }
+        if (!expect(readSignExp(&g_memory[0x210]) == kExpTwo &&
+                        readSignificand(&g_memory[0x210]) == kSigInt,
+                    "FSQRT(4.0) must be 2.0")) {
+            std::fprintf(stderr, "  got sexp=0x%04x sig=0x%016llx\n",
+                         readSignExp(&g_memory[0x210]),
+                         static_cast<unsigned long long>(readSignificand(&g_memory[0x210])));
+            return 1;
+        }
+    }
 
     // ---- FLDCW / FNSTCW control-word round trip.
     {

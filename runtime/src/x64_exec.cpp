@@ -11,6 +11,11 @@
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" {
+// SoftFloat's headers pick the extFloat80_t field order from LITTLEENDIAN, and
+// only platform.h defines it. The library is built with it set, so including
+// softfloat.h alone would give this translation unit the opposite layout and
+// every extF80_* call would receive a mis-ordered struct (S28 FSQRT bug).
+#include <platform.h>
 #include <softfloat.h>
 }
 
