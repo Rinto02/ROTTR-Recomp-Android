@@ -7,11 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 
-# Termux' clang reports an Android target, so CMake selects the Android platform
-# even though there is no NDK sysroot and nothing can be packaged. In that case
-# build the portable core plus the host unit tests, not the JNI/DXVK targets.
+# An Android-targeting compiler without an NDK sysroot can still build the
+# portable core and host unit tests, but cannot package the JNI/DXVK targets.
 if(ANDROID AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_ANDROID_NDK)
-    set(ROTTR_TERMUX_HOST ON CACHE BOOL "Build portable core + host tests on Termux" FORCE)
+    set(ROTTR_ANDROID_HOST_TESTS ON CACHE BOOL "Build portable core + host tests on Termux" FORCE)
 endif()
 
 # F1: DXVK Native is fetched at configure time and enabled by default on Android.
