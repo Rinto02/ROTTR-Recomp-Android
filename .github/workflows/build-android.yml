@@ -137,16 +137,23 @@ jobs:
           path: ~/.android/debug.keystore
           key: rottr-ci-debug-keystore-v1
 
-      - name: Cache Gradle and Android native build state
+      - name: Cache Gradle dependency artifacts
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-            android/.cxx
-          key: ${{ runner.os }}-android-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'android/**/CMakeLists.txt', 'runtime/**', 'CMakeLists.txt') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-gradle-dependencies-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-android-
+            ${{ runner.os }}-gradle-dependencies-
+
+      - name: Cache Android native build state
+        uses: actions/cache@v4
+        with:
+          path: android/.cxx
+          key: ${{ runner.os }}-android-cxx-${{ hashFiles('android/**/CMakeLists.txt', 'runtime/**', 'CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-android-cxx-
 
       - name: Build Android debug APK (arm64-v8a)
         working-directory: ./android
@@ -155,21 +162,27 @@ jobs:
           export ANDROID_SDK_ROOT=/opt/android-sdk
           export ANDROID_NDK_HOME=/opt/android-sdk/ndk/27.2.12479018
           set -o pipefail
-          # Retry only dependency-resolution failures; real compile errors fail immediately.
-          for attempt in 1 2 3 4; do
+          # Do not spend 15+ minutes retrying a repository that explicitly rate-limited us.
+          # The Maven mirror is tried before Maven Central; 429 is therefore a hard failure.
+          for attempt in 1 2 3; do
             if ./gradlew --max-workers=2 assembleDebug -PVERSION_CODE=${{ github.run_number }} 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
-            if ! grep -qE 'status code 429|HTTP 429|Too Many Requests|Could not (find|resolve|GET)|Could not download|Connection (reset|timed out)|Read timed out' /tmp/gradle-build.log; then
+            if grep -qE 'status code 429|HTTP 429|Too Many Requests' /tmp/gradle-build.log; then
+              echo "A Maven repository returned HTTP 429. Stopping instead of repeating the same rate-limited requests." >&2
+              tail -n 60 /tmp/gradle-build.log >&2
               exit 1
             fi
-            if [ "$attempt" -eq 4 ]; then
-              echo "Gradle dependency resolution still failing after $attempt attempts" >&2
-              tail -n 40 /tmp/gradle-build.log >&2
+            if ! grep -qE 'status code 5[0-9][0-9]|HTTP 5[0-9][0-9]|Connection (reset|timed out)|Read timed out|Temporary failure in name resolution' /tmp/gradle-build.log; then
               exit 1
             fi
-            delay=$((attempt * 30))
-            echo "Gradle dependency resolution failed; retrying in ${delay}s (attempt $((attempt + 1))/4)"
+            if [ "$attempt" -eq 3 ]; then
+              echo "Gradle repository/network failure still present after $attempt attempts" >&2
+              tail -n 60 /tmp/gradle-build.log >&2
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            echo "Transient Gradle repository/network failure; retrying in ${delay}s (attempt $((attempt + 1))/3)"
             sleep "$delay"
           done
 
