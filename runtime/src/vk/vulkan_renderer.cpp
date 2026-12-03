@@ -1,5 +1,7 @@
 #include "rottr/vulkan_renderer.h"
 
+#include "rottr/swapchain_policy.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -19,6 +21,28 @@ const char* presentModeName(VkPresentModeKHR mode) {
         case VK_PRESENT_MODE_FIFO_KHR: return "FIFO";
         case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
         default: return "UNKNOWN";
+    }
+}
+
+PresentStatus statusOf(VkResult result) {
+    switch (result) {
+        case VK_SUCCESS: return PresentStatus::Success;
+        case VK_SUBOPTIMAL_KHR: return PresentStatus::Suboptimal;
+        case VK_ERROR_OUT_OF_DATE_KHR: return PresentStatus::OutOfDate;
+        case VK_NOT_READY:
+        case VK_TIMEOUT: return PresentStatus::Timeout;
+        case VK_ERROR_SURFACE_LOST_KHR: return PresentStatus::SurfaceLost;
+        case VK_ERROR_DEVICE_LOST: return PresentStatus::DeviceLost;
+        default: return PresentStatus::Error;
+    }
+}
+
+const char* recreateReasonName(RecreateReason reason) {
+    switch (reason) {
+        case RecreateReason::OutOfDate: return "out of date";
+        case RecreateReason::SurfaceLost: return "surface lost";
+        case RecreateReason::Resized: return "resized";
+        default: return "none";
     }
 }
 
@@ -232,36 +256,32 @@ bool VulkanRenderer::createSwapchain() {
         return false;
     }
 
-    extent_ = caps.currentExtent;
-    if (extent_.width == UINT32_MAX) {
-        extent_.width = std::clamp(requested_.width, caps.minImageExtent.width, caps.maxImageExtent.width);
-        extent_.height = std::clamp(requested_.height, caps.minImageExtent.height, caps.maxImageExtent.height);
-    }
-    logf(false, "Swapchain extent selected: requested=%ux%u selected=%ux%u",
-         requested_.width, requested_.height, extent_.width, extent_.height);
-    if (extent_.width == 0 || extent_.height == 0) {
-        logf(true, "surface has zero size");
+    // S36: extent, image count and composite alpha come from the shared policy
+    // so the host test covers rotation, split-screen and Surface replacement.
+    SwapchainLimits limits{};
+    limits.minExtent = {caps.minImageExtent.width, caps.minImageExtent.height};
+    limits.maxExtent = {caps.maxImageExtent.width, caps.maxImageExtent.height};
+    limits.currentExtent = {caps.currentExtent.width, caps.currentExtent.height};
+    limits.minImageCount = caps.minImageCount;
+    limits.maxImageCount = caps.maxImageCount;
+    limits.supportedCompositeAlpha = caps.supportedCompositeAlpha;
+    const SwapchainPlan plan = planSwapchain(
+        limits, {requested_.width, requested_.height});
+    logf(false, "Swapchain extent selected: requested=%ux%u selected=%ux%u images=%u alpha=0x%x",
+         requested_.width, requested_.height, plan.extent.width, plan.extent.height,
+         plan.imageCount, plan.compositeAlpha);
+    if (!plan.valid) {
+        logf(true, "surface reports no usable extent or composite-alpha mode");
         return false;
     }
-
-    uint32_t images = std::max(caps.minImageCount + 1, 2u);
-    if (caps.maxImageCount != 0) images = std::min(images, caps.maxImageCount);
-
-    // Android commonly offers only INHERIT, so take whichever mode is supported.
-    VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    for (VkCompositeAlphaFlagBitsKHR mode : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-             VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
-             VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR}) {
-        if (caps.supportedCompositeAlpha & mode) {
-            alpha = mode;
-            break;
-        }
-    }
+    extent_ = {plan.extent.width, plan.extent.height};
+    const VkCompositeAlphaFlagBitsKHR alpha =
+        static_cast<VkCompositeAlphaFlagBitsKHR>(plan.compositeAlpha);
 
     VkSwapchainCreateInfoKHR info{};
     info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     info.surface = surface_;
-    info.minImageCount = images;
+    info.minImageCount = plan.imageCount;
     info.imageFormat = chosen.format;
     info.imageColorSpace = chosen.colorSpace;
     info.imageExtent = extent_;
@@ -421,48 +441,74 @@ bool VulkanRenderer::drawFrame(float seconds) {
         return false;
 
     uint32_t index = 0;
-    const VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeoutNs, imageReady_,
-                                                    VK_NULL_HANDLE, &index);
-    if (acquired == VK_TIMEOUT || acquired == VK_NOT_READY) return true;
-    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) return recreateSwapchain();
-    if (acquired != VK_SUBOPTIMAL_KHR && !check(acquired, "vkAcquireNextImageKHR")) return false;
+    const VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeoutNs,
+                                                    imageReady_, VK_NULL_HANDLE, &index);
+    const PresentStatus acquireStatus = statusOf(acquired);
+    VkResult shown = VK_SUCCESS;
+    PresentStatus presentStatus = PresentStatus::Success;
 
-    if (!record(index, seconds)) return false;
-    const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSubmitInfo submit{};
-    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.waitSemaphoreCount = 1;
-    submit.pWaitSemaphores = &imageReady_;
-    submit.pWaitDstStageMask = &wait;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &commands_;
-    submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores = &renderDone_[index];
-    // Reset only when work is certain to be submitted, so a skipped frame cannot deadlock.
-    if (!check(vkResetFences(device_, 1, &frameDone_), "vkResetFences") ||
-        !check(vkQueueSubmit(queue_, 1, &submit, frameDone_), "vkQueueSubmit"))
-        return false;
+    if (acquireStatus == PresentStatus::Success ||
+        acquireStatus == PresentStatus::Suboptimal) {
+        if (!record(index, seconds)) return false;
+        const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &imageReady_;
+        submit.pWaitDstStageMask = &wait;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &commands_;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &renderDone_[index];
+        // Reset only when work is certain to be submitted, so a skipped frame cannot deadlock.
+        if (!check(vkResetFences(device_, 1, &frameDone_), "vkResetFences") ||
+            !check(vkQueueSubmit(queue_, 1, &submit, frameDone_), "vkQueueSubmit"))
+            return false;
 
-    VkPresentInfoKHR present{};
-    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &renderDone_[index];
-    present.swapchainCount = 1;
-    present.pSwapchains = &swapchain_;
-    present.pImageIndices = &index;
-    const VkResult shown = vkQueuePresentKHR(queue_, &present);
-    if (shown == VK_ERROR_OUT_OF_DATE_KHR) return recreateSwapchain();
-    if (shown != VK_SUBOPTIMAL_KHR && !check(shown, "vkQueuePresentKHR")) return false;
-    if (++presented_ == 1) logf(false, "first frame presented");
+        VkPresentInfoKHR present{};
+        present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        present.waitSemaphoreCount = 1;
+        present.pWaitSemaphores = &renderDone_[index];
+        present.swapchainCount = 1;
+        present.pSwapchains = &swapchain_;
+        present.pImageIndices = &index;
+        shown = vkQueuePresentKHR(queue_, &present);
+        presentStatus = statusOf(shown);
+    }
 
-    // SUBOPTIMAL can persist on rotated Android displays; rebuild only if the size changed.
-    if (shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR) {
+    // S36: pause/resume and rotation handling. The surface's own extent is only
+    // needed to tell a harmless SUBOPTIMAL from a real size change.
+    Extent surfaceExtent{};
+    if (acquireStatus == PresentStatus::Suboptimal ||
+        presentStatus == PresentStatus::Suboptimal ||
+        acquireStatus == PresentStatus::SurfaceLost ||
+        presentStatus == PresentStatus::SurfaceLost) {
         VkSurfaceCapabilitiesKHR caps{};
         if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) == VK_SUCCESS &&
-            caps.currentExtent.width != UINT32_MAX &&
-            (caps.currentExtent.width != extent_.width || caps.currentExtent.height != extent_.height))
-            return recreateSwapchain();
+            caps.currentExtent.width != UINT32_MAX)
+            surfaceExtent = {caps.currentExtent.width, caps.currentExtent.height};
     }
+
+    const PresentAction action = decidePresent(acquireStatus, presentStatus, surfaceExtent,
+                                              {extent_.width, extent_.height});
+    if (action.stop) {
+        if (acquireStatus == PresentStatus::DeviceLost ||
+            acquireStatus == PresentStatus::Error)
+            return check(acquired, "vkAcquireNextImageKHR");
+        return check(shown, "vkQueuePresentKHR");
+    }
+    if (action.recreate) {
+        logf(false, "Recreating Vulkan swapchain (%s): acquire=%d present=%d extent=%ux%u",
+             recreateReasonName(action.reason), static_cast<int>(acquired),
+             static_cast<int>(shown), extent_.width, extent_.height);
+        return recreateSwapchain();
+    }
+    if (action.skipFrame) return true;
+
+    if (acquireStatus == PresentStatus::Suboptimal ||
+        presentStatus == PresentStatus::Suboptimal)
+        logf(false, "frame presented on a suboptimal surface; extent unchanged");
+    if (++presented_ == 1) logf(false, "first frame presented");
     return true;
 }
 

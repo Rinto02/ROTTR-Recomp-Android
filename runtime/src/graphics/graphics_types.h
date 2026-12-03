@@ -167,8 +167,17 @@ extern "C" bool graphics_init(int width, int height, HWND hwnd);
 // Shutdown graphics subsystem (called once at exit)
 extern "C" void graphics_shutdown(void);
 
-// Present the rendered frame to screen
+// Present the rendered frame to screen. Only the legacy shell path called this;
+// the live renderer presents through VulkanRenderer/DXVK, so it reports false.
 extern "C" bool graphics_present(void);
+
+// S36: record a frame the live renderer really presented (milliseconds from
+// image acquire to Present), and reset the measured statistics.
+extern "C" void graphics_record_presented_frame(double frame_ms);
+extern "C" void graphics_reset_frame_stats(void);
+
+// S36: platform shell notification that the window changed size.
+extern "C" void graphics_on_resize(uint32_t width, uint32_t height);
 
 // Render a video frame from YUV data
 extern "C" bool graphics_render_frame(const VideoSample& sample);

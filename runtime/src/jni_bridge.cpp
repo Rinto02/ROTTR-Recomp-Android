@@ -65,6 +65,8 @@ void log_line(bool isError, const char* message) {
 
 ANativeWindow* g_window = nullptr;
 std::mutex g_wsiWindowMutex;
+// S36: counts replacements of the Android Surface the guest swapchain draws on.
+std::atomic<uint32_t> g_wsiWindowGeneration{0};
 std::unique_ptr<rottr::VulkanRenderer> g_renderer;
 std::thread g_thread;
 std::atomic<bool> g_running{false};
@@ -152,12 +154,19 @@ void render_loop(rottr::VulkanRenderer* renderer) {
     bool bootOkLogged = false;
     while (g_running.load()) {
         const auto now = clock::now();
+        const auto frameStart = clock::now();
+        const uint64_t framesBefore = renderer->presentedFrames();
         if (!renderer->drawFrame(std::chrono::duration<float>(now - start).count())) {
             LOGE("rendering stopped after an unrecoverable Vulkan error");
             LOGE("BOOT_FAIL vulkan_render_error after %llu presented frames",
                  static_cast<unsigned long long>(renderer->presentedFrames()));
             break;
         }
+        // S36: feed the measured frame time to the statistics the UI reads, but
+        // only for frames that really reached the surface (not skipped ones).
+        if (renderer->presentedFrames() != framesBefore)
+            graphics_record_presented_frame(
+                    std::chrono::duration<double, std::milli>(clock::now() - frameStart).count());
         if (!bootOkLogged && renderer->presentedFrames() > 0) {
             bootOkLogged = true;
             // This is our diagnostic renderer, not the game's swapchain: it
@@ -263,6 +272,7 @@ bool start_rendering(ANativeWindow* window) {
     rottr::logDxvkRendererInitResult(true);
     rottr::logDxvkSwapchainCreationStart();
     renderer->setStagesDone(g_stagesDone);
+    graphics_reset_frame_stats();
     g_renderer = std::move(renderer);
     g_reportedFrames.store(0);
     g_vulkanReady.store(true);
@@ -1567,6 +1577,11 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
                 g_window = nullptr;
             }
             if (oldWindow != nullptr) ANativeWindow_release(oldWindow);
+            // S36: report the paused surface so a resume that never delivers a
+            // new Surface is visible in the boot report instead of a frozen app.
+            const uint32_t generation = g_wsiWindowGeneration.fetch_add(1) + 1;
+            rottr::logBootReport("DXVK load probe: WSI window detached generation=%u",
+                                 generation);
         } else {
             stop_rendering();
         }
@@ -1581,14 +1596,30 @@ Java_com_rottr_recomp_NativeBridge_nativeSetSurface(JNIEnv* env, jclass, jobject
          ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
          ANativeWindow_getFormat(window));
     if (g_guestSwapchainActive.load()) {
+        // S36: a resumed Surface arrives here while DXVK still owns the
+        // swapchain. Give it the same buffer geometry as the first Surface,
+        // otherwise the swapchain DXVK recreates after the surface loss would
+        // jump to full display resolution.
+        const int geometry = ANativeWindow_setBuffersGeometry(
+                window, kRenderWidth, kRenderHeight, 0);
+        if (geometry != 0) {
+            LOGW("ANativeWindow_setBuffersGeometry(%dx%d) on the replacement Surface failed: %d",
+                 kRenderWidth, kRenderHeight, geometry);
+        }
         ANativeWindow* oldWindow = nullptr;
+        const uint32_t generation = g_wsiWindowGeneration.fetch_add(1) + 1;
         {
             std::lock_guard<std::mutex> lock(g_wsiWindowMutex);
             oldWindow = g_window;
             g_window = window;  // transfer the new Java Surface reference to WSI.
         }
         if (oldWindow != nullptr) ANativeWindow_release(oldWindow);
-        LOGI("Updated active DXVK WSI window; Presenter will recreate a lost surface");
+        LOGI("Updated active DXVK WSI window generation=%u buffer=%dx%d; "
+             "Presenter will recreate a lost surface",
+             generation, ANativeWindow_getWidth(window), ANativeWindow_getHeight(window));
+        rottr::logBootReport("DXVK load probe: WSI window replaced generation=%u buffer=%dx%d",
+                             generation, ANativeWindow_getWidth(window),
+                             ANativeWindow_getHeight(window));
         return JNI_TRUE;
     }
     if (window == g_window && g_renderer != nullptr) {

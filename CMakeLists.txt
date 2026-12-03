@@ -159,6 +159,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/native_helpers.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_probe.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/swapchain_policy.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_cpu_backend.cpp
@@ -688,6 +689,14 @@ add_executable(test_bc_decode tests/test_bc_decode.cpp runtime/src/graphics/bc_d
 target_include_directories(test_bc_decode PRIVATE runtime/include runtime/src)
 target_compile_options(test_bc_decode PRIVATE -Wall -Wextra -Werror)
 add_test(NAME bc_decode COMMAND test_bc_decode)
+
+# S36: swapchain/present policy and presented-frame statistics.
+add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp
+    runtime/src/graphics/graphics.cpp)
+target_link_libraries(test_s36_swapchain PRIVATE rottr_core)
+target_include_directories(test_s36_swapchain PRIVATE runtime/include runtime/src)
+target_compile_options(test_s36_swapchain PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s36_swapchain COMMAND test_s36_swapchain)
 
 find_package(Vulkan)
 if(Vulkan_FOUND)
