@@ -13,7 +13,7 @@ step "loadLibrary called"       "grep -rq 'System.loadLibrary' android/"
 if command -v adb >/dev/null && adb devices | grep -q 'device$'; then
   step "device boot (120s)" "android/run_boot.sh 120 && grep -q BOOT_OK android/out/boot.log"
 else
-  echo "SKIP  device boot (adb not connected: Settings > Developer options > Wireless debugging, then adb pair / adb connect in Termux)"
+  echo "SKIP  device boot (connect a device with adb, using Wireless debugging if needed)"
 fi
 echo "== boot: $fail failed"
 [ "$fail" -eq 0 ]
