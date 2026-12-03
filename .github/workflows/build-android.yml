@@ -99,10 +99,10 @@ jobs:
           set -euo pipefail
           if ! command -v meson >/dev/null || ! command -v glslangValidator >/dev/null; then
             # The default archive host can time out from Actions runners.
-            sed -i -E 's#http://(archive|security)\.ubuntu\\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+            sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
               /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
             if ! apt-get update -o APT::Update::Error-Mode=any; then
-              sed -i 's#http://azure\\.archive\.ubuntu\\.com#https://archive.ubuntu.com#g' \
+              sed -i 's#http://azure\.archive\.ubuntu\.com#https://archive.ubuntu.com#g' \
                 /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
               apt-get update -o APT::Update::Error-Mode=any
             fi
