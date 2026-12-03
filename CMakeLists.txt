@@ -242,6 +242,7 @@ if(COM_GEN_SRC AND ROTTR_TERMUX_HOST AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64
     enable_language(ASM)
     target_sources(rottr_core PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_coverage.cpp
         ${COM_GEN_SRC}
         ${COM_HOST_GEN_SRC}
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/aapcs64_call.S)
@@ -280,6 +281,7 @@ if(ANDROID AND NOT ROTTR_TERMUX_HOST)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/performance.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_dispatch_stub.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_proxy.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/com_coverage.cpp
         ${COM_GEN_SRC}
         ${COM_HOST_GEN_SRC}
         ${COM_AAPCS_SRC}
@@ -436,6 +438,12 @@ if(ROTTR_COM_HOST_BUILD)
     target_include_directories(test_s34_com_guest PRIVATE ${COM_GEN_DIR})
     target_compile_options(test_s34_com_guest PRIVATE -Wall -Wextra -Werror)
     add_test(NAME s34_com_guest COMMAND test_s34_com_guest)
+
+    add_executable(test_s35_interface_coverage tests/test_s35_interface_coverage.cpp)
+    target_link_libraries(test_s35_interface_coverage PRIVATE rottr_core)
+    target_include_directories(test_s35_interface_coverage PRIVATE ${COM_GEN_DIR})
+    target_compile_options(test_s35_interface_coverage PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME s35_interface_coverage COMMAND test_s35_interface_coverage)
 endif()
 
 add_executable(test_s33_dxvk_probe tests/test_s33_dxvk_probe.cpp)

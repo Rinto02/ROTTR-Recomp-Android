@@ -13,6 +13,7 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/win32_host.h"
+#include "rottr/boot_report.h"
 #include "rottr/com_proxy.h"
 
 #include "graphics/d3d11_device.h"
@@ -33,6 +34,17 @@ namespace rottr {
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+
+namespace {
+// S35: an entry point this build cannot implement returns its documented
+// failure and names dll!function in the boot report, so a missing path is
+// visible instead of looking like a successful call.
+void logUnimplementedGraphics(const char* function) {
+    std::string line = "UNIMPL ";
+    line += function;
+    logBootReport(line.c_str());
+}
+}  // namespace
 
 #if defined(ROTTR_HAVE_DXVK)
 extern "C" int32_t CreateDXGIFactory(const void*, void**);
@@ -325,20 +337,28 @@ extern "C" uint64_t host_D3DCompile(uint64_t src, uint64_t srcSize,
     (void)src; (void)srcSize;
     // D3DCompile cannot produce a real compiled shader blob in this build;
     // return failure consistently instead of faking success.
+    logUnimplementedGraphics("d3dcompiler_47.dll!D3DCompile");
     host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
     return kE_FAIL;
 }
 extern "C" uint64_t host_D3DCompile2(uint64_t src, uint64_t srcSize,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
-    return host_D3DCompile(src, srcSize, 0, 0, 0, 0, 0, 0, 0);
+    logUnimplementedGraphics("d3dcompiler_47.dll!D3DCompile2");
+    (void)src; (void)srcSize;
+    host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
+    return kE_FAIL;
 }
 extern "C" uint64_t host_D3DPreprocess(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnimplementedGraphics("d3dcompiler_47.dll!D3DPreprocess");
+    host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
     return kE_FAIL;
 }
 extern "C" uint64_t host_D3DReflect(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnimplementedGraphics("d3dcompiler_47.dll!D3DReflect");
+    host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
     return kE_FAIL;
 }
 
@@ -346,6 +366,7 @@ extern "C" uint64_t host_D3DReflect(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_D3D11On12CreateDevice(uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t) {
+    logUnimplementedGraphics("d3d11.dll!D3D11On12CreateDevice");
     host_SetLastError(0x80004001, 0, 0, 0, 0, 0, 0, 0);  // E_NOTIMPL
     return 0x80004001;
 }
@@ -354,6 +375,7 @@ extern "C" uint64_t host_D3D11On12CreateDevice(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_DXGIGetDebugInterface1(uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t) {
+    logUnimplementedGraphics("dxgi.dll!DXGIGetDebugInterface1");
     host_SetLastError(0x80004001, 0, 0, 0, 0, 0, 0, 0);
     return 0x80004001;
 }
@@ -362,6 +384,7 @@ extern "C" uint64_t host_DXGIGetDebugInterface1(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_D3D12CreateDevice(uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t) {
+    logUnimplementedGraphics("d3d12.dll!D3D12CreateDevice");
     host_SetLastError(0x887A0004, 0, 0, 0, 0, 0, 0, 0);  // DXGI_ERROR_UNSUPPORTED
     return 0x887A0004;
 }
@@ -370,6 +393,8 @@ extern "C" uint64_t host_D3D12CreateDevice(uint64_t, uint64_t, uint64_t,
 // handles reflection/disassembly in the renderer pipeline.
 extern "C" uint64_t host_D3DDisassemble(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnimplementedGraphics("d3dcompiler_47.dll!D3DDisassemble");
+    host_SetLastError(0x80004005, 0, 0, 0, 0, 0, 0, 0);
     return kE_FAIL;
 }
 
@@ -395,10 +420,6 @@ void registerD3dHostModules() {
     d3d.exportsByName = {
         {"D3D11CreateDevice", reinterpret_cast<uint64_t>(&host_D3D11CreateDevice)},
         {"D3D11CreateDeviceAndSwapChain", reinterpret_cast<uint64_t>(&host_D3D11CreateDeviceAndSwapChain)},
-        {"D3DCompile", reinterpret_cast<uint64_t>(&host_D3DCompile)},
-        {"D3DCompile2", reinterpret_cast<uint64_t>(&host_D3DCompile2)},
-        {"D3DPreprocess", reinterpret_cast<uint64_t>(&host_D3DPreprocess)},
-        {"D3DReflect", reinterpret_cast<uint64_t>(&host_D3DReflect)},
         {"D3D11On12CreateDevice", reinterpret_cast<uint64_t>(&host_D3D11On12CreateDevice)},
     };
     {
@@ -436,6 +457,7 @@ void registerD3dHostModules() {
     d3dcompiler.exportsByName = {
         {"D3DCompile", reinterpret_cast<uint64_t>(&host_D3DCompile)},
         {"D3DCompile2", reinterpret_cast<uint64_t>(&host_D3DCompile2)},
+        {"D3DPreprocess", reinterpret_cast<uint64_t>(&host_D3DPreprocess)},
         {"D3DReflect", reinterpret_cast<uint64_t>(&host_D3DReflect)},
         {"D3DDisassemble", reinterpret_cast<uint64_t>(&host_D3DDisassemble)},
     };

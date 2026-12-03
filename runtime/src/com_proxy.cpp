@@ -5,6 +5,7 @@
 #include "com_thunks_gen.h"
 
 #include "rottr/boot_report.h"
+#include "rottr/com_coverage.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
@@ -234,6 +235,9 @@ void com_proxy_init() {
         g_thunkAddr[i] = addHostComCallProc(proc, "com", sym);
     }
     buildIfaceSlots();
+    // S35: record the generated interface/method/IID coverage once so the boot
+    // report shows a gap instead of a guest call falling into a stub.
+    log_com_coverage();
 }
 
 uint64_t com_proxy_create(void* hostObj, uint32_t ifaceId) {
