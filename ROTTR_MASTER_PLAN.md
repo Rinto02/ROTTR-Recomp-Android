@@ -99,6 +99,8 @@ ctest --test-dir build/host-tests --output-on-failure
 bash tools/check_repo.sh
 ```
 
+For the combined desktop and optional ADB smoke checks, run `bash tools/test_all.sh`.
+
 The CTest suite validates host-supported code. It does not prove Android-only graphics, audio, input, video, or phone behaviour.
 
 The Android APK build runs in `.github/workflows/build-android.yml` on pushes to `main` and on manual dispatch. After pushing a change, inspect the newest run and its failed job logs. Do not report an APK build as successful until the workflow completes successfully.
