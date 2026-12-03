@@ -27,6 +27,9 @@ namespace rottr {
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+// S39: signal the guest's IAudioClient event when buffer space is available.
+extern "C" uint64_t host_SetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
 
 namespace {
 
@@ -50,12 +53,14 @@ struct RenderRing {
     uint32_t sampleRate = 48000;
     bool started = false;
     uint64_t framesRendered = 0;
+    // S39: SetEventHandle target; signalled after Start and ReleaseBuffer.
+    uint64_t eventHandle = 0;
 };
 std::shared_ptr<RenderRing> g_ring = std::make_shared<RenderRing>();
 
-// Called by the audio engine's Oboe callback to pull frames. Returns frames
+// Called by the audio engine's AAudio callback to pull frames. Returns frames
 // written to \p out (float, interleaved). Never blocks.
-extern "C" __attribute__((weak)) size_t
+extern "C" size_t
 rottr_audio_pull(float* out, size_t frames, uint32_t channels) {
     std::lock_guard<std::mutex> lk(g_ring->mutex);
     size_t avail = (g_ring->writePos + g_ring->data.size() - g_ring->readPos) %
@@ -231,6 +236,8 @@ extern "C" uint64_t client_Start(uint64_t self, uint64_t, uint64_t, uint64_t,
     auto it = g_objs.find(self);
     if (it == g_objs.end()) return kE_FAIL;
     g_ring->started = true;
+    if (g_ring->eventHandle != 0)
+        host_SetEvent(g_ring->eventHandle, 0, 0, 0, 0, 0, 0, 0);
     return kS_OK;
 }
 extern "C" uint64_t client_Stop(uint64_t self, uint64_t, uint64_t, uint64_t,
@@ -239,6 +246,8 @@ extern "C" uint64_t client_Stop(uint64_t self, uint64_t, uint64_t, uint64_t,
     auto it = g_objs.find(self);
     if (it == g_objs.end()) return kE_FAIL;
     g_ring->started = false;
+    if (g_ring->eventHandle != 0)
+        host_SetEvent(g_ring->eventHandle, 0, 0, 0, 0, 0, 0, 0);
     return kS_OK;
 }
 extern "C" uint64_t client_SetEventHandle(uint64_t self, uint64_t handle,
@@ -248,6 +257,7 @@ extern "C" uint64_t client_SetEventHandle(uint64_t self, uint64_t handle,
     auto it = g_objs.find(self);
     if (it == g_objs.end()) return kE_FAIL;
     it->second->eventHandle = handle;
+    g_ring->eventHandle = handle;
     return kS_OK;
 }
 extern "C" uint64_t client_GetService(uint64_t self, uint64_t, uint64_t out,
@@ -318,6 +328,9 @@ extern "C" uint64_t render_ReleaseBuffer(uint64_t self, uint64_t frames,
                           ROTTR_MEM_RELEASE);
         r->pendingGuest = 0;
     }
+    // Space is free again: wake the guest thread blocked on the buffer event.
+    if (r->ring->eventHandle != 0)
+        host_SetEvent(r->ring->eventHandle, 0, 0, 0, 0, 0, 0, 0);
     return kS_OK;
 }
 

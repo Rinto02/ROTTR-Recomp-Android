@@ -273,6 +273,7 @@ if(ANDROID AND NOT ROTTR_TERMUX_HOST)
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/d3d11_dispatch.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/vulkan_backend.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/xaudio_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/wasapi_host.cpp
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/dsound_host.cpp
@@ -698,6 +699,12 @@ target_compile_options(test_s37_bc_fallback PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s37_bc_fallback COMMAND test_s37_bc_fallback)
 
 # S36: swapchain/present policy and presented-frame statistics.
+add_executable(test_s39_audio_mix tests/test_s39_audio_mix.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp)
+target_include_directories(test_s39_audio_mix PRIVATE runtime/include runtime/src)
+target_compile_options(test_s39_audio_mix PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s39_audio_mix COMMAND test_s39_audio_mix)
+
 add_executable(test_s38_render_config tests/test_s38_render_config.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/render_config.cpp)
 target_include_directories(test_s38_render_config PRIVATE runtime/include runtime/src)

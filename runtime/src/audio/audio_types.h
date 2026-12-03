@@ -90,3 +90,6 @@ extern "C" AudioFormat audio_convert_format(UINT32 formatTag);
 extern "C" void audio_set_low_latency(bool enable);
 extern "C" int audio_get_backend(void);  // 0=unknown, 1=OpenSL ES, 2=AAudio
 extern "C" uint64_t audio_get_underruns(void);
+
+// S39: frames the output stream has really played.
+extern "C" uint64_t audio_get_frames(void);

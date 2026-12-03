@@ -110,7 +110,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
   - `nativeSetDxvkShaderCachePath` now inspects the directory (`inspectShaderCache`) and writes `S38: DXVK shader cache configured … entries=… bytes=…` before the run and `after run` on stop; the launcher's render-scale field (25-100 %) reaches `start_rendering`, which sizes the Android buffer (and therefore the DXVK swapchain) and logs `S38: render scale N% -> WxH`. Test: `s38_render_config`. Phone must show entries growing across a restart.
 
 ### Phase G. Audio, input and video
-- [ ] **S39** Connect an audio output engine (audit 2 Dec: audio code unchanged)
+- [ ] **S39** Connect an audio output engine (code done, phone pending)
+  - `audio.cpp` is now a real AAudio output stream: its callback pulls the WASAPI/XAudio2 mix ring through `rottr_audio_pull`, mixes in the int16 fallback ring, applies volume, zero-fills shortfalls and counts underruns; start/stop frames+underruns go into the boot report. WASAPI now signals the guest `IAudioClient` event on Start/Stop/ReleaseBuffer. Test: `s39_audio_mix`. Audibility still needs a phone log.
 - [ ] **S40** Implement XAudio2 and DirectSound playback (audit 2 Dec: audio code unchanged)
 - [ ] **S41** Implement or fail `waveOut` correctly (audit 2 Dec: audio code unchanged)
 - [ ] **S42** Physical gamepad, keyboard and vibration (audit 2 Dec: input code unchanged)
