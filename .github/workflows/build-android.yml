@@ -17,8 +17,61 @@ env:
   GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs='-Xmx2048m'
 
 jobs:
-  build:
-    name: Build Debug APK
+  host-validation:
+    name: Host build and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ccache libvulkan-dev gcc-mingw-w64-x86-64 \
+            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev
+          ccache --version
+          x86_64-w64-mingw32-gcc --version
+
+      - name: Cache CMake dependencies and compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/host-tests/_deps
+            ~/.cache/ccache
+          key: ${{ runner.os }}-host-build-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-host-build-
+
+      - name: Configure host runtime
+        run: |
+          ccache --max-size=2G
+          cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build host runtime
+        run: cmake --build build/host-tests --parallel 2
+
+      - name: Run host CTest suite
+        run: ctest --test-dir build/host-tests --output-on-failure
+
+      - name: Build Windows test programs with mingw-w64
+        run: |
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -std=c11 \
+            -o tests/windows/rottr-win64-test.exe tests/windows/rottr_win64_test.c
+          head -c 2 tests/windows/rottr-win64-test.exe | od -An -tx1 | grep -q '4d 5a'
+          x86_64-w64-mingw32-objdump -f tests/windows/rottr-win64-test.exe \
+            | grep -q 'architecture: i386:x86-64'
+
+      - name: Verify import coverage report
+        run: |
+          cmake --build build/host-tests --parallel 2 --target rottr_import_report
+          ./build/host-tests/rottr_import_report tests/windows/rottr-win64-test.exe | tee /tmp/import-report.txt
+          grep -q "Import coverage:" /tmp/import-report.txt
+
+  android-apk:
+    name: Build Android debug APK
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/rinto02/rottr-android-builder:latest
@@ -46,10 +99,10 @@ jobs:
           set -euo pipefail
           if ! command -v meson >/dev/null || ! command -v glslangValidator >/dev/null; then
             # The default archive host can time out from Actions runners.
-            sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+            sed -i -E 's#http://(archive|security)\\.ubuntu\\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
               /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
             if ! apt-get update -o APT::Update::Error-Mode=any; then
-              sed -i 's#http://azure\.archive\.ubuntu\.com#https://archive.ubuntu.com#g' \
+              sed -i 's#http://azure\\.archive\\.ubuntu\\.com#https://archive.ubuntu.com#g' \
                 /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
               apt-get update -o APT::Update::Error-Mode=any
             fi
@@ -57,29 +110,6 @@ jobs:
           fi
           meson --version
           glslangValidator --version
-
-      - name: Configure and build host runtime
-        run: |
-          cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build/host-tests --parallel 2
-
-      - name: Run host ctest suite
-        run: |
-          ctest --test-dir build/host-tests --output-on-failure
-
-      - name: Build Windows test programs with mingw-w64
-        run: |
-          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -std=c11 \
-            -o tests/windows/rottr-win64-test.exe tests/windows/rottr_win64_test.c
-          head -c 2 tests/windows/rottr-win64-test.exe | od -An -tx1 | grep -q '4d 5a'
-          x86_64-w64-mingw32-objdump -f tests/windows/rottr-win64-test.exe \
-            | grep -q 'architecture: i386:x86-64'
-
-      - name: Import coverage report
-        run: |
-          cmake --build build/host-tests --parallel 2 --target rottr_import_report
-          ./build/host-tests/rottr_import_report tests/windows/rottr-win64-test.exe | tee /tmp/import-report.txt
-          grep -q "Import coverage:" /tmp/import-report.txt
 
       - name: Stage mingw-w64 D3D11/DXGI headers for COM generation
         shell: bash
@@ -107,15 +137,16 @@ jobs:
           path: ~/.android/debug.keystore
           key: rottr-ci-debug-keystore-v1
 
-      - name: Cache Gradle
+      - name: Cache Gradle and Android native build state
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
+            android/.cxx
+          key: ${{ runner.os }}-android-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'android/**/CMakeLists.txt', 'runtime/**', 'CMakeLists.txt') }}-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-gradle-
+            ${{ runner.os }}-android-
 
       - name: Build Android debug APK (arm64-v8a)
         working-directory: ./android
@@ -124,11 +155,9 @@ jobs:
           export ANDROID_SDK_ROOT=/opt/android-sdk
           export ANDROID_NDK_HOME=/opt/android-sdk/ndk/27.2.12479018
           set -o pipefail
-          # Maven Central intermittently rate-limits or drops connections from
-          # Actions runners. Retry only dependency-resolution failures; a real
-          # compile error fails the first attempt.
+          # Retry only dependency-resolution failures; real compile errors fail immediately.
           for attempt in 1 2 3 4; do
-            if ./gradlew assembleDebug -PVERSION_CODE=${{ github.run_number }} 2>&1 | tee /tmp/gradle-build.log; then
+            if ./gradlew --max-workers=2 assembleDebug -PVERSION_CODE=${{ github.run_number }} 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
             if ! grep -qE 'status code 429|HTTP 429|Too Many Requests|Could not (find|resolve|GET)|Could not download|Connection (reset|timed out)|Read timed out' /tmp/gradle-build.log; then
