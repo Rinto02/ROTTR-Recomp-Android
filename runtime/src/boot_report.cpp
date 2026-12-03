@@ -45,6 +45,18 @@ static_assert(std::atomic<bool>::is_always_lock_free,
 std::atomic<uint64_t> gActiveInstructionCount{0};
 std::atomic<bool> gVulkanInitialized{false};
 std::atomic<uint64_t> gPresentedFrames{0};
+
+// S33: DXVK probe state survives finish(); the old raw log lines were written
+// into the report file and then truncated away (or corrupted a crash report).
+constexpr size_t kProbeLogLimit = 64;
+std::mutex gProbeLogMutex;
+std::vector<std::string> gProbeLog;
+DxvkLibraryProbe gDxvkProbe;
+bool gDxvkProbeRecorded = false;
+bool gDxvkDeviceAttempted = false;
+bool gDxvkDeviceSucceeded = false;
+uint32_t gDxvkDeviceHr = 0;
+
 const rottr_cpu* gActiveCpu = nullptr;
 const uint8_t* gActiveGuestMemory = nullptr;
 uint64_t gActiveMemoryBase = 0;
@@ -125,6 +137,44 @@ std::string cpuRegistersJson(const rottr_cpu& cpu) {
         stream << ",\"XMM" << i << "\":" << jsonString(value.str());
     }
     stream << '}';
+    return stream.str();
+}
+
+std::string dxvkProbeJson() {
+    std::lock_guard<std::mutex> lock(gProbeLogMutex);
+    std::ostringstream stream;
+    stream << "{\"library_probe_recorded\": "
+           << (gDxvkProbeRecorded ? "true" : "false")
+           << ", \"built_in\": " << (gDxvkProbe.builtIn ? "true" : "false")
+           << ", \"d3d11_loaded\": "
+           << (gDxvkProbe.d3d11Loaded ? "true" : "false")
+           << ", \"d3d11_path\": " << jsonString(gDxvkProbe.d3d11Path)
+           << ", \"d3d11_entry_resolved\": "
+           << (gDxvkProbe.d3d11EntryResolved ? "true" : "false")
+           << ", \"dxgi_loaded\": "
+           << (gDxvkProbe.dxgiLoaded ? "true" : "false")
+           << ", \"dxgi_path\": " << jsonString(gDxvkProbe.dxgiPath)
+           << ", \"dxgi_entry_resolved\": "
+           << (gDxvkProbe.dxgiEntryResolved ? "true" : "false")
+           << ", \"detail\": " << jsonString(gDxvkProbe.detail)
+           << ", \"device_creation_attempted\": "
+           << (gDxvkDeviceAttempted ? "true" : "false")
+           << ", \"device_creation_succeeded\": "
+           << (gDxvkDeviceSucceeded ? "true" : "false")
+           << ", \"device_creation_hr\": " << jsonString(hexValue(gDxvkDeviceHr))
+           << '}';
+    return stream.str();
+}
+
+std::string probeLogJson() {
+    std::lock_guard<std::mutex> lock(gProbeLogMutex);
+    std::ostringstream stream;
+    stream << '[';
+    for (size_t i = 0; i < gProbeLog.size(); ++i) {
+        if (i != 0) stream << ',';
+        stream << jsonString(gProbeLog[i]);
+    }
+    stream << ']';
     return stream.str();
 }
 
@@ -223,7 +273,9 @@ std::string serializeReport(const BootReportData& report,
         stream << jsonString(report.unresolvedImportsHit[i]);
     }
     stream << "],\n"
-           << "  \"vulkan_state\": " << jsonString(report.vulkanState) << "\n"
+           << "  \"vulkan_state\": " << jsonString(report.vulkanState) << ",\n"
+           << "  \"dxvk\": " << dxvkProbeJson() << ",\n"
+           << "  \"probe_log\": " << probeLogJson() << "\n"
            << "}\n";
     return stream.str();
 }
@@ -582,11 +634,39 @@ void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames) {
 }
 
 void logBootReport(const char* message) {
-    if (gReportFd >= 0) {
-        std::string logLine = "DXVK_PROBE: ";
-        logLine += message;
-        logLine += "\n";
-        writeAll(gReportFd, logLine);
+    if (message == nullptr) return;
+    std::fprintf(stderr, "DXVK_PROBE: %s\n", message);
+    std::lock_guard<std::mutex> lock(gProbeLogMutex);
+    gProbeLog.emplace_back(message);
+    if (gProbeLog.size() > kProbeLogLimit)
+        gProbeLog.erase(gProbeLog.begin());
+}
+
+void recordDxvkLibraryProbe(const DxvkLibraryProbe& probe) {
+    {
+        std::lock_guard<std::mutex> lock(gProbeLogMutex);
+        gDxvkProbe = probe;
+        gDxvkProbeRecorded = true;
+    }
+    char line[512];
+    std::snprintf(
+            line, sizeof(line),
+            "DXVK libraries: built_in=%s d3d11_loaded=%s (%s) dxgi_loaded=%s (%s)%s%s",
+            probe.builtIn ? "yes" : "no", probe.d3d11Loaded ? "yes" : "no",
+            probe.d3d11Path.empty() ? "no path" : probe.d3d11Path.c_str(),
+            probe.dxgiLoaded ? "yes" : "no",
+            probe.dxgiPath.empty() ? "no path" : probe.dxgiPath.c_str(),
+            probe.detail.empty() ? "" : " detail=",
+            probe.detail.empty() ? "" : probe.detail.c_str());
+    logBootReport(line);
+}
+
+void recordDxvkDeviceCreation(bool success, uint32_t hr) {
+    {
+        std::lock_guard<std::mutex> lock(gProbeLogMutex);
+        gDxvkDeviceAttempted = true;
+        gDxvkDeviceSucceeded = success;
+        gDxvkDeviceHr = hr;
     }
 }
 
@@ -615,10 +695,15 @@ void logDxvkSwapchainCreationResult(bool success) {
 }
 
 void logDxvkDeviceCreationStart() {
+    {
+        std::lock_guard<std::mutex> lock(gProbeLogMutex);
+        gDxvkDeviceAttempted = true;
+    }
     logBootReport("DXVK load probe: D3D11 device creation started");
 }
 
 void logDxvkDeviceCreationResult(bool success, uint32_t hr) {
+    recordDxvkDeviceCreation(success, hr);
     char line[128];
     std::snprintf(line, sizeof(line), "DXVK load probe: D3D11 device creation %s (hr=0x%08X)",
                   success ? "SUCCEEDED" : "FAILED", static_cast<unsigned>(hr));

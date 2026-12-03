@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rottr/dxvk_probe.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
 
@@ -54,7 +55,11 @@ void updateBootReportInstructionCount(uint64_t executed);
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
 void logBootReport(const char* message);
 
-// S33: DXVK load probe lines (written to the boot report log).
+// S33: DXVK load probe lines (kept in the boot report's probe_log section).
+// Records the loader result once; later calls replace it with current data.
+void recordDxvkLibraryProbe(const DxvkLibraryProbe& probe);
+// Records the D3D11 device-creation attempt and its HRESULT.
+void recordDxvkDeviceCreation(bool success, uint32_t hr);
 void logDxvkLoadStart();
 void logDxvkRendererInitResult(bool success);
 void logDxvkSwapchainCreationStart();

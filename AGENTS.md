@@ -96,7 +96,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [ ] **S32** FEXCore spike (ask the owner first) — CPU backend interface added; FEXCore download/build and ≥300 MIPS measurement pending (phone)
 
 ### Phase F. Graphics
-- [ ] **S33** Prove DXVK loads and a device is created (audit 2 Dec: only build packaging changed; add probe and report lines)
+- [ ] **S33** Prove DXVK loads and a device is created (code done, phone pending)
+  - Loader probe added: `probeDxvkLibraries()` reports whether libdxvk_d3d11.so/libdxvk_dxgi.so are mapped and their entry points resolve; `boot_report.json` now carries a `dxvk` object and `probe_log` with the device-creation HRESULT. `test_s33_dxvk_probe` passes on the host (honest `built_in=false` there). Phone must show `d3d11_loaded`/`dxgi_loaded` true and `device_creation_succeeded` true.
 - [x] **S34** Support guest COM callbacks
   - Guest objects get native host surrogates whose thunks marshal AAPCS64 arguments into the Win64 guest call (`callGuestProcArgs`). `test_s34_com_guest` calls guest-implemented `ID3DInclude` and `ID3D11DeviceChild` from host code (register + stack args, QI/AddRef/Release). (audit 2 Dec: no test for host-to-guest COM call)
 - [ ] **S35** Verify D3D11/DXGI interface coverage (audit 2 Dec: no interface audit)

@@ -5,11 +5,13 @@
 #include "com_thunks_gen.h"
 #include "rottr/com_proxy.h"
 
+#include "rottr/dxvk_probe.h"
 #include "rottr/guest_mem.h"
 #include "rottr/x64_bridge.h"
 
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 
 #if defined(ROTTR_HAVE_DXVK)
 extern "C" int32_t D3D11CreateDevice(
@@ -36,6 +38,15 @@ bool gRead(uint64_t address, void* dst, size_t size) {
 }
 
 constexpr uint32_t kNoIface = 0xffffffffu;
+
+// S33: record the loader state once per process so boot_report.json shows
+// whether DXVK was actually mapped before the first device creation.
+void recordDxvkProbeOnce() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        rottr::recordDxvkLibraryProbe(rottr::probeDxvkLibraries());
+    });
+}
 
 uint32_t ifaceIdForName(const char* name) {
     for (uint32_t i = 0; i < kComIfaceCount; ++i) {
@@ -113,6 +124,7 @@ uint64_t rottr_d3d11_create_device(uint64_t out) {
     void* hostDevice = nullptr;
     void* hostContext = nullptr;
     uint32_t hostFeatureLevel = 0;
+    recordDxvkProbeOnce();
     rottr::logDxvkDeviceCreationStart();
     const int32_t hr = D3D11CreateDevice(
         hostAdapter, static_cast<uint32_t>(cpu->gpr[2]),
@@ -189,6 +201,7 @@ uint64_t rottr_d3d11_create_device_and_swap_chain() {
     void* hostDevice = nullptr;
     void* hostContext = nullptr;
     uint32_t hostFeatureLevel = 0;
+    recordDxvkProbeOnce();
     rottr::logDxvkDeviceCreationStart();
     const int32_t hr = D3D11CreateDeviceAndSwapChain(
         hostAdapter, static_cast<uint32_t>(cpu->gpr[2]),

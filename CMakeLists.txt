@@ -158,6 +158,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/exception_dispatch.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/native_helpers.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_caps_shim.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/graphics/dxvk_probe.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/remill_intrinsics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_stubs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/x64_cpu_backend.cpp
@@ -195,7 +196,7 @@ target_include_directories(rottr_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/include
     ${softfloat_SOURCE_DIR}/source/include)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(rottr_core PUBLIC Zydis softfloat)
+target_link_libraries(rottr_core PUBLIC Zydis softfloat ${CMAKE_DL_LIBS})
 if(ROTTR_TERMUX_HOST)
     # Termux clang defines __ANDROID__, but liblog and the Android host modules
     # only exist in the NDK/APK build. Use the portable fallbacks instead.
@@ -317,6 +318,9 @@ if(ANDROID AND NOT ROTTR_TERMUX_HOST)
     rottr_add_dxvk_native()
     if(TARGET rottr_dxvk_d3d11)
         target_compile_definitions(rottr_runtime PRIVATE ROTTR_HAVE_DXVK=1)
+        # S33: the load probe lives in rottr_core, so it must know this build
+        # links DXVK even though the Android block defines it here.
+        target_compile_definitions(rottr_core PRIVATE ROTTR_HAVE_DXVK=1)
         target_link_libraries(rottr_android PRIVATE rottr_dxvk_d3d11 rottr_dxvk_dxgi)
     endif()
     return()
@@ -433,6 +437,11 @@ if(ROTTR_COM_HOST_BUILD)
     target_compile_options(test_s34_com_guest PRIVATE -Wall -Wextra -Werror)
     add_test(NAME s34_com_guest COMMAND test_s34_com_guest)
 endif()
+
+add_executable(test_s33_dxvk_probe tests/test_s33_dxvk_probe.cpp)
+target_link_libraries(test_s33_dxvk_probe PRIVATE rottr_core)
+target_compile_options(test_s33_dxvk_probe PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s33_dxvk_probe COMMAND test_s33_dxvk_probe)
 
 add_executable(test_s31_interpreter tests/test_s31_interpreter.cpp)
 target_link_libraries(test_s31_interpreter PRIVATE rottr_core)
