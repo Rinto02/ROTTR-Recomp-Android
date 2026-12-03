@@ -37,7 +37,7 @@ android {
         ndk {
             abiFilters 'arm64-v8a'
         }
-        // CI uses NDK 27. For a local Termux build with another NDK, pass -PROTTR_NDK_VERSION=<version>.
+        // CI pins NDK 27. Local Android builds may override ROTTR_NDK_VERSION.
         ndkVersion (project.findProperty('ROTTR_NDK_VERSION') ?: "27.2.12479018").toString()
     }
 
