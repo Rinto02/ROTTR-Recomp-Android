@@ -14,9 +14,15 @@
 #include <sys/types.h>
 #include <string>
 #include <vector>
+#include <mutex>
+#include <thread>
+#include <chrono>
 #include "rottr/http_bridge.h"
+#include "audio/waveout.h"
 #include <time.h>
 
+extern "C" uint64_t host_SetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
 namespace rottr {
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -823,34 +829,331 @@ extern "C" uint64_t host_PlaySoundW(uint64_t, uint64_t, uint64_t, uint64_t, uint
     return 1;
 }
 
-// Additional WINMM functions required by the game
-extern "C" uint64_t host_waveOutPause(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+// ---- real waveOut device over the shared voice mixer (S41) ----
+#include "audio/voice_mixer.h"
+
+namespace {
+bool woReadGuestBytes(uint64_t address, void* dst, size_t length) {
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (memory == nullptr || memory->allocator == nullptr) return false;
+    return rottr_guest_read(memory->allocator, address, dst, length) == 0;
+}
+bool woWriteGuestBytes(uint64_t address, const void* src, size_t length) {
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (memory == nullptr || memory->allocator == nullptr) return false;
+    return rottr_guest_write(memory->allocator, address, src, length) == 0;
+}
+
+rottr::VoiceMixer& waveOutMixer() { return rottr::audioVoiceMixer(); }
+
+std::mutex& waveOutMutex() {
+    static std::mutex m;
+    return m;
+}
+
+// Single device handle. Bink/ROTTR uses one waveOut device at a time; a
+// second Open returns MMSYSERR_ALLOCATED.
+rottr::WaveOutDevice*& waveOutDevice() {
+    static rottr::WaveOutDevice* d = nullptr;
+    return d;
+}
+
+// Callback contract agreed at waveOutOpen.
+struct WaveOutOpenInfo {
+    uint64_t callback = 0;
+    uint64_t instance = 0;
+    uint32_t flags = 0;
+};
+WaveOutOpenInfo& waveOutOpenInfo() {
+    static WaveOutOpenInfo i;
+    return i;
+}
+
+// 0x574F0001 is a sentinel handle that is not a real guest pointer; the
+// guest only stores and compares it.
+constexpr uint64_t kWaveOutHandle = 0x574F0001ULL;
+
+void waveOutMonitor() {
+    using namespace std::chrono_literals;
+    for (;;) {
+        std::this_thread::sleep_for(10ms);
+        std::lock_guard<std::mutex> lock(waveOutMutex());
+        if (waveOutDevice() == nullptr || !waveOutDevice()->isOpen()) continue;
+        std::vector<rottr::WaveOutDevice::Completed> completed;
+        waveOutDevice()->collectCompleted(&completed);
+        for (const auto& c : completed) {
+            uint32_t flags = c.flags;
+            woWriteGuestBytes(c.address + 24, &flags, 4);
+            const uint32_t openFlags = waveOutOpenInfo().flags;
+            const uint32_t callbackType = openFlags & 0x00070000;
+            if (callbackType == 0x00050000 /* CALLBACK_EVENT */ &&
+                waveOutOpenInfo().callback != 0) {
+                host_SetEvent(waveOutOpenInfo().callback, 0, 0, 0, 0, 0, 0, 0);
+            }
+            if (callbackType == 0x00030000 /* CALLBACK_FUNCTION */ ||
+                callbackType == 0x00020000 /* CALLBACK_THREAD */ ||
+                callbackType == 0x00040000 /* CALLBACK_WINDOW */) {
+                static bool logged = false;
+                if (!logged) {
+                    logged = true;
+                    std::fprintf(stderr,
+                                 "UNIMPL winmm!waveOut callback type %u not invoked "
+                                 "(host->guest callback not supported)\n",
+                                 callbackType);
+                }
+            }
+        }
+    }
+}
+
+bool& waveOutMonitorStarted() {
+    static bool started = false;
+    return started;
+}
+
+void waveOutEnsureMonitor() {
+    if (waveOutMonitorStarted()) return;
+    waveOutMonitorStarted() = true;
+    std::thread(waveOutMonitor).detach();
+}
+}  // namespace
+
+extern "C" uint64_t host_waveOutOpen(uint64_t phwo, uint64_t uDeviceID,
+                                     uint64_t pwfx, uint64_t dwCallback,
+                                     uint64_t dwInstance, uint64_t fdwOpen,
+                                     uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (uDeviceID != 0xFFFFFFFFULL && uDeviceID != 0)
+        return rottr::kWaveMmsyserrBaddeviceid;
+    if (waveOutDevice() != nullptr && waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrAllocated;
+    // Read WAVEFORMATEX (minimum 16 bytes, extended 40).
+    uint8_t wfx[40];
+    std::memset(wfx, 0, sizeof(wfx));
+    if (pwfx == 0 || !woReadGuestBytes(pwfx, wfx, 16))
+        return rottr::kWaveMmsyserrInvalparam;
+    const uint16_t wFormatTag = *reinterpret_cast<uint16_t*>(wfx + 0);
+    const uint16_t nChannels = *reinterpret_cast<uint16_t*>(wfx + 2);
+    const uint32_t nSamplesPerSec = *reinterpret_cast<uint32_t*>(wfx + 4);
+    const uint16_t wBitsPerSample = *reinterpret_cast<uint16_t*>(wfx + 14);
+    if (nChannels == 0 || nSamplesPerSec == 0) return rottr::kWaveMmsyserrInvalparam;
+    rottr::PcmFormat format;
+    format.sampleRate = nSamplesPerSec;
+    format.channels = nChannels;
+    format.bitsPerSample = wBitsPerSample;
+    format.formatTag = wFormatTag;
+    if (wFormatTag != 1 && wFormatTag != 3) return rottr::kWaveWaverrBadformat;
+    if (!rottr::pcmSupported(format)) return rottr::kWaveWaverrBadformat;
+    if (waveOutDevice() == nullptr)
+        waveOutDevice() = new rottr::WaveOutDevice(waveOutMixer());
+    const uint32_t result = waveOutDevice()->open(format);
+    if (result != 0) return result;
+    waveOutOpenInfo().callback = dwCallback;
+    waveOutOpenInfo().instance = dwInstance;
+    waveOutOpenInfo().flags = static_cast<uint32_t>(fdwOpen);
+    if (phwo != 0) woWriteGuestBytes(phwo, &kWaveOutHandle, 8);
+    waveOutEnsureMonitor();
+    return rottr::kWaveMmsyserrNoerror;
+}
+
+extern "C" uint64_t host_waveOutClose(uint64_t hwo, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwo;
-    return 0;  // MMSYSERR_NOERROR
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrInvalhandle;
+    const uint32_t result = waveOutDevice()->close();
+    if (result == 0) {
+        delete waveOutDevice();
+        waveOutDevice() = nullptr;
+    }
+    return result;
 }
-extern "C" uint64_t host_waveOutUnprepareHeader(uint64_t hwo, uint64_t lpwavhdr,
-                                                uint64_t cbwh, uint64_t, uint64_t,
-                                                uint64_t, uint64_t, uint64_t) {
-    (void)hwo; (void)lpwavhdr; (void)cbwh;
-    return 0;
-}
-extern "C" uint64_t host_waveOutRestart(uint64_t hwo, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwo;
-    return 0;
-}
-extern "C" uint64_t host_waveOutReset(uint64_t hwo, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwo;
-    return 0;
-}
+
 extern "C" uint64_t host_waveOutPrepareHeader(uint64_t hwo, uint64_t lpwavhdr,
                                               uint64_t cbwh, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t) {
-    (void)hwo; (void)lpwavhdr; (void)cbwh;
-    return 0;
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    (void)cbwh;
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen() || lpwavhdr == 0)
+        return rottr::kWaveMmsyserrInvalhandle;
+    uint8_t hdr[48];
+    std::memset(hdr, 0, sizeof(hdr));
+    if (!woReadGuestBytes(lpwavhdr, hdr, 48)) return rottr::kWaveMmsyserrInvalparam;
+    const uint32_t flags = *reinterpret_cast<uint32_t*>(hdr + 24);
+    uint32_t newFlags = flags;
+    const uint32_t result = waveOutDevice()->prepareHeader(flags, &newFlags);
+    if (result != 0) return result;
+    *reinterpret_cast<uint32_t*>(hdr + 24) = newFlags;
+    woWriteGuestBytes(lpwavhdr + 24, &newFlags, 4);
+    return result;
 }
+
+extern "C" uint64_t host_waveOutUnprepareHeader(uint64_t hwo, uint64_t lpwavhdr,
+                                                uint64_t cbwh, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    (void)cbwh;
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen() || lpwavhdr == 0)
+        return rottr::kWaveMmsyserrInvalhandle;
+    uint8_t hdr[48];
+    std::memset(hdr, 0, sizeof(hdr));
+    if (!woReadGuestBytes(lpwavhdr, hdr, 48)) return rottr::kWaveMmsyserrInvalparam;
+    const uint32_t flags = *reinterpret_cast<uint32_t*>(hdr + 24);
+    uint32_t newFlags = flags;
+    const uint32_t result = waveOutDevice()->unprepareHeader(lpwavhdr, flags, &newFlags);
+    if (result != 0) return result;
+    woWriteGuestBytes(lpwavhdr + 24, &newFlags, 4);
+    return result;
+}
+
+extern "C" uint64_t host_waveOutWrite(uint64_t hwo, uint64_t lpwavhdr,
+                                      uint64_t cbwh, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    (void)cbwh;
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen() || lpwavhdr == 0)
+        return rottr::kWaveMmsyserrInvalhandle;
+    uint8_t hdr[48];
+    std::memset(hdr, 0, sizeof(hdr));
+    if (!woReadGuestBytes(lpwavhdr, hdr, 48)) return rottr::kWaveMmsyserrInvalparam;
+    uint64_t data = *reinterpret_cast<uint64_t*>(hdr + 0);
+    uint32_t bytes = *reinterpret_cast<uint32_t*>(hdr + 8);
+    uint32_t flags = *reinterpret_cast<uint32_t*>(hdr + 24);
+    uint32_t newFlags = flags;
+    const uint32_t result =
+        waveOutDevice()->writeHeader(lpwavhdr, data, bytes, flags, &newFlags);
+    if (result != 0) return result;
+    woWriteGuestBytes(lpwavhdr + 24, &newFlags, 4);
+    return result;
+}
+
+extern "C" uint64_t host_waveOutPause(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrInvalhandle;
+    return waveOutDevice()->pause();
+}
+
+extern "C" uint64_t host_waveOutRestart(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrInvalhandle;
+    return waveOutDevice()->restart();
+}
+
+extern "C" uint64_t host_waveOutReset(uint64_t hwo, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrInvalhandle;
+    std::vector<rottr::WaveOutDevice::Completed> completed;
+    waveOutDevice()->reset();
+    // reset() already marks done_ internally; collect to push flags to guest.
+    waveOutDevice()->collectCompleted(&completed);
+    for (const auto& c : completed) {
+        uint32_t flags = c.flags;
+        woWriteGuestBytes(c.address + 24, &flags, 4);
+    }
+    return rottr::kWaveMmsyserrNoerror;
+}
+
+extern "C" uint64_t host_waveOutSetVolume(uint64_t hwo, uint64_t dwVolume,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen())
+        return rottr::kWaveMmsyserrInvalhandle;
+    return waveOutDevice()->setVolume(static_cast<uint32_t>(dwVolume));
+}
+
+extern "C" uint64_t host_waveOutGetVolume(uint64_t hwo, uint64_t pdwVolume,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen() || pdwVolume == 0)
+        return rottr::kWaveMmsyserrInvalhandle;
+    const uint32_t v = waveOutDevice()->volume();
+    woWriteGuestBytes(pdwVolume, &v, 4);
+    return rottr::kWaveMmsyserrNoerror;
+}
+
+extern "C" uint64_t host_waveOutGetPosition(uint64_t hwo, uint64_t pmmt,
+                                            uint64_t cbmmt, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    std::lock_guard<std::mutex> lock(waveOutMutex());
+    if (hwo != kWaveOutHandle || waveOutDevice() == nullptr ||
+        !waveOutDevice()->isOpen() || pmmt == 0)
+        return rottr::kWaveMmsyserrInvalhandle;
+    // MMTIME: wType=TIME_BYTES(4), u.cb at offset 4.
+    uint32_t wType = 4;  // TIME_BYTES
+    const uint32_t pos = waveOutDevice()->positionBytes();
+    woWriteGuestBytes(pmmt, &wType, 4);
+    woWriteGuestBytes(pmmt + 4, &pos, 4);
+    (void)cbmmt;
+    return rottr::kWaveMmsyserrNoerror;
+}
+
+extern "C" uint64_t host_waveOutGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;
+}
+
+extern "C" uint64_t host_waveOutGetDevCapsA(uint64_t uDeviceID, uint64_t pwoc,
+                                            uint64_t cbwoc, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    if (uDeviceID != 0 && uDeviceID != 0xFFFFFFFFULL)
+        return rottr::kWaveMmsyserrBaddeviceid;
+    if (pwoc == 0) return rottr::kWaveMmsyserrInvalparam;
+    // WAVEOUTCAPSA is ~72 bytes; fill only the documented, stable fields.
+    uint8_t caps[72];
+    std::memset(caps, 0, sizeof(caps));
+    // wMid, wPid, vDriverVersion at 0,2,4.
+    *reinterpret_cast<uint16_t*>(caps + 0) = 1;
+    *reinterpret_cast<uint16_t*>(caps + 2) = 1;
+    *reinterpret_cast<uint32_t*>(caps + 4) = 0x00040000;
+    const char name[] = "ROTTR AAudio output";
+    std::memcpy(caps + 8, name, sizeof(name));
+    // dwFormats at offset 40, wChannels at 44, dwSupport at 48.
+    *reinterpret_cast<uint32_t*>(caps + 40) = 0x00000010;  // WAVE_FORMAT_1M16
+    *reinterpret_cast<uint16_t*>(caps + 44) = 2;
+    *reinterpret_cast<uint32_t*>(caps + 48) = 0;
+    const size_t toWrite = cbwoc < sizeof(caps) ? cbwoc : sizeof(caps);
+    woWriteGuestBytes(pwoc, caps, toWrite);
+    return rottr::kWaveMmsyserrNoerror;
+}
+
+extern "C" uint64_t host_waveOutGetDevCapsW(uint64_t uDeviceID, uint64_t pwoc,
+                                            uint64_t cbwoc, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t) {
+    if (uDeviceID != 0 && uDeviceID != 0xFFFFFFFFULL)
+        return rottr::kWaveMmsyserrBaddeviceid;
+    if (pwoc == 0) return rottr::kWaveMmsyserrInvalparam;
+    uint8_t caps[96];
+    std::memset(caps, 0, sizeof(caps));
+    *reinterpret_cast<uint16_t*>(caps + 0) = 1;
+    *reinterpret_cast<uint16_t*>(caps + 2) = 1;
+    *reinterpret_cast<uint32_t*>(caps + 4) = 0x00040000;
+    const wchar_t name[] = L"ROTTR AAudio output";
+    std::memcpy(caps + 8, name, sizeof(name));
+    *reinterpret_cast<uint32_t*>(caps + 72) = 0x00000010;
+    *reinterpret_cast<uint16_t*>(caps + 76) = 2;
+    *reinterpret_cast<uint32_t*>(caps + 80) = 0;
+    const size_t toWrite = cbwoc < sizeof(caps) ? cbwoc : sizeof(caps);
+    woWriteGuestBytes(pwoc, caps, toWrite);
+    return rottr::kWaveMmsyserrNoerror;
+}
+
 extern "C" uint64_t host_timeSetEvent(uint64_t uDelay, uint64_t uResolution,
                                       uint64_t lpTimeProc, uint64_t dwUser,
                                       uint64_t fuEvent, uint64_t, uint64_t,
@@ -868,28 +1171,6 @@ extern "C" uint64_t host_mixerGetDevCapsW(uint64_t uMxId, uint64_t pmxcaps,
                                           uint64_t, uint64_t, uint64_t) {
     (void)uMxId; (void)pmxcaps; (void)cbmxcaps;
     return 0;  // MMSYSERR_NOERROR
-}
-extern "C" uint64_t host_waveOutGetDevCapsA(uint64_t uDeviceID, uint64_t pwoc,
-                                            uint64_t cbwoc, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t) {
-    (void)uDeviceID; (void)pwoc; (void)cbwoc;
-    return 0;
-}
-extern "C" uint64_t host_waveOutGetDevCapsW(uint64_t uDeviceID, uint64_t pwoc,
-                                            uint64_t cbwoc, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t) {
-    (void)uDeviceID; (void)pwoc; (void)cbwoc;
-    return 0;
-}
-extern "C" uint64_t host_waveOutGetPosition(uint64_t hwo, uint64_t pmmt,
-                                            uint64_t cbmmt, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t) {
-    (void)hwo; (void)pmmt; (void)cbmmt;
-    if (pmmt) {
-        // Zero out the MMTIME structure
-        std::memset(reinterpret_cast<void*>(pmmt), 0, static_cast<size_t>(cbmmt));
-    }
-    return 0;
 }
 extern "C" uint64_t host_mixerSetControlDetails(uint64_t hmx, uint64_t pmxcd,
                                                 uint64_t fdwDetails, uint64_t, uint64_t,
@@ -2083,11 +2364,17 @@ void registerExtraHostModules() {
         {"timeBeginPeriod", reinterpret_cast<uint64_t>(&host_timeBeginPeriod)},
         {"timeEndPeriod", reinterpret_cast<uint64_t>(&host_timeEndPeriod)},
         {"PlaySoundW", reinterpret_cast<uint64_t>(&host_PlaySoundW)},
-        {"waveOutPause", reinterpret_cast<uint64_t>(&host_waveOutPause)},
+        {"waveOutOpen", reinterpret_cast<uint64_t>(&host_waveOutOpen)},
+        {"waveOutClose", reinterpret_cast<uint64_t>(&host_waveOutClose)},
+        {"waveOutWrite", reinterpret_cast<uint64_t>(&host_waveOutWrite)},
+        {"waveOutSetVolume", reinterpret_cast<uint64_t>(&host_waveOutSetVolume)},
+        {"waveOutGetVolume", reinterpret_cast<uint64_t>(&host_waveOutGetVolume)},
+        {"waveOutGetNumDevs", reinterpret_cast<uint64_t>(&host_waveOutGetNumDevs)},
+        {"waveOutPrepareHeader", reinterpret_cast<uint64_t>(&host_waveOutPrepareHeader)},
         {"waveOutUnprepareHeader", reinterpret_cast<uint64_t>(&host_waveOutUnprepareHeader)},
+        {"waveOutPause", reinterpret_cast<uint64_t>(&host_waveOutPause)},
         {"waveOutRestart", reinterpret_cast<uint64_t>(&host_waveOutRestart)},
         {"waveOutReset", reinterpret_cast<uint64_t>(&host_waveOutReset)},
-        {"waveOutPrepareHeader", reinterpret_cast<uint64_t>(&host_waveOutPrepareHeader)},
         {"timeSetEvent", reinterpret_cast<uint64_t>(&host_timeSetEvent)},
         {"timeKillEvent", reinterpret_cast<uint64_t>(&host_timeKillEvent)},
         {"mixerGetDevCapsW", reinterpret_cast<uint64_t>(&host_mixerGetDevCapsW)},

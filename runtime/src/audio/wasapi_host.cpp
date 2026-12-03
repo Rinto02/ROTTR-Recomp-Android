@@ -386,35 +386,6 @@ extern "C" uint64_t host_MmDeviceIoControl(uint64_t, uint64_t, uint64_t,
     return kE_FAIL;
 }
 
-// ---- WINMM waveOut* on the same engine ----
-extern "C" uint64_t host_waveOutOpen(uint64_t, uint64_t, uint64_t out,
-                                     uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t) {
-    // Return a non-null opaque handle so the guest treats the device as open.
-    uint64_t handle = 0xCAFE0001ULL;
-    if (out != 0) gWrite(out, &handle, sizeof(handle));
-    return kS_OK;
-}
-extern "C" uint64_t host_waveOutClose(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kS_OK;
-}
-extern "C" uint64_t host_waveOutWrite(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kS_OK;
-}
-extern "C" uint64_t host_waveOutSetVolume(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t,
-                                          uint64_t) {
-    return kS_OK;
-}
-// K3.5: no audio device on Android; report zero devices rather than
-// fabricating a count.
-extern "C" uint64_t host_waveOutGetNumDevs(uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t) {
-    return 0;
-}
 
 void registerWASAPIHostModules() {
     ensureVtables();
@@ -435,19 +406,6 @@ void registerWASAPIHostModules() {
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());
         hostModules().push_back(std::move(audioses));
-    }
-    HostModule winmm;
-    winmm.name = "winmm.dll";
-    winmm.exportsByName = {
-        {"waveOutOpen", reinterpret_cast<uint64_t>(&host_waveOutOpen)},
-        {"waveOutClose", reinterpret_cast<uint64_t>(&host_waveOutClose)},
-        {"waveOutWrite", reinterpret_cast<uint64_t>(&host_waveOutWrite)},
-        {"waveOutSetVolume", reinterpret_cast<uint64_t>(&host_waveOutSetVolume)},
-        {"waveOutGetNumDevs", reinterpret_cast<uint64_t>(&host_waveOutGetNumDevs)},
-    };
-    {
-        std::lock_guard<std::mutex> lock(hostModulesMutex());
-        hostModules().push_back(std::move(winmm));
     }
 }
 
