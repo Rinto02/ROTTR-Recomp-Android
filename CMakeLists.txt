@@ -198,6 +198,9 @@ add_library(rottr_core STATIC
 target_include_directories(rottr_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/include
     ${softfloat_SOURCE_DIR}/source/include)
+# win32_extra.cpp includes the shared audio host headers from runtime/src/audio.
+target_include_directories(rottr_core PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(rottr_core PUBLIC Zydis softfloat ${CMAKE_DL_LIBS})
 if(ROTTR_ANDROID_HOST_TESTS)
