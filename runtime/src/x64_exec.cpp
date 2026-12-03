@@ -714,41 +714,6 @@ bool Executor::readMem(uint64_t addr, void* out, size_t len) {
     lastMemoryFaultParameterCount_ = 2;
     if (len == 0 || !inRange(addr, len)) return false;
     if (alignmentCheckFault(addr, len)) return false;
-    
-    // S31: Try TLB fast path first
-    void* hostPtr = tlb_.translate(addr, ROTTR_MEM_READ, mem_);
-    if (hostPtr) {
-        uint8_t* p = static_cast<uint8_t*>(hostPtr);
-        if ((len == 1 || len == 2 || len == 4 || len == 8) &&
-            (reinterpret_cast<uintptr_t>(hostPtr) % len) == 0) {
-            switch (len) {
-                case 1: {
-                    const uint8_t v = __atomic_load_n(reinterpret_cast<const uint8_t*>(hostPtr), __ATOMIC_RELAXED);
-                    std::memcpy(out, &v, 1);
-                    return true;
-                }
-                case 2: {
-                    const uint16_t v = __atomic_load_n(reinterpret_cast<const uint16_t*>(hostPtr), __ATOMIC_RELAXED);
-                    std::memcpy(out, &v, 2);
-                    return true;
-                }
-                case 4: {
-                    const uint32_t v = __atomic_load_n(reinterpret_cast<const uint32_t*>(hostPtr), __ATOMIC_RELAXED);
-                    std::memcpy(out, &v, 4);
-                    return true;
-                }
-                default: {
-                    const uint64_t v = __atomic_load_n(reinterpret_cast<const uint64_t*>(hostPtr), __ATOMIC_RELAXED);
-                    std::memcpy(out, &v, 8);
-                    return true;
-                }
-            }
-        }
-        std::memcpy(out, hostPtr, len);
-        return true;
-    }
-    
-    // Fallback to slow path
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
         (reinterpret_cast<uintptr_t>(p) % len) == 0) {
@@ -785,45 +750,6 @@ bool Executor::writeMem(uint64_t addr, const void* in, size_t len) {
     lastMemoryFaultParameterCount_ = 2;
     if (!mem_.writable || len == 0 || !inRange(addr, len)) return false;
     if (alignmentCheckFault(addr, len)) return false;
-    
-    // S31: Try TLB fast path first
-    void* hostPtr = tlb_.translate(addr, ROTTR_MEM_WRITE, mem_);
-    if (hostPtr) {
-        uint8_t* p = static_cast<uint8_t*>(hostPtr);
-        if ((len == 1 || len == 2 || len == 4 || len == 8) &&
-            (reinterpret_cast<uintptr_t>(hostPtr) % len) == 0) {
-            switch (len) {
-                case 1: {
-                    uint8_t v = 0;
-                    std::memcpy(&v, in, 1);
-                    __atomic_store_n(reinterpret_cast<uint8_t*>(hostPtr), v, __ATOMIC_RELAXED);
-                    return true;
-                }
-                case 2: {
-                    uint16_t v = 0;
-                    std::memcpy(&v, in, 2);
-                    __atomic_store_n(reinterpret_cast<uint16_t*>(hostPtr), v, __ATOMIC_RELAXED);
-                    return true;
-                }
-                case 4: {
-                    uint32_t v = 0;
-                    std::memcpy(&v, in, 4);
-                    __atomic_store_n(reinterpret_cast<uint32_t*>(hostPtr), v, __ATOMIC_RELAXED);
-                    return true;
-                }
-                default: {
-                    uint64_t v = 0;
-                    std::memcpy(&v, in, 8);
-                    __atomic_store_n(reinterpret_cast<uint64_t*>(hostPtr), v, __ATOMIC_RELAXED);
-                    return true;
-                }
-            }
-        }
-        std::memcpy(hostPtr, in, len);
-        return true;
-    }
-    
-    // Fallback to slow path
     uint8_t* p = mem_.data + static_cast<size_t>(addr - mem_.base);
     if ((len == 1 || len == 2 || len == 4 || len == 8) &&
         (reinterpret_cast<uintptr_t>(p) % len) == 0) {
@@ -1348,9 +1274,6 @@ Executor::Flow Executor::execRet() {
 }
 
 Executor::Flow Executor::execJcc(ZydisMnemonic m) {
-    // S31: Fused compare-and-branch optimization
-    // Check if previous instruction was CMP/TEST that set flags
-    // If so, we can fuse the compare and branch into a single operation
     bool known = false;
     const bool taken = conditionTrue(m, known);
     if (!known) {
