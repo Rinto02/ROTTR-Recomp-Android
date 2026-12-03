@@ -39,8 +39,8 @@ Status at commit `f871281` (1 Dec 2026):
 
 ## 2. Rules and permissions
 
-### Allowed without asking, in Termux
-- Install tools with `apt-get` and `pip`; check versions.
+### Allowed without asking, in the development environment
+- Install ordinary development tools with the desktop OS package manager; check versions.
 - Let CMake and Gradle download dependencies the project already declares, including pinned DXVK v3.2.
 - Read, edit, create and delete files **inside this repo**.
 - Configure, build and run all host tests and checks.
@@ -75,61 +75,45 @@ If a test expects behaviour the code changed on purpose, show the owner both and
 
 These permissions don't override your coding agent's own permission settings.
 
-## 3. Setup: Termux (native)
+## 3. Development setup (desktop)
 
-In **Termux**:
+Use a normal desktop development environment (Linux recommended). Do not set up or use Termux for this repository.
+
+Install the host tools required by the CMake test build: Git, CMake, a C/C++ compiler, and Python 3. The Android APK is built by the GitHub Actions workflow using its pinned Android SDK/NDK container; a local Android SDK is not required for host tests.
+
 ```bash
-pkg update && pkg install git
-termux-setup-storage
-
-
-```
-
-
-In **Termux**:
-```bash
-apt-get update && apt-get install -y git
 git clone https://github.com/Rinto02/ROTTR-Recomp-Android.git
 cd ROTTR-Recomp-Android
-bash tools/termux_setup.sh
-gh auth login
-git config user.name "YOUR NAME" && git config user.email "YOUR EMAIL"
 ```
-Keep the clone on shared storage (/storage/emulated/0/Download/ROTTR).
 
-**Don't build the APK here.** Google's Android NDK host tools target x86-64 computers, and this project builds the APK in GitHub Actions. No Android SDK or NDK is needed.
+Keep game files outside the repository. Never commit or upload game files.
 
-Your DXVK copy was recorded at `/storage/emulated/0/Download/dxvk-3.2` (an older note says `~/dxvk-3.2`). To use it, add a second `--bind` and set `DXVK_SOURCE_DIR`. It must be a git checkout at the pinned commit. Otherwise the check script clones the pinned version into `build/dxvk-src`. The check patches a temporary copy only.
+## 4. Host checks and CI
 
-## 4. Checking system (native Termux)
+Run the host build and tests from the repository root:
 
 ```bash
-bash tools/termux_check.sh all     # or one of the modes below
+cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/host-tests --parallel 2
+ctest --test-dir build/host-tests --output-on-failure
+bash tools/check_repo.sh
 ```
-| Mode | Checks | Doesn't prove |
-|---|---|---|
-| `env` | tools and free space | |
-| `files` | key files exist, only the three `.md` files, runtime sources named in CMake, no game files in git, CI checks for DXVK | that code is correct or linked |
-| `game` | `ROTTR.exe` present, x86-64, SHA-256, imported DLL list, Steam/Bink/EOS DLLs if imported | that the game will run |
-| `dxvk` | pinned DXVK commit and that the Android patch applies | that DXVK compiles (only the APK build proves that) |
-| `test` | host build, all CTest tests, Windows test program, import report on it | phone behaviour, graphics |
-| `ci` | result of the Actions run for your current commit | that the game boots |
 
-Logs go to `build/check-logs/` (ignored by git). `JOBS=1` lowers memory use if the build is killed. `ci` only warns when no run exists for a `[skip ci]` commit.
+The CTest suite validates host-supported code. It does not prove Android-only graphics, audio, input, video, or phone behaviour.
 
-**The Termux scripts haven't been run on a phone yet.** In the cloud (x86-64), `files` and `dxvk` were run; `env`, `game`, `test` and `ci` were not. Fix script problems before trusting results.
+The Android APK build runs in `.github/workflows/build-android.yml` on pushes to `main` and on manual dispatch. After pushing a change, inspect the newest run and its failed job logs. Do not report an APK build as successful until the workflow completes successfully.
 
-Import coverage for the real game files (read only):
+The import report can be run against game files stored outside the repository:
+
 ```bash
-cmake --build build/host-tests --target rottr_import_report   # the build dir is created by the `test` mode
-./build/host-tests/rottr_import_report /mnt/rottr/ROTTR.exe
-./build/host-tests/rottr_import_report /mnt/rottr/bink2w64.dll
+cmake --build build/host-tests --target rottr_import_report
+./build/host-tests/rottr_import_report /path/to/ROTTR.exe
+./build/host-tests/rottr_import_report /path/to/bink2w64.dll
 ```
 
 ### Other scripts
-- `tools/check_repo.sh`: repo hygiene; run before pushing.
-- `tools/test_all.sh`, `check_env.sh`, `test_native.sh`, `test_vulkan.sh`, `test_dxvk.sh`, `bootstrap_termux.sh`: for **native Termux**.
-- `tools/test_boot.sh` and `android/run_boot.sh`: marker checks, and an optional `adb` install-and-log test.
+- `tools/check_repo.sh`: repository hygiene; run before pushing.
+- `tools/test_boot.sh` and `android/run_boot.sh`: marker checks and optional `adb` install/log test.
 
 ## 5. How the code links together
 
@@ -182,16 +166,16 @@ The artifact is `rottr-recomp-debug-apk`. Download it from the run page (kept fo
 1. Take the first unfinished step in `AGENTS.md`.
 2. Reproduce it. Add or extend a test when it can run on the host.
 3. Fix the cause. Run:
-   `bash tools/termux_check.sh files && bash tools/termux_check.sh test && bash tools/check_repo.sh`
+   `cmake -S . -B build/host-tests -DCMAKE_BUILD_TYPE=Debug && cmake --build build/host-tests --parallel 2 && ctest --test-dir build/host-tests --output-on-failure && bash tools/check_repo.sh`
 4. One blocker per commit, with its test. Commit with a clear message and `[skip ci]`, unless an APK is needed.
 5. Verify the push with `git ls-remote origin main`.
 6. Report separately: written, host-tested, APK-built, phone-tested.
 
 ## 8. Work list, in order
 
-### P0. Baseline in Termux
-- [ ] Run `bash tools/termux_check.sh all` and record each failure.
-- [ ] Fix arm64-only test failures without weakening tests. These tests are skipped on x86-64 CI.
+### P0. Desktop host baseline
+- [ ] Run the CMake host configure/build and full CTest suite; record every failure.
+- [ ] Fix host test failures without weakening tests. Android-only behaviour remains pending phone validation.
 
 ### P1. Phone run of the current APK
 - [ ] Install `rottr-recomp-debug-apk`, grant the storage access it asks for, select the game folder, tap Play.
@@ -218,7 +202,7 @@ Expect many cycles. Implement imports the game actually reaches; don't add succe
 - [ ] Prove shader handling, D3D11 context coverage, swapchain presentation and guest COM callbacks. `D3DCompile` fails unless `ROTTR_HAS_VKD3D_SHADER` is available.
 
 ### P4. Speed
-Recorded measurement from the earlier plan (Xiaomi 25053RT47C, Termux, a 1024-instruction test block; not re-measured here):
+Recorded measurement from the earlier plan (Xiaomi 25053RT47C, Android arm64 environment, a 1024-instruction test block; not re-measured here):
 
 | Path | Translator-supported code | Code the translator rejects |
 |---|---|---|
