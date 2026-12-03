@@ -20,10 +20,10 @@ Audited at commit `a651c74` (app code same as `f871281`) on 1 Dec 2026:
 - **Do:** Found in this audit: the test failed with "WIN32_FIND_DATAW must carry the file size" on one x86-64 machine and passes in CI. It expects the first entry to be the 5-byte file, but entries come back in unsorted `readdir` order. Return entries in a stable, case-insensitive sorted order (as NTFS does) for both disk and SAF listings.
 - **Done when:** The test passes repeatedly with a fresh and a reused `ROTTR_TEST_TMP`, without weakening its checks.
 
-### S02. Record the Termux baseline
-- **Where:** `tools/termux_check.sh`
-- **Do:** Run `bash tools/termux_check.sh all`. Fix script faults.
-- **Done when:** The report lists every command and result.
+### S02. Record the initial host/CI baseline
+- **Where:** `CMakeLists.txt`, `.github/workflows/build-android.yml`
+- **Do:** Run the desktop CMake host configure/build and CTest suite; inspect the Android CI workflow result and record any failures.
+- **Done when:** Host test results and the latest APK workflow result are recorded. Termux setup and checks are retired.
 
 ### S03. Get the phone evidence
 - **Where:** `ROTTR-logs/` on the phone
