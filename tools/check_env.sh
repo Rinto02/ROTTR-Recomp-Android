@@ -1,17 +1,11 @@
 #!/usr/bin/env bash
-set -u
-cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
-pass=0; fail=0
-ok(){ echo "PASS  $1"; pass=$((pass+1)); }
-bad(){ echo "FAIL  $1"; fail=$((fail+1)); }
-chk(){ if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
-chk "running in Termux"   '[ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]'
-chk "arch aarch64"        'uname -m | grep -q aarch64'
-for t in git cmake ninja clang python3 make pkg-config curl unzip jq; do chk "tool: $t" "command -v $t"; done
-chk "clang targets android" 'clang -dumpmachine | grep -qi android'
-chk "git identity"        'git config user.email'
-chk "git remote origin"   'git remote get-url origin'
-chk "disk >= 5GB free"    '[ "$(df -k . | awk "NR==2{print \$4}")" -ge 5000000 ]'
-chk "requirements file"   '[ -f tools/termux_requirements.txt ]'
-echo "== env: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+echo "== desktop host environment"
+for tool in git cmake ctest c++ python3; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "FAIL: required tool missing: $tool" >&2; exit 1; }
+  echo "PASS: $tool ($(command -v "$tool"))"
+done
+echo "Architecture: $(uname -m)"
+df -h .
