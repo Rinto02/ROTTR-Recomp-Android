@@ -241,6 +241,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 - [x] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (host-tested: `import_report`).
 - [ ] 8.2 S47: connection audit. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
+  - Audit tool/test added and registered as CTest `stubs`. `python3 tools/check_stubs.py` currently reports 75 `UNIMPL` bodies and 134 `return 0`-only bodies, with no missing or duplicate definitions. The findings still require reachability and documented-failure review, so this step remains open.
 - [ ] 8.3 S31 (interpreter speed) and S32 (FEXCore backend) need the owner's approval first. Do not add dependencies.
 
 ## Order that gets the game furthest fastest

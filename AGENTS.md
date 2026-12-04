@@ -124,7 +124,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [ ] **S45** Analyze automatically when needed (audit 2 Dec: manual ANALYZE button only)
 - [x] **S46** Add a census coverage test
   - Host test: `import_report` classifies registered unsupported exports, lists them as `UNIMPL`, and rejects incomplete coverage.
-- [ ] **S47** Final connection audit (audit 2 Dec: do last)
+- [ ] **S47** Final connection audit (audit tool/test added; findings remain under review)
+  - Host test: `stubs`. Audit currently reports 75 `UNIMPL` bodies and 134 `return 0`-only bodies; no missing or duplicate definitions were found. These candidates still need reachability and documented-failure review.
 - [ ] **S48** Reach the main menu (audit 2 Dec: needs a boot report showing the main menu)
 
 ### Added from device logs
