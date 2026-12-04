@@ -207,6 +207,74 @@ int main() {
         return 1;
     }
     guest.data = static_cast<uint8_t*>(translated.host);
+
+    // R1.1: exercise dynamic TLS against the exact 8 KiB guest TEB. The base
+    // slots and TlsExpansionSlots pointer are beyond the first 4 KiB page.
+    void* dynamicTeb = rottr_guest_reserve_region(
+            memory, nullptr, ROTTR_GUEST_TEB_SIZE);
+    if (!expect(dynamicTeb != nullptr, "reserve exact-size guest TEB") ||
+        !expect(rottr_guest_commit_pages(
+                        memory, reinterpret_cast<uintptr_t>(dynamicTeb),
+                        ROTTR_GUEST_TEB_SIZE) == 0,
+                "commit exactly ROTTR_GUEST_TEB_SIZE")) {
+        return 1;
+    }
+    if (!expect(rottr_guest_commit_pages(memory, base + 0x100000 - 4096,
+                                         4096) == 0,
+                "commit dynamic TLS host-call stack"))
+        return 1;
+    rottr_guest_bind_process_mem(memory);
+    rottr::ensureHostModulesRegistered();
+    const uint64_t tlsAllocProc = rottr::resolveHostExport(
+            "kernel32.dll", "TlsAlloc", 0, false);
+    const uint64_t tlsSetValueProc = rottr::resolveHostExport(
+            "kernel32.dll", "TlsSetValue", 0, false);
+    const uint64_t tlsGetValueProc = rottr::resolveHostExport(
+            "kernel32.dll", "TlsGetValue", 0, false);
+    const uint64_t tlsFreeProc = rottr::resolveHostExport(
+            "kernel32.dll", "TlsFree", 0, false);
+    if (!expect(tlsAllocProc != 0 && tlsSetValueProc != 0 &&
+                        tlsGetValueProc != 0 && tlsFreeProc != 0,
+                "dynamic TLS exports must be registered"))
+        return 1;
+    rottr_cpu dynamicTlsCpu{};
+    rottr_cpu_reset(&dynamicTlsCpu, 0, base + 0x100000);
+    dynamicTlsCpu.gsBase = reinterpret_cast<uintptr_t>(dynamicTeb);
+    std::vector<uint64_t> dynamicTlsIndices;
+    dynamicTlsIndices.reserve(65);
+    for (uint64_t i = 0; i < 65; ++i) {
+        uint64_t index = UINT64_MAX;
+        if (!expect(rottr::callHostProc(tlsAllocProc, dynamicTlsCpu, guest,
+                                        index) && index == i,
+                    "TlsAlloc must return all 64 inline slots and expansion index 64"))
+            return 1;
+        dynamicTlsIndices.push_back(index);
+    }
+    for (uint64_t i = 0; i < dynamicTlsIndices.size(); ++i) {
+        const uint64_t value = 0x7000000000000000ULL + i;
+        dynamicTlsCpu.gpr[1] = dynamicTlsIndices[i];
+        dynamicTlsCpu.gpr[2] = value;
+        uint64_t setResult = 0;
+        if (!expect(rottr::callHostProc(tlsSetValueProc, dynamicTlsCpu, guest,
+                                        setResult) && setResult == 1,
+                    "TlsSetValue must write every inline and expansion slot"))
+            return 1;
+        dynamicTlsCpu.gpr[1] = dynamicTlsIndices[i];
+        uint64_t getResult = 0;
+        if (!expect(rottr::callHostProc(tlsGetValueProc, dynamicTlsCpu, guest,
+                                        getResult) && getResult == value,
+                    "TlsGetValue must read every inline and expansion slot"))
+            return 1;
+    }
+    for (uint64_t index : dynamicTlsIndices) {
+        dynamicTlsCpu.gpr[1] = index;
+        uint64_t freeResult = 0;
+        if (!expect(rottr::callHostProc(tlsFreeProc, dynamicTlsCpu, guest,
+                                        freeResult) && freeResult == 1,
+                    "TlsFree must release each dynamic TLS index"))
+            return 1;
+    }
+
     rottr_cpu tlsCpu{};
     rottr_cpu_reset(&tlsCpu, tlsReadCode, base + 0x100000);
     tlsCpu.gsBase = tebA;
