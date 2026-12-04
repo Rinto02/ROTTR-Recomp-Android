@@ -687,6 +687,7 @@ struct CriticalSectionEntry {
     std::mutex stateMutex;
     pthread_t owner{};
     unsigned recursion = 0;
+    uint32_t spinCount = 0;
     bool initialized = false;
     ~CriticalSectionEntry() {
         if (initialized) pthread_mutex_destroy(&native);
@@ -694,6 +695,40 @@ struct CriticalSectionEntry {
 };
 std::map<uint64_t, std::shared_ptr<CriticalSectionEntry>> g_criticalSections;
 std::mutex g_criticalSectionsMutex;
+namespace {
+uint64_t initializeCriticalSection(uint64_t csPtr, uint64_t spinCount,
+                                   uint64_t flags) {
+    constexpr uint64_t kCriticalSectionNoDebugInfo = 0x01000000;
+    if (csPtr == 0 || (flags & ~kCriticalSectionNoDebugInfo) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    auto entry = std::make_shared<CriticalSectionEntry>();
+    pthread_mutexattr_t attributes;
+    if (pthread_mutexattr_init(&attributes) != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const int typeResult =
+            pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+    const int initResult = typeResult == 0
+            ? pthread_mutex_init(&entry->native, &attributes)
+            : typeResult;
+    pthread_mutexattr_destroy(&attributes);
+    if (initResult != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    entry->initialized = true;
+    entry->spinCount = static_cast<uint32_t>(spinCount);
+    std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+    if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+}  // namespace
 // ---- Slim reader/writer locks ----
 struct SrwLockEntry {
     pthread_rwlock_t native{};
@@ -4540,26 +4575,12 @@ extern "C" uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                                    uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
                                                    uint64_t) {
-    if (csPtr == 0) return 0;
-    auto entry = std::make_shared<CriticalSectionEntry>();
-    pthread_mutexattr_t attributes;
-    if (pthread_mutexattr_init(&attributes) != 0) return 0;
-    const int typeResult =
-            pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
-    const int initResult = typeResult == 0
-            ? pthread_mutex_init(&entry->native, &attributes)
-            : typeResult;
-    pthread_mutexattr_destroy(&attributes);
-    if (initResult != 0) return 0;
-    entry->initialized = true;
-    std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
-    if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) return 0;
-    return 1;
+    return initializeCriticalSection(csPtr, 0, 0);
 }
 extern "C" uint64_t host_InitializeCriticalSectionAndSpinCount(
-        uint64_t csPtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t) {
-    return host_InitializeCriticalSection(csPtr, 0, 0, 0, 0, 0, 0, 0);
+    return initializeCriticalSection(csPtr, spinCount, 0);
 }
 extern "C" uint64_t host_TryEnterCriticalSection(uint64_t csPtr, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
@@ -10591,8 +10612,10 @@ extern "C" uint64_t host_InitOnceComplete(uint64_t ptr, uint64_t flags,
     }
     return 1;
 }
-extern "C" uint64_t host_InitializeCriticalSectionEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!InitializeCriticalSectionEx\\n"); return 0;
+extern "C" uint64_t host_InitializeCriticalSectionEx(
+        uint64_t csPtr, uint64_t spinCount, uint64_t flags, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    return initializeCriticalSection(csPtr, spinCount, flags);
 }
 extern "C" uint64_t host_K32EnumProcessModules(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!K32EnumProcessModules\\n"); return 0;

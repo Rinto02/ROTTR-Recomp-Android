@@ -16,6 +16,9 @@ namespace rottr {
 uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_InitializeCriticalSectionEx(
+        uint64_t csPtr, uint64_t spinCount, uint64_t flags, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_InitializeCriticalSectionAndSpinCount(
         uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t);
@@ -372,6 +375,26 @@ int main() {
                         rottr::host_MulDiv(
                                 INT32_MAX, 2, 1, 0, 0, 0, 0, 0) == UINT32_MAX,
                 "MulDiv must return -1 for zero divisors and overflow"))
+        return 1;
+
+    constexpr uint64_t csEx = 0x1ff0;
+    if (!expect(rottr::host_InitializeCriticalSectionEx(
+                        csEx, 4000, 0x01000000, 0, 0, 0, 0, 0) == 1,
+                "InitializeCriticalSectionEx must accept the supported flag and succeed") ||
+        !expect(rottr::host_EnterCriticalSection(csEx, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_EnterCriticalSection(
+                                csEx, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_LeaveCriticalSection(
+                                csEx, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_LeaveCriticalSection(
+                                csEx, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "InitializeCriticalSectionEx must create a usable recursive critical section") ||
+        !expect(rottr::host_DeleteCriticalSection(
+                        csEx, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "InitializeCriticalSectionEx critical section must be deletable") ||
+        !expect(rottr::host_InitializeCriticalSectionEx(
+                        csEx, 0, 0x2, 0, 0, 0, 0, 0) == 0,
+                "InitializeCriticalSectionEx must reject unsupported flags"))
         return 1;
 
     // ---- Slim reader/writer lock: shared/exclusive semantics and stress ----
