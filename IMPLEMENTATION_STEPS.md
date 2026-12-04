@@ -158,6 +158,14 @@ What is left to implement in the code, in working order. The checklist and progr
 - **Done when:** A test makes at least 100,000 live small allocations from several threads, frees and reuses them, and all existing heap tests pass.
 - **Result:** The fixed region array was replaced by a sorted, growable table with binary-search lookup; inserts and releases preserve order and allocation uses first-fit gaps. `allocateHeapBlock` already carved small blocks from 16 MB arenas and now has coverage: `win32_heap` makes 100,000 live 64-byte allocations from four threads through `callHostProc`, checks each block is distinct, non-overlapping and preserves its contents, frees every block, then proves the next allocation reuses freed arena space. `guest_mem` reserves 66,000 regions and queries the first, middle and last, proving the old 65,536 cap is gone. Full host suite passes (64 tests, 0 failures, 2 environment skips).
 
+## Phone checks still pending (not done until a phone log shows it)
+- S33 DXVK loads and creates a device: boot report line needed.
+- S36 First frame presented: `BOOT_OK` needed.
+- S41 waveOut: code done, phone pending.
+- S43 Intro video through Bink: phone needed.
+- S48 Reach the main menu: boot report showing M5, log and screenshot from the phone.
+Do not tick these from code alone.
+
 ## Code-only TODO (4 Dec 2026, repo main 8451551)
 
 Only code to write. No phone or test instructions. Rules: no fake success, no Steam/EOS bypass, no removed features, no weakened tests. Each item names the file and the change.
