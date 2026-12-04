@@ -10665,8 +10665,20 @@ extern "C" uint64_t host_SetConsoleScreenBufferSize(uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_SetConsoleTitleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SetConsoleTitleA\\n"); return 0;
 }
-extern "C" uint64_t host_SetCriticalSectionSpinCount(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetCriticalSectionSpinCount\\n"); return 0;
+extern "C" uint64_t host_SetCriticalSectionSpinCount(
+        uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    std::shared_ptr<CriticalSectionEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        const auto it = g_criticalSections.find(csPtr);
+        if (it == g_criticalSections.end()) return 0;
+        entry = it->second;
+    }
+    std::lock_guard<std::mutex> lock(entry->stateMutex);
+    const uint32_t previous = entry->spinCount;
+    entry->spinCount = static_cast<uint32_t>(spinCount);
+    return previous;
 }
 extern "C" uint64_t host_SetEnvironmentVariableA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!SetEnvironmentVariableA\\n"); return 0;

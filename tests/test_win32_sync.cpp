@@ -19,6 +19,9 @@ uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
 uint64_t host_InitializeCriticalSectionEx(
         uint64_t csPtr, uint64_t spinCount, uint64_t flags, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_SetCriticalSectionSpinCount(
+        uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t);
 uint64_t host_InitializeCriticalSectionAndSpinCount(
         uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t);
@@ -381,6 +384,11 @@ int main() {
     if (!expect(rottr::host_InitializeCriticalSectionEx(
                         csEx, 4000, 0x01000000, 0, 0, 0, 0, 0) == 1,
                 "InitializeCriticalSectionEx must accept the supported flag and succeed") ||
+        !expect(rottr::host_SetCriticalSectionSpinCount(
+                        csEx, 6000, 0, 0, 0, 0, 0, 0) == 4000 &&
+                        rottr::host_SetCriticalSectionSpinCount(
+                                csEx, 0, 0, 0, 0, 0, 0, 0) == 6000,
+                "SetCriticalSectionSpinCount must update the value and return its previous value") ||
         !expect(rottr::host_EnterCriticalSection(csEx, 0, 0, 0, 0, 0, 0, 0) == 1 &&
                         rottr::host_EnterCriticalSection(
                                 csEx, 0, 0, 0, 0, 0, 0, 0) == 1 &&
