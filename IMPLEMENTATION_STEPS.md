@@ -1,77 +1,8 @@
 # ROTTR: Implementation Steps
 
+**Already done, do not redo:** S01–S11, S13–S15, S17–S26 (code and tests exist). Only unfinished work is listed below.
+
 What is left to implement in the code, in working order. The checklist and progress marks are in [AGENTS.md](AGENTS.md). Setup, checks and the APK build are in [ROTTR_MASTER_PLAN.md](ROTTR_MASTER_PLAN.md).
-
-## How this list was made
-Audited at commit `a651c74` (app code same as `f871281`) on 1 Dec 2026:
-- The old Markdown files in Git history were used to find candidate gaps. Where they disagreed with the code, the code won.
-- Function presence was checked against the export table of a compiled x86-64 host build. Android-only graphics, audio and input modules were checked by reading source.
-- Host tests on that build: 52 registered, 8 skipped, 43 passed, 1 failed (see S01).
-- Constant results for `timeGetTime`, `BCryptCreateHash` and `BCryptDecrypt` were confirmed by calling them. Other behaviour findings come from reading the code.
-
-**Limits:** this isn't proof that nothing else is missing. Function names below come from the old plans; the game's real list is on the phone (S04). Items based on "no match found" come from text searches. Finishing every step doesn't guarantee that the game boots. The order is a judgement; a phone boot report overrides it.
-
-**Old claims that are out of date (don't redo):** DXVK is in the APK. `GetDriveTypeA`, `SetThreadAffinityMask`, `GetLogicalProcessorInformation`, `GetProcessAffinityMask`, `CreateMutexA`, `PeekNamedPipe` are registered. `CreateProcess` fails explicitly. PEB `ProcessHeap` is written. `BCryptGenRandom` fills or fails, and `WinVerifyTrust` doesn't report trust.
-
-## Phase 0. Baseline
-
-### S01. Make the `win32_crt_provider` test independent of directory order
-- **Where:** `runtime/src/win32_host.cpp` (`host_FindFirstFileW`, `host_FindNextFileW`), `tests/test_win32_crt_provider.cpp`
-- **Do:** Found in this audit: the test failed with "WIN32_FIND_DATAW must carry the file size" on one x86-64 machine and passes in CI. It expects the first entry to be the 5-byte file, but entries come back in unsorted `readdir` order. Return entries in a stable, case-insensitive sorted order (as NTFS does) for both disk and SAF listings.
-- **Done when:** The test passes repeatedly with a fresh and a reused `ROTTR_TEST_TMP`, without weakening its checks.
-
-### S02. Record the initial host/CI baseline
-- **Where:** `CMakeLists.txt`, `.github/workflows/build-android.yml`
-- **Do:** Run the desktop CMake host configure/build and CTest suite; inspect the Android CI workflow result and record any failures.
-- **Done when:** Host test results and the latest APK workflow result are recorded. The former mobile-shell setup and checks have been removed.
-
-### S03. Get the phone evidence
-- **Where:** `ROTTR-logs/` on the phone
-- **Do:** Install the latest APK, tap Play, and collect the newest log, `boot_report_*.json`, `next_actions.txt` and `missing_imports.txt`.
-- **Done when:** The first `BOOT_FAIL` or `BOOT_OK` line is recorded. **If it names a blocker, do that step (or fix that blocker) before continuing in order.**
-
-### S04. Implement the real missing imports
-- **Where:** `missing_imports.txt`, matching `runtime/src/win32_*.cpp`
-- **Do:** This file is the authoritative list for the game. The last recorded count was 564 unresolved (before later fixes), far more than the functions named in this document. Add each reached or load-blocking import as a new row under "Added from device logs" in `AGENTS.md`.
-- **Done when:** Every import is implemented, or fails with a documented error and an `UNIMPL` log, with a test. No success stubs.
-
-## Phase A. Wrong results in existing code
-These functions exist but return false or dead values. They can mislead the game without producing a missing-import error.
-
-### S05. Make `timeGetTime` a real clock
-- **Where:** `runtime/src/win32_extra.cpp` (`host_timeGetTime`, `host_timeEndPeriod`)
-- **Do:** It always returns 0 (confirmed by running it). Return monotonic milliseconds, consistent with `GetTickCount`. Keep timer-resolution calls cosmetic with correct return codes.
-- **Done when:** A test shows the value advances across a sleep.
-
-### S06. Fix crypto calls that report success without working
-- **Where:** `runtime/src/win32_extra.cpp`
-- **Do:** `BCryptOpenAlgorithmProvider`, `CreateHash`, `HashData`, `FinishHash`, `DestroyHash`, `GenerateSymmetricKey`, `Encrypt`, `Decrypt`, `CloseAlgorithmProvider` and the `NCrypt*` functions return 0 (success). Implement them with a real library already available to the project (ask before adding one), or return the documented error status. Leave `BCryptGenRandom` and `WinVerifyTrust` as they are: they already fill or fail.
-- **Done when:** Tests use known vectors, or assert the failure status.
-
-### S07. Fix `GetFileInformationByHandle`
-- **Where:** `runtime/src/win32_host.cpp`
-- **Do:** It ignores the handle, zero-fills the structure and returns success. Fill attributes, times, size, link count and file index from the real handle (disk and SAF); fail with `ERROR_INVALID_HANDLE` otherwise.
-- **Done when:** Test checks real size, times and a bad handle.
-
-### S08. Fix named-pipe failure values
-- **Where:** `runtime/src/win32_host.cpp` (`host_CreateNamedPipeA/W`)
-- **Do:** They return 0, but Windows signals failure with `INVALID_HANDLE_VALUE`, so a caller can treat the failure as a valid handle. Return -1 and keep the error code.
-- **Done when:** Test asserts -1 and the last error.
-
-### S09. Remove fake success from `D3DCompile`
-- **Where:** `runtime/src/graphics/d3d11_host.cpp`
-- **Do:** With `ROTTR_HAS_VKD3D_SHADER` it returns `S_OK` without producing output. Without it, it fails. Either produce a real output blob or fail in both builds. Adding vkd3d-shader is a new dependency: ask first. Determine from the boot report whether the game calls it at all; DXVK itself accepts already-compiled DXBC.
-- **Done when:** No path returns success without output.
-
-### S10. Audit the remaining constant-return functions
-- **Where:** see the review list at the end of this file
-- **Do:** For each name: compare with the Windows contract, then implement it, make it fail correctly, or record why a constant is right (cosmetic or truly no-op). Start with the ones the boot log shows as called, then memory/SEH (`RtlAddFunctionTable`, `RtlCaptureStackBackTrace`), strings/COM data (`SysAllocString`, `Variant*`, `SafeArray*`), input (`GetKeyState`, `GetAsyncKeyState`) and display enumeration (`EnumDisplay*`).
-- **Done when:** Every name in the list has a decision; changed behaviour has a test.
-
-### S11. Review handle creation with a null file name
-- **Where:** `runtime/src/win32_host.cpp` (CreateFile path, about line 1878)
-- **Do:** A null name currently returns a new handle. Windows fails this call. Check A and W callers, then return `INVALID_HANDLE_VALUE` with an error.
-- **Done when:** Test for null name.
 
 ## Phase B. Files, saves and process startup
 
@@ -81,86 +12,11 @@ These functions exist but return false or dead values. They can mislead the game
 - **Done when:** Test creates, writes, reopens and lists a file under Documents; nothing is written into the game folder; a phone run keeps it after restart.
 - **Result:** `runtime/include/rottr/saf_fs.h` exposes `PathTranslation` and `saf_translate_path`; profile paths (Documents, AppData, Saved Games) map below `ROTTR_SAVE_DIR`, and game paths map below `<ROTTR_SAVE_DIR>/overlay`, preferring an overlay copy on read. `saf_set_save_root` registers the writer, `jni_bridge` sets the app-private directory from `MainActivity`, and the registry file now follows the same root. CreateFile honours CREATE_NEW/ALWAYS/OPEN_EXISTING/OPEN_ALWAYS/TRUNCATE_EXISTING, Delete/CreateDirectory/RemoveDirectory/GetFileAttributes/Move/Copy and FindFirst/FindNext all translate. `tests/test_s12_paths.cpp` writes, reopens and lists Documents, writes through the registered SAF writer, reads a game file, and proves a game-path write lands only in the overlay. Phone restart persistence remains to be observed.
 
-### S13. Add the missing file functions
-- **Where:** `runtime/src/win32_host.cpp` registration table
-- **Do:** Not in the export table: `RemoveDirectoryA` (code exists, only needs registering), `CreateDirectoryA`, `GetFullPathNameA`, `MoveFileExA`, `CopyFileExA`, `CopyFileExW`, `GetFileInformationByHandleEx`, `HasOverlappedIoCompleted`, `GetQueuedCompletionStatusEx`, `AllocConsole`, `FreeConsole`. (`HasOverlappedIoCompleted` is a macro in the Windows SDK; add it only if an import asks for it.)
-- **Done when:** Each resolves from `kernel32.dll` and has a test.
-
-### S14. Complete shared-user data
-- **Where:** `runtime/src/jni_bridge.cpp`, `guest_mem.c`, `x64_exec.cpp`
-- **Do:** A page is allocated at another address with fields written once. Guest code reading the fixed Windows address `0x7FFE0000` has no mapping. Provide that guest address (mapping or executor address translation) and keep tick, interrupt and system time updated. Check each field offset against the Windows layout while doing this.
-- **Done when:** A guest-code test reads `0x7FFE0000` and sees time advance.
-- **Result:** `runtime/src/kuser_shared.cpp` now owns the page. Fields use the Windows 10 x64 offsets (previously the OS version and processor fields landed inside `NtSystemRoot`), and an updater thread refreshes the tick count, interrupt time, system time and time-zone bias every 15 ms. `tests/test_kuser_shared.cpp` reads `NtMajorVersion` and `TickCountLow` from guest code at the fixed address and sees the tick advance.
-
-### S15. Complete PEB and TEB fields
-- **Where:** `runtime/src/jni_bridge.cpp`, `pe_loader.cpp`, `win32_host.cpp`
-- **Do:** Startup writes TEB `0x08`, `0x10`, `0x30`, `0x58`, `0x60` and PEB `0x10`, `0x20`, `0x30` plus loader lists. No write was found for TEB `ClientId` or `LastErrorValue`, or PEB processor count and OS version. Also confirm the loader lists update after `LoadLibrary` (the old ledger said they did not), and apply the TEB fields to every thread.
-- **Done when:** Tests read these fields from guest memory on the main and a second thread, and after loading a DLL.
-- **Result:** `initializeGuestTeb` writes the full Windows x64 TEB for the main thread and every created thread (stack bounds, `Self`, `ClientId`, TLS vector, PEB, `LastErrorValue`), and `initializeGuestPebOsVersion` writes the PEB at the documented offsets (0xB8 processor count, 0xBC `NtGlobalFlag`, 0x118/0x11C/0x120/0x124 version). The old writer put the version fields at 0xA4-0xAC, inside `UnicodeCaseTableData`, and `NtGlobalFlag` at 0x68, which is `ApiSetMap`; the TEB `Self` pointer was also written to 0x00, the exception chain. `GetThreadId` returned a constant 1 and now reports the handle's guest thread id. `refreshPebLoaderData()` republishes the loader lists in the block reserved at startup (`pebLoaderDataCapacity()` keeps 64 KB of headroom), and `loadModule` calls it after a successful load. `tests/test_s15_peb_teb.cpp` covers main-thread fields, guest `gs:`-relative reads and a created thread's `ClientId`. The "new module appears in the lists after LoadLibrary" path is not yet covered by a test.
-
 ### S16. Report the Steam/EOS ownership gate
 - **Where:** `runtime/src/boot_report.cpp`, loader
 - **Do:** No `HG-1` line exists in the code. When `SteamAPI_Init` or EOS initialization fails, record `HG-1: ownership check could not be satisfied legitimately`. Do not bypass, emulate or patch anything.
 - **Done when:** Test of the report line; real DLL behaviour unchanged.
 - **Result:** `noteOwnershipGateUnavailable()` records one `HG-1: ownership check could not be satisfied legitimately (<dll>: <reason>)` line, prints it, and the boot report carries it in a new `ownership_gate` field. `loadModule` raises it when a Steam/EOS module (`steam_api*`, `steamclient*`, `eossdk*`, `eos_*`) is missing or fails to load. Nothing emulates or bypasses the check. `tests/test_s16_ownership.cpp` loads a synthetic `steam_api64.dll` whose DllMain returns FALSE, checks boot continues with the HG-1 line naming that real failure, confirms `SteamAPI_Init` stays unresolved, and reads the line back from `report.json`. The later TLS-rejection and local-file commits were audited and add no faked ownership result.
-
-### S17. Report optional hardware as absent
-- **Where:** loader and host modules
-- **Do:** Optional DLLs (VR, eye tracking) fail to load without their own report entry. Log a clear no-device result.
-- **Done when:** Boot report names the DLL and result.
-
-## Phase C. Threads, synchronization and processes
-
-### S18. Add the missing synchronization functions
-- **Where:** `runtime/src/win32_host.cpp`
-- **Do:** Missing: `CreateMutexW`, `CreateMutexExW`, `OpenMutexW`, `CreateSemaphoreW`, `CreateSemaphoreExW`, `CreateWaitableTimerA`, `CreateWaitableTimerW`, `CreateWaitableTimerExW`, `SetWaitableTimer`, `SignalObjectAndWait`, `InitOnceBeginInitialize`, `InitOnceComplete`, `SwitchToThread`.
-- **Done when:** Multi-thread tests including named objects and timeouts.
-
-### S19. Add thread pools and timer queues
-- **Where:** `runtime/src/win32_host.cpp`
-- **Do:** Missing: `CreateThreadpoolWork`, `SubmitThreadpoolWork`, `WaitForThreadpoolWorkCallbacks`, `CloseThreadpoolWork`, `CreateThreadpoolTimer`, `SetThreadpoolTimer`, `CreateThreadpoolWait`, `SetThreadpoolWait`, `CreateTimerQueue`, `CreateTimerQueueTimer`, `DeleteTimerQueueTimer`, `QueueUserWorkItem`, `RegisterWaitForSingleObject`, `UnregisterWaitEx`, plus the related wait/close calls the game imports.
-- **Done when:** Tests run guest callbacks and shut down cleanly.
-
-### S20. Add cross-thread context
-- **Where:** `x64_bridge.cpp`, `x64_runtime.cpp`, `win32_host.cpp`
-- **Do:** Missing: `GetThreadContext`, `SetThreadContext`. Needs a registry of per-thread CPU states, read only while the target is stopped at a safe point.
-- **Done when:** Suspend, read, change and resume test.
-- **Result:** Both calls were `UNIMPL` stubs. Every created thread now publishes its register file (`g_threadStates`) and registers a safepoint for its whole run, so `SuspendThread` really parks it; `GetThreadContext`/`SetThreadContext` read and write the Windows x64 CONTEXT (segments, EFlags, Rax-R15, Rip, XMM0-15) only while the thread is parked, and refuse a running or unknown handle with `ERROR_INVALID_PARAMETER`. Safepoint registration became reference counted so a nested host call no longer unregisters the thread. `tests/test_s20_thread_context.cpp` suspends a looping guest thread, reads it, writes a new Rax/Rip, resumes and checks the thread exits from the redirected Rip.
-
-### S21. Add topology and fiber functions
-- **Where:** `win32_host.cpp`, `win32_system.cpp`
-- **Do:** Missing: `SetThreadDescription`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetCurrentProcessorNumber`, `ConvertThreadToFiberEx`, `CreateFiberEx`. `SwitchToFiber` exists but logs `UNIMPL` and does not switch: implement real context switching in the CPU backend. Check the existing `SetThreadAffinityMask` against its contract.
-- **Done when:** Fiber switch round-trip test.
-- **Result:** Real fiber switching implemented in win32_host.cpp (ConvertThreadToFiberEx, CreateFiberEx, SwitchToFiber with executor redirect via setHostCallRedirect). SetThreadDescription/GetThreadDescription keep per-thread names; GetCurrentProcessorNumber reads /proc/self/stat; GetLogicalProcessorInformationEx reports one entry per online CPU; GetNumaHighestNodeNumber reports node 0. Also fixed a latent off-by-one in x64_bridge (R8/R9 were read from gpr[9]/gpr[10] instead of gpr[8]/gpr[9]) and in win32_host thread invocation and describeUnimplementedImportTrap. tests/test_s21_fibers.cpp passes (counter=2, done=1, topology/description assertions). Host suite: 60 tests, 0 failures.
-
-### S22. Add the missing pipe functions
-- **Where:** `win32_host.cpp`
-- **Do:** Missing: `ConnectNamedPipe`, `DisconnectNamedPipe`, `CallNamedPipeA`, `CallNamedPipeW`, `TransactNamedPipe`, `WaitNamedPipeW`. Documented failure is acceptable on Android. `CreateProcess` already fails explicitly.
-- **Done when:** Each returns its documented failure value.
-- **Result:** `ConnectNamedPipe`, `DisconnectNamedPipe`, `CallNamedPipeA/W`, `TransactNamedPipe` and `WaitNamedPipeA/W` return 0 and set the documented error (`ERROR_INVALID_HANDLE` for a handle-addressed call, `ERROR_FILE_NOT_FOUND` where no pipe exists) instead of a bare `UNIMPL` return of 0 with a stale last error. `DisconnectNamedPipe` and `CallNamedPipeW` were missing and are now exported. `tests/test_s22_pipes.cpp` checks resolution and every failure value.
-
-## Phase D. Other Windows libraries
-
-### S23. ADVAPI32
-- **Where:** `win32_extra.cpp`, `win32_registry.cpp`
-- **Do:** Missing: `RegOpenKeyExW`, `RegQueryValueExW` (A forms exist), `GetUserNameW`, `OpenProcessToken`, `GetTokenInformation`, `LookupAccountSidA`, `LookupAccountSidW`, `CryptAcquireContextA`, `CryptAcquireContextW`, `CryptGenRandom`, `CryptReleaseContext`, `RegisterEventSourceA/W`, `ReportEventA/W`, `DeregisterEventSource`. Check every W registry form the game imports. Also confirm each function is registered under `advapi32.dll` (`GetUserNameA` is currently under `kernel32.dll`).
-- **Done when:** Resolve by the correct DLL name; tests for success and failure.
-- **Result:** Added GetTokenInformation, LookupAccountSidA/W, RegisterEventSourceA, ReportEventA (honest failures/no-op where appropriate); registered GetUserNameA under advapi32.dll (kept under kernel32 too); all S23 names resolve under advapi32.dll. tests/test_s23_advapi.cpp passes.
-
-### S24. DBGHELP and OLE
-- **Where:** `win32_extra.cpp`, `win32_com.cpp`
-- **Do:** Missing: `SymCleanup`, `SymFromAddr`, `SymGetLineFromAddr64`, `SymSetOptions`, `SymGetModuleBase64`, `CoCreateGuid`, `StringFromGUID2`. `CLSIDFromString` and `StringFromCLSID` only return failure.
-- **Done when:** Real result or documented failure.
-
-### S25. HID, MSACM32, IPHLPAPI, WINMM
-- **Where:** `win32_extra.cpp`
-- **Do:** Missing: `HidD_GetHidGuid`, `HidD_GetAttributes`, `HidD_GetPreparsedData`, `acmStreamOpen`, `acmStreamConvert`, `acmStreamClose`, `GetAdaptersAddresses`, `timeGetDevCaps`, `joyGetNumDevs`.
-- **Done when:** Honest no-device or real result.
-
-### S26. WS2_32
-- **Where:** `runtime/src/win32_net.cpp`
-- **Do:** Missing: `select`, `ioctlsocket`, `setsockopt`, `getsockopt`, `bind`, `listen`, `accept`, `sendto`, `recvfrom`, `WSAIoctl`, `WSAEventSelect`, `WSAPoll`, `getsockname`, `getpeername`, `gethostname`, `getnameinfo`, `WSASetLastError`, `__WSAFDIsSet`, `WSASend`, `WSARecv`. Game imports may be by ordinal: register ordinals too.
-- **Done when:** Loopback socket tests by name and ordinal.
 
 ### S27. WinHTTP, WinINet, MSWSock
 - **Where:** `win32_extra.cpp`, `jni_bridge.cpp`, `NativeBridge.java`
@@ -294,11 +150,6 @@ These functions exist but return false or dead values. They can mislead the game
 - **Do:** Check every source is built, every function registered under the right DLL, one live definition each (CMake source lists decide which is live; `win32_stubs.cpp` holds look-alikes), and no placeholder remains on a reached path.
 - **Done when:** Audit result recorded with commands.
 
-### S48. Reach the main menu
-- **Where:** device
-- **Do:** Repeat the boot loop until the menu is visible and responds to input.
-- **Done when:** Boot report, log and screenshot from the phone.
-
 ## Added from device logs
 
 ### S49. Remove the 4096-allocation limit in guest memory
@@ -306,24 +157,6 @@ These functions exist but return false or dead values. They can mislead the game
 - **Do:** Each guest `HeapAlloc` takes its own 64 KB-aligned region, and the region table holds 4096. A local probe confirmed that small allocation number 4097 fails; DLLs, stacks and `VirtualAlloc` share the same table. Add a real guest heap that carves small blocks out of larger regions (keeping alignment, `HeapSize`, `HeapReAlloc`, `HeapFree` and thread safety), and make region lookup scale. Only raising the constant is not enough.
 - **Done when:** A test makes at least 100,000 live small allocations from several threads, frees and reuses them, and all existing heap tests pass.
 - **Result:** The fixed region array was replaced by a sorted, growable table with binary-search lookup; inserts and releases preserve order and allocation uses first-fit gaps. `allocateHeapBlock` already carved small blocks from 16 MB arenas and now has coverage: `win32_heap` makes 100,000 live 64-byte allocations from four threads through `callHostProc`, checks each block is distinct, non-overlapping and preserves its contents, frees every block, then proves the next allocation reuses freed arena space. `guest_mem` reserves 66,000 regions and queries the first, middle and last, proving the old 65,536 cap is gone. Full host suite passes (64 tests, 0 failures, 2 environment skips).
-
-## Review list for S10
-148 functions whose whole body returns a constant, found by a pattern scan of current source. **A constant can be correct.** Some files may hold definitions that aren't the registered ones.
-
-- `runtime/src/audio/dsound_host.cpp` (1): `ds_SetCooperativeLevel`
-- `runtime/src/audio/wasapi_host.cpp` (4): `waveOutClose`, `waveOutWrite`, `waveOutSetVolume`, `waveOutGetNumDevs`
-- `runtime/src/audio/xaudio_host.cpp` (2): `xa_StartEngine`, `xa_StopEngine`
-- `runtime/src/input/xinput_host.cpp` (1): `XInputEnable`
-- `runtime/src/win32_extra.cpp` (60): `SysAllocString`, `SysFreeString`, `SysStringLen`, `VariantInit`, `VariantClear`, `SafeArrayCreate`, `SafeArrayDestroy`, `BCryptOpenAlgorithmProvider`, `BCryptCloseAlgorithmProvider`, `BCryptCreateHash`, `BCryptHashData`, `BCryptFinishHash`, `BCryptDestroyHash`, `BCryptGenerateSymmetricKey`, `BCryptEncrypt`, `BCryptDecrypt`, `NCryptOpenStorageProvider`, `NCryptCloseStorageProvider`, `NCryptCreatePersistedKey`, `CertOpenStore`, `CertCloseStore`, `DeleteSecurityContext`, `FreeCredentialsHandle`, `ldap_init`, `ldap_sslinit`, `ldap_unbind`, `NormalizeString`, `GetProcessMemoryInfo`, `EnumProcessModules`, `GetModuleFileNameExW`, `MiniDumpWriteDump`, `StackWalk64`, `SymInitialize`, `Direct3DCreate9`, `D3DPERF_SetOptions`, `X3DAudioInitialize`, `X3DAudioCalculate`, `DWIN7Start`, `mono_get_root_domain`, `mono_thread_attach`, `SetupDiGetClassDevsW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`, `SetupDiDestroyDeviceInfoList`, `CallNtPowerInformation`, `ReportFault`, `GetFileVersionInfoSizeW`, `GetFileVersionInfoW`, `VerQueryValueW`, `timeGetTime`, `timeBeginPeriod`, `timeEndPeriod`, `PlaySoundW`, `ImmGetContext`, `ImmReleaseContext`, `ImmGetOpenStatus`, `ImmSetOpenStatus`, `DwmIsCompositionEnabled`, `DwmSetWindowAttribute`, `DwmGetWindowAttribute`
-- `runtime/src/win32_host.cpp` (13): `IsDebuggerPresent`, `DisableThreadLibraryCalls`, `AddDllDirectory`, `SetDllDirectoryW`, `SetDefaultDllDirectories`, `UnhandledExceptionFilter`, `RtlAddFunctionTable`, `RtlDeleteFunctionTable`, `RtlCaptureStackBackTrace`, `VirtualLock`, `VirtualUnlock`, `SetProcessWorkingSetSize`, `GetThreadId`
-- `runtime/src/win32_locale.cpp` (4): `GetStringTypeExW`, `GetStringTypeExA`, `SetThreadLocale`, `SetThreadUILanguage`
-- `runtime/src/win32_net.cpp` (1): `WSACleanup`
-- `runtime/src/win32_system.cpp` (1): `IsProcessorFeaturePresent`
-- `runtime/src/win32_user.cpp` (59): `SystemParametersInfoW`, `SystemParametersInfoA`, `SetCursorPos`, `SetCursor`, `ShowCursor`, `ClipCursor`, `GetKeyState`, `GetAsyncKeyState`, `GetKeyboardState`, `MapVirtualKeyW`, `MapVirtualKeyA`, `ToUnicode`, `GetKeyboardLayout`, `RegisterRawInputDevices`, `KillTimer`, `MsgWaitForMultipleObjects`, `SendMessageW`, `SendMessageA`, `SetWindowLongPtrW`, `SetWindowLongPtrA`, `GetWindowLongPtrW`, `GetWindowLongPtrA`, `AdjustWindowRect`, `ClientToScreen`, `ScreenToClient`, `SetForegroundWindow`, `GetWindow`, `IsIconic`, `IsZoomed`, `wsprintfW`, `wsprintfA`, `CharUpperW`, `CharLowerW`, `CharUpperA`, `CharLowerA`, `EnumDisplayMonitors`, `EnumDisplaySettingsW`, `EnumDisplaySettingsA`, `EnumDisplayDevicesW`, `EnumDisplayDevicesA`, `SetProcessDPIAware`, `ReleaseDC`, `CreateDIBSection`, `SelectObject`, `DeleteObject`, `GetDeviceGammaRamp`, `SetDeviceGammaRamp`, `GetOpenFileNameW`, `GetSaveFileNameW`, `PathFindOnPathW`, `PathIsDirectoryW`, `PathFileExistsW`, `PathAppendW`, `PathCombineW`, `PathStripPathW`, `PathRemoveFileSpecW`, `CloseThemeData`, `IsThemeActive`, `SetWindowTheme`
-- `runtime/src/win32_window.cpp` (2): `TranslateMessage`, `DefWindowProcA`
-
-
----
 
 ## Code-only TODO (4 Dec 2026, repo main 8451551)
 
