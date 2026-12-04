@@ -1391,6 +1391,33 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
             tlsOk && image->callDllMain(cpu, memory, 1U, result);
     const std::vector<ApiCallRecord> entryApiCalls = recentApiCalls(256);
     if (!tlsOk || !dllMainOk) {
+        // Ownership modules (Steam/EOS) sometimes abort their DllMain/TLS
+        // with an inline int3 instead of returning FALSE. Treat that as an
+        // unavailable ownership gate (HG-1) so boot can continue, while real
+        // unsupported instructions (test_s16_ownership_fault) still fail.
+        if (isOwnershipModule) {
+            rottr::X64StopReason stopReason = rottr::X64StopReason::Halted;
+            uint64_t stopRip = 0;
+            uint64_t stopFault = 0;
+            if (rottr::lastX64StopReason(stopReason, stopRip, stopFault) &&
+                stopReason == rottr::X64StopReason::InvalidCpuState) {
+                for (Module& module : modules_) {
+                    if (module.image.get() != image) continue;
+                    module.initializing = false;
+                    module.failed = false;
+                    module.ownershipGateRejected = true;
+                    break;
+                }
+                std::string reason =
+                        "DllMain or TLS callback hit int3 (invalid CPU state)";
+                const std::string failedApi =
+                        failedApiDescription(entryApiCalls, apiSequenceBefore);
+                if (!failedApi.empty())
+                    reason += " after " + failedApi;
+                noteOwnershipGateUnavailable(entryName, reason);
+                return true;
+            }
+        }
         for (Module& module : modules_) {
             if (module.image.get() != image) continue;
             module.initializing = false;
