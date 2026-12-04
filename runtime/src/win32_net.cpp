@@ -918,7 +918,11 @@ extern "C" uint64_t host___WSAFDIsSet(uint64_t socketHandle, uint64_t fdSetAddre
 extern "C" uint64_t host_WSASend(uint64_t socketHandle, uint64_t buffers,
                                  uint64_t bufferCount, uint64_t sentOut,
                                  uint64_t flags, uint64_t, uint64_t, uint64_t) {
-    if (socketHandle == kInvalidSocket || buffers == 0 || bufferCount == 0) {
+    if (socketHandle == kInvalidSocket) {
+        g_wsaError = kWsaEnotsock;
+        return kSocketError;
+    }
+    if (buffers == 0 || bufferCount == 0) {
         g_wsaError = kWsaEfault;
         return kSocketError;
     }

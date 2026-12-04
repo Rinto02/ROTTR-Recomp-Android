@@ -293,7 +293,7 @@ int main() {
     }
     if (rottr::host_FlushProcessWriteBuffers(0, 0, 0, 0, 0, 0, 0, 0) != 1 ||
         rottr::host_DebugBreak(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
-        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 50 ||
+        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 120 ||
         rottr::host_TerminateThread(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
         rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 6) {
         std::fprintf(stderr, "process barriers or unsupported APIs returned wrong results\n");

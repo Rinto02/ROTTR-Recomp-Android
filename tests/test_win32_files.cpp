@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 extern "C" {
@@ -676,18 +677,32 @@ int main() {
         return 1;
 
     const std::string hardLinkPath = testDirPath + "/HelloWorld.link";
+    // Android app sandboxes (SELinux) refuse link(2) even inside the app's
+    // own directory. Probe first so the check proves the right behaviour on
+    // both a desktop filesystem and a phone that cannot create hard links.
+    std::remove(hardLinkPath.c_str());
+    const bool hardLinksAllowed = ::link(testFile, hardLinkPath.c_str()) == 0;
+    std::remove(hardLinkPath.c_str());
     const uint64_t hardLinkResult = invokeGuestApi(
             "CreateHardLinkW", putWide(0x100, widen(hardLinkPath)),
             putWide(0x200, widen(testFileStr)), 0, 0, noStackArgs);
     struct stat originalStat {};
     struct stat linkStat {};
-    if (!expect(hardLinkResult == 1 &&
-                    ::stat(testFile, &originalStat) == 0 &&
-                    ::stat(hardLinkPath.c_str(), &linkStat) == 0 &&
-                    originalStat.st_ino == linkStat.st_ino &&
-                    originalStat.st_dev == linkStat.st_dev,
-                "CreateHardLinkW must create a real link to the same file"))
+    if (hardLinksAllowed) {
+        if (!expect(hardLinkResult == 1 &&
+                        ::stat(testFile, &originalStat) == 0 &&
+                        ::stat(hardLinkPath.c_str(), &linkStat) == 0 &&
+                        originalStat.st_ino == linkStat.st_ino &&
+                        originalStat.st_dev == linkStat.st_dev,
+                    "CreateHardLinkW must create a real link to the same file"))
+            return 1;
+    } else if (!expect(hardLinkResult == 0 &&
+                               rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                                       5 &&
+                               ::stat(hardLinkPath.c_str(), &linkStat) != 0,
+                       "CreateHardLinkW must report a denied link instead of fake success")) {
         return 1;
+    }
     std::filesystem::remove(hardLinkPath, cleanupError);
     std::filesystem::remove(searchFile, cleanupError);
     std::filesystem::remove(metadataFilePath, cleanupError);

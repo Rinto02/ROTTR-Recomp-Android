@@ -89,6 +89,8 @@ namespace {
 
 constexpr uint64_t kInvalidSocket = ~0ULL;
 constexpr uint32_t kWsaEnotconn = 10057;
+constexpr uint32_t kWsaEnotsock = 10038;
+constexpr uint32_t kWsaEfault = 10014;
 constexpr uint32_t kWsaEopnotsupp = 10045;
 constexpr uint32_t kWsaEconnrefused = 10061;
 constexpr uint32_t kWsaEtimeout = 10060;
@@ -184,9 +186,16 @@ int main() {
     if (!expect(rottr::host_WSASend(socketHandle, 0, 0, 0, 0, 0, 0, 0) ==
                         kInvalidSocket &&
                     rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
-                        kWsaEopnotsupp &&
+                        kWsaEfault &&
                     rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 1234,
-                "unsupported WSASend must set Winsock, not Win32, error"))
+                "WSASend with no buffers must set Winsock, not Win32, error"))
+        return 1;
+    if (!expect(rottr::host_WSASend(kInvalidSocket, 0x1000, 1, 0, 0, 0, 0, 0) ==
+                        kInvalidSocket &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEnotsock &&
+                    rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 1234,
+                "WSASend on an invalid socket must report WSAENOTSOCK"))
         return 1;
     if (!expect(rottr::host_select(0, 0, 0, 0, 0, 0, 0, 0) == kInvalidSocket &&
                     rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==

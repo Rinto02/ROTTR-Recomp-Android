@@ -11055,7 +11055,8 @@ ThreadPoolExitGuard g_threadPoolExitGuard;
 extern "C" uint64_t host_AllocConsole(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+    // No console subsystem exists in the Android host.
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 // The runtime uses the ANSI file APIs everywhere.
@@ -11480,7 +11481,7 @@ extern "C" uint64_t host_ExpandEnvironmentStringsA(
 extern "C" uint64_t host_FlushConsoleInputBuffer(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -11488,11 +11489,13 @@ extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-// FreeConsole succeeds when there is no console to detach.
 extern "C" uint64_t host_FreeConsole(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;
+    // There is no console attached, so FreeConsole reports that plainly
+    // instead of pretending one was detached.
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
 }
 // Documented as a void call: the module stays loaded until the callback exits.
 extern "C" uint64_t host_FreeLibraryWhenCallbackReturns(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -11959,19 +11962,43 @@ bool writeProcessTimes(uint64_t creationAddress, uint64_t exitAddress,
     return true;
 }
 
+// Converts a /proc starttime (ticks since boot) to a FILETIME.
+//
+// Android hides the btime line of /proc/stat from app sandboxes, so when it
+// is unavailable the boot instant is derived from CLOCK_BOOTTIME (time since
+// boot, including suspend) instead of failing the whole query.
+uint64_t procStartTicksToFileTime(uint64_t startTicks, long ticksPerSecond) {
+    int64_t bootSeconds = 0;
+    if (linuxBootTime(bootSeconds)) {
+        const uint64_t bootFileTime =
+                static_cast<uint64_t>(bootSeconds + 11644473600LL) * 10000000ULL;
+        return bootFileTime + procTicksToFileTime(startTicks, ticksPerSecond);
+    }
+    timespec uptime {};
+    timespec now {};
+    if (clock_gettime(CLOCK_BOOTTIME, &uptime) != 0 ||
+        clock_gettime(CLOCK_REALTIME, &now) != 0)
+        return 0;
+    const uint64_t uptimeNs =
+            static_cast<uint64_t>(uptime.tv_sec) * 1000000000ULL +
+            static_cast<uint64_t>(uptime.tv_nsec);
+    const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1000000000ULL +
+                           static_cast<uint64_t>(now.tv_nsec);
+    const uint64_t startNs = startTicks * 1000000000ULL /
+                             static_cast<uint64_t>(ticksPerSecond);
+    if (uptimeNs < startNs || nowNs < uptimeNs - startNs) return 0;
+    const uint64_t creationNs = nowNs - (uptimeNs - startNs);
+    return creationNs / 100ULL + 116444736000000000ULL;
+}
+
 bool readProcessCpuTimes(uint32_t processId, LinuxProcTimes& times,
                          uint64_t& creationTime) {
     if (processId != static_cast<uint32_t>(::getpid())) return false;
     if (!readLinuxProcTimes("/proc/self/stat", times)) return false;
     const long ticksPerSecond = ::sysconf(_SC_CLK_TCK);
-    int64_t bootSeconds = 0;
-    if (ticksPerSecond <= 0 || !linuxBootTime(bootSeconds)) return false;
-    const uint64_t startOffset = procTicksToFileTime(times.startTicks,
-                                                     ticksPerSecond);
-    const uint64_t bootFileTime =
-            static_cast<uint64_t>(bootSeconds + 11644473600LL) * 10000000ULL;
-    creationTime = bootFileTime + startOffset;
-    return true;
+    if (ticksPerSecond <= 0) return false;
+    creationTime = procStartTicksToFileTime(times.startTicks, ticksPerSecond);
+    return creationTime != 0;
 }
 }  // namespace
 
@@ -12051,14 +12078,14 @@ extern "C" uint64_t host_GetThreadTimes(uint64_t threadHandle,
         return 0;
     }
     const long ticksPerSecond = ::sysconf(_SC_CLK_TCK);
-    int64_t bootSeconds = 0;
-    if (ticksPerSecond <= 0 || !linuxBootTime(bootSeconds)) {
+    const uint64_t creation = ticksPerSecond <= 0
+                                      ? 0
+                                      : procStartTicksToFileTime(
+                                                times.startTicks, ticksPerSecond);
+    if (creation == 0) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    const uint64_t creation =
-            static_cast<uint64_t>(bootSeconds + 11644473600LL) * 10000000ULL +
-            procTicksToFileTime(times.startTicks, ticksPerSecond);
     if (!writeProcessTimes(
                 creationOut, exitOut, kernelOut, userOut, creation, 0,
                 procTicksToFileTime(times.systemTicks, ticksPerSecond),
@@ -12530,7 +12557,7 @@ extern "C" uint64_t host_Process32NextW(uint64_t snapshotHandle,
 extern "C" uint64_t host_ReadConsoleInputA(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
@@ -12539,13 +12566,13 @@ extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t ha
 extern "C" uint64_t host_SetConsoleScreenBufferSize(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_SetConsoleTitleA(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_SetCriticalSectionSpinCount(

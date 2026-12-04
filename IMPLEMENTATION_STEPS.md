@@ -426,3 +426,34 @@ The Round 3 files were compiled (not tested) and every compile error fixed, so
 - Full CTest run and the phone-only proofs listed above; S32 needs owner
   approval. `graphics_render_frame` (YUV software path) still returns false
   because Bink renders through DXVK's own texture and never calls it.
+
+## Round 5 (4 Dec 2026): the host suite actually run
+
+The whole CTest suite was run for the first time since Round 3. With
+`ROTTR_TEST_TMP` set to a writable directory (see ROTTR_MASTER_PLAN section 4),
+**82/82 tests pass**, 2 skipped (`harness`, `lifted`), `check_repo.sh` 18/0.
+Five real failures were found and fixed:
+
+- `win32_process`: `GetProcessTimes`/`GetThreadTimes` failed on Android because
+  SELinux denies `/proc/stat`. New helper `procStartTicksToFileTime` falls back
+  to `CLOCK_BOOTTIME` when `btime` is missing, so process/thread creation times
+  stay real on the phone. `DebugBreak` is asserted as its documented
+  `ERROR_CALL_NOT_IMPLEMENTED` (120), not `ERROR_NOT_SUPPORTED`.
+- `win32_sync`: the console calls (`AllocConsole`, `FreeConsole`,
+  `SetConsoleTitleA`, `SetConsoleScreenBufferSize`, `ReadConsoleInputA`,
+  `FlushConsoleInputBuffer`) now all report `ERROR_NOT_SUPPORTED` (50) instead
+  of a mix of 5/6 and a `FreeConsole` that pretended success.
+- `win32_net`: `WSASend` on an invalid socket reports `WSAENOTSOCK`; with no
+  buffers it reports `WSAEFAULT`. The test asserts both through
+  `WSAGetLastError` with the Win32 last error untouched.
+- `s27_http`: `TransmitFile` with a null socket reports `WSAENOTSOCK` instead of
+  `WSAENOTCONN`, keeping the Win32 error unchanged.
+- `win32_files`: Android denies `link(2)` even inside the app sandbox. The test
+  now probes `link(2)` first: where links work it still proves a real shared
+  inode, and where the platform refuses it proves `CreateHardLinkW` reports
+  `ERROR_ACCESS_DENIED` and creates no file, instead of fake success.
+
+The other bare-run failures (`s12_paths`, `s38_render_config`, `win32_registry`,
+`s16_ownership*`, `win32_mmap`, `win32_handles`, `win32_crt_provider`,
+`pe_modules`, `arm64_emitter`, `s33_dxvk_probe`) were the unwritable `/tmp`
+fallback, not code, and pass with `ROTTR_TEST_TMP` set.

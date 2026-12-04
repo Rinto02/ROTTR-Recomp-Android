@@ -46,7 +46,6 @@ constexpr uint32_t kErrorInternetCannotConnect = 12029u;
 constexpr uint32_t kWsaEnotsock = 10038u;
 constexpr uint32_t kWsaEfault = 10014u;
 constexpr uint32_t kWsaEinval = 10022u;
-constexpr uint32_t kWsaEopnotsupp = 10045u;
 constexpr uint32_t kMsgPartial = 0x8000u;
 
 bool expect(bool condition, const char* message) {
@@ -203,7 +202,7 @@ int main() {
     rottr::host_SetLastError(2468, 0, 0, 0, 0, 0, 0, 0);
     if (!expect(rottr::host_TransmitFile(0, 0, 0, 0, 0, 0, 0, 0) == 0 &&
                     rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
-                        kWsaEopnotsupp &&
+                        kWsaEnotsock &&
                     rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 2468,
                 "TransmitFile must fail through Winsock without altering Win32 error"))
         ++failures;

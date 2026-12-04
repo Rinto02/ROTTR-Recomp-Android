@@ -1468,7 +1468,9 @@ extern "C" uint64_t host_TransmitFile(uint64_t socketHandle, uint64_t fileHandle
                                       uint64_t bytesToWrite, uint64_t bytesPerSend,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     if (socketHandle == 0 || fileHandle == 0) {
-        rottr::setWsaLastError(10057);  // WSAENOTCONN
+        // A null socket is not a socket; a null file handle is not one either.
+        rottr::setWsaLastError(socketHandle == 0 ? 10038   // WSAENOTSOCK
+                                                 : 10014);  // WSAEFAULT
         return 0;
     }
     const int socketFd = static_cast<int>(socketHandle);
