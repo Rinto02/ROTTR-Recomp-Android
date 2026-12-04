@@ -433,7 +433,79 @@ int main() {
         if (!expect(host_HeapDestroy(stressHeap, 0, 0, 0, 0, 0, 0, 0) != 0,
                     "S49 stress heap must destroy"))
             return 1;
+
+        // 4.2: a process-heap arena must not survive the guest address space
+        // that backed it. Keep a second guest mapping alive so its address
+        // cannot alias the first mapping after the first one is released.
+        const uint64_t processHeap = host_GetProcessHeap(0, 0, 0, 0, 0, 0, 0, 0);
+        rottr_cpu processCpu{};
+        rottr_cpu_reset(&processCpu, stressBase,
+                        reinterpret_cast<uintptr_t>(stacks[0]) + 0x8000);
+        processCpu.gpr[1] = processHeap;
+        processCpu.gpr[2] = 0;
+        processCpu.gpr[8] = 64;
+        uint64_t oldProcessBlock = 0;
+        if (!expect(rottr::callHostProc(heapAllocProc, processCpu, stressGuest,
+                                        oldProcessBlock) &&
+                            oldProcessBlock >= stressBase &&
+                            oldProcessBlock < stressBase + kStressBytes,
+                    "process heap must allocate from the current guest arena"))
+            return 1;
+        processCpu.gpr[1] = processHeap;
+        processCpu.gpr[2] = 0;
+        processCpu.gpr[8] = oldProcessBlock;
+        uint64_t oldFreeResult = 0;
+        if (!expect(rottr::callHostProc(heapFreeProc, processCpu, stressGuest,
+                                        oldFreeResult) && oldFreeResult != 0,
+                    "process-heap arena block must become reusable before guest release"))
+            return 1;
+
+        rottr_guest_mem* replacementMemory = rottr_guest_reserve(kStressBytes);
+        if (!expect(replacementMemory != nullptr,
+                    "replacement guest memory must reserve while the old arena is mapped"))
+            return 1;
+        const uint64_t replacementBase =
+                reinterpret_cast<uintptr_t>(rottr_guest_base(replacementMemory));
+        void* replacementStack = rottr_guest_reserve_region(
+                replacementMemory, nullptr, 0x10000);
+        if (!expect(replacementStack != nullptr,
+                    "replacement guest stack must reserve") ||
+            !expect(rottr_guest_commit_pages(
+                        replacementMemory,
+                        reinterpret_cast<uintptr_t>(replacementStack),
+                        0x10000) == 0,
+                    "replacement guest stack must commit"))
+            return 1;
+        rottr::X64GuestMemory replacementGuest{
+                replacementBase,
+                static_cast<uint8_t*>(rottr_guest_base(replacementMemory)),
+                kStressBytes, true, true, replacementMemory};
         rottr_guest_release(stressMemory);
+
+        rottr_cpu replacementCpu{};
+        rottr_cpu_reset(&replacementCpu, replacementBase,
+                        reinterpret_cast<uintptr_t>(replacementStack) + 0x8000);
+        replacementCpu.gpr[1] = processHeap;
+        replacementCpu.gpr[2] = 0;
+        replacementCpu.gpr[8] = 64;
+        uint64_t replacementBlock = 0;
+        if (!expect(rottr::callHostProc(heapAllocProc, replacementCpu,
+                                        replacementGuest, replacementBlock) &&
+                            replacementBlock >= replacementBase &&
+                            replacementBlock < replacementBase + kStressBytes,
+                    "process heap must discard freed arenas from destroyed guest memory"))
+            return 1;
+        replacementCpu.gpr[1] = processHeap;
+        replacementCpu.gpr[2] = 0;
+        replacementCpu.gpr[8] = replacementBlock;
+        uint64_t replacementFreeResult = 0;
+        if (!expect(rottr::callHostProc(heapFreeProc, replacementCpu,
+                                        replacementGuest,
+                                        replacementFreeResult) &&
+                            replacementFreeResult != 0,
+                    "replacement process-heap allocation must free"))
+            return 1;
+        rottr_guest_release(replacementMemory);
     }
 
     const int kMaxAllocs = 100000;

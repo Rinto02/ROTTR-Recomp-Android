@@ -216,7 +216,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 ## 4. Memory (S49 follow-up)
 
 - [x] 4.1 Growable guest region table. `guest_mem.c` doubles the region-array capacity as needed instead of enforcing the old fixed cap; `test_guest_mem` reserves and queries 66,000 regions, including first, middle and last entries.
-- [ ] 4.2 Release the process-heap arenas when guest memory is destroyed (they can outlive it).
+- [x] 4.2 Release process-heap arenas when guest memory is destroyed. `rottr_guest_release` calls `rottr_heap_release_guest_memory`, which removes allocations, free blocks, arenas and GlobalAlloc handles backed by that mapping. `test_win32_heap` now frees a process-heap arena block, keeps a second guest mapping live, releases the first mapping, and asserts the next process-heap allocation belongs to the second mapping (preventing stale-address reuse).
 - [x] 4.3 Heap arena thread safety. Each `HeapEntry` has a mutex guarding its allocation/arena/free-block state; `test_win32_heap` performs 100,000 simultaneous live 64-byte allocations from four threads, checks data isolation and unique addresses, frees them, then verifies freed-block reuse.
 
 ## 5. Graphics: DXVK device and first frame (S33–S38)
