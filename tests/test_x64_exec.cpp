@@ -71,6 +71,73 @@ int main() {
             return 1;
     }
 
+    // R1.3: the census support table must agree with the handlers actually
+    // executed for packed integer logic, saturating subtraction and VZEROUPPER.
+    const auto runPackedLogical = [&](const uint8_t* code, size_t length,
+                                      uint8_t expected, const char* label) {
+        memory.fill(0);
+        std::memcpy(memory.data(), code, length);
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0xf0, sizeof(cpu.xmm[0]));
+        std::memset(cpu.xmm[1], 0x0f, sizeof(cpu.xmm[1]));
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted, label))
+            return false;
+        for (uint8_t value : cpu.xmm[0]) {
+            if (value != expected) return expect(false, label);
+        }
+        return true;
+    };
+    {
+        constexpr uint8_t pxor[] = {0x66,0x0f,0xef,0xc1,0xf4};
+        constexpr uint8_t pand[] = {0x66,0x0f,0xdb,0xc1,0xf4};
+        constexpr uint8_t por[]  = {0x66,0x0f,0xeb,0xc1,0xf4};
+        if (!runPackedLogical(pxor, sizeof(pxor), 0xff,
+                              "PXOR must execute as packed bitwise XOR") ||
+            !runPackedLogical(pand, sizeof(pand), 0x00,
+                              "PAND must execute as packed bitwise AND") ||
+            !runPackedLogical(por, sizeof(por), 0xff,
+                              "POR must execute as packed bitwise OR"))
+            return 1;
+    }
+    {
+        constexpr uint8_t code[] = {0x66,0x0f,0xd9,0xc1,0xf4}; // psubusw xmm0,xmm1
+        constexpr uint16_t lhs[8] = {100, 200, 0, 65535, 5, 0, 65535, 42};
+        constexpr uint16_t rhs[8] = {50, 300, 1, 1, 5, 1, 65535, 100};
+        constexpr uint16_t expected[8] = {50, 0, 0, 65534, 0, 0, 0, 0};
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memcpy(cpu.xmm[0], lhs, sizeof(lhs));
+        std::memcpy(cpu.xmm[1], rhs, sizeof(rhs));
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        uint16_t actual[8]{};
+        std::memcpy(actual, cpu.xmm[0], sizeof(actual));
+        if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                            std::memcmp(actual, expected, sizeof(expected)) == 0,
+                    "PSUBUSW must saturate unsigned 16-bit subtraction at zero"))
+            return 1;
+    }
+    {
+        constexpr uint8_t code[] = {0xc5,0xf8,0x77,0xf4}; // vzeroupper; hlt
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0x5a, sizeof(cpu.xmm[0]));
+        std::memset(cpu.ymmHi, 0xa5, sizeof(cpu.ymmHi));
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        bool upperCleared = true;
+        for (const auto& reg : cpu.ymmHi)
+            for (uint8_t value : reg) upperCleared = upperCleared && value == 0;
+        bool lowerPreserved = true;
+        for (uint8_t value : cpu.xmm[0])
+            lowerPreserved = lowerPreserved && value == 0x5a;
+        if (!expect(result.reason == rottr::X64StopReason::Halted &&
+                            upperCleared && lowerPreserved,
+                    "VZEROUPPER must clear YMM upper halves and preserve XMM state"))
+            return 1;
+    }
+
     // The instruction from the device log, where bink2w64.dll's TLS callback
     // stopped: 45 88 7b 08 = `mov byte ptr [r11+8], r15b`, followed by the
     // low-byte register moves that share the same GPR8 mapping.

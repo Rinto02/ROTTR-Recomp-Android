@@ -165,6 +165,7 @@ inline constexpr const char* kX64VexMnemonicTable[] = {
     "vsubps",
     "vxorpd",
     "vxorps",
+    "vzeroupper",
 };
 
 inline constexpr std::size_t kX64VexMnemonicCount =

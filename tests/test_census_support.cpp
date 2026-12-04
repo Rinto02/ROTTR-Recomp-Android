@@ -39,7 +39,22 @@ int main() {
         0xf9,                  // stc
         0x11, 0xd8,            // adc eax, ebx
         0x0f, 0x28, 0xc1,      // movaps xmm0, xmm1
-        0xf4                   // hlt
+        0xf3, 0x0f, 0x10, 0xc1, // movss xmm0, xmm1
+        0xf2, 0x0f, 0x10, 0xc1, // movsd xmm0, xmm1
+        0x0f, 0x57, 0xc1,       // xorps xmm0, xmm1
+        0x66, 0x0f, 0x6e, 0xc0, // movd xmm0, eax
+        0x66, 0x0f, 0xef, 0xc1, // pxor xmm0, xmm1
+        0x99,                   // cdq
+        0x48, 0x98,             // cdqe
+        0x98,                   // cwde
+        0x0f, 0xbd, 0xc3,       // bsr eax, ebx
+        0x66, 0x0f, 0xeb, 0xc1, // por xmm0, xmm1
+        0x66, 0x0f, 0xdb, 0xc1, // pand xmm0, xmm1
+        0x0f, 0x54, 0xc1,       // andps xmm0, xmm1
+        0x66, 0x0f, 0xd9, 0xc1, // psubusw xmm0, xmm1
+        0xc5, 0xf8, 0x77,       // vzeroupper
+        0xcc,                   // int3
+        0xf4                    // hlt
     };
     std::memcpy(image.file.data() + 0x400, code, sizeof(code));
 
@@ -54,6 +69,18 @@ int main() {
     if (!expect(censusMarksSupported(result.json, "movaps"),
                 "census must use executor coverage for MOVAPS"))
         return 1;
+    constexpr const char* executorMnemonics[] = {
+        "movss", "movsd", "xorps", "movd", "pxor", "cdq", "cdqe",
+        "cwde", "bsr", "por", "pand", "andps", "psubusw", "vzeroupper",
+        "int3"
+    };
+    for (const char* mnemonic : executorMnemonics) {
+        if (!expect(censusMarksSupported(result.json, mnemonic),
+                    "census must not report an executor-handled mnemonic as unsupported")) {
+            std::fprintf(stderr, "  mnemonic=%s\n", mnemonic);
+            return 1;
+        }
+    }
 
     std::puts("OK");
     return 0;

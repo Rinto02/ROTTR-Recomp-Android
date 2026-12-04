@@ -3227,6 +3227,13 @@ static void xmmWrite(rottr_cpu& cpu, unsigned idx, const uint8_t* in) {
 Executor::Flow Executor::execVex() {
     if ((cur_.info.attributes & ZYDIS_ATTRIB_HAS_VEX) == 0) return Flow::Fail;
     const ZydisMnemonic m = cur_.info.mnemonic;
+    if (m == ZYDIS_MNEMONIC_VZEROUPPER) {
+        // The guest ABI may emit this even while CPUID hides AVX. The runtime
+        // tracks the upper YMM halves, so clear them exactly as the instruction
+        // requires without advertising general AVX support.
+        std::memset(cpu_.ymmHi, 0, sizeof(cpu_.ymmHi));
+        return Flow::Next;
+    }
     const ZydisDecodedOperand* ops = cur_.operands;
     auto regIdx = [&](int i) -> int {
         if (i >= (int)cur_.info.operand_count_visible) return -1;
@@ -5338,11 +5345,31 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         return Flow::Next;
     }
 
-    // Logical ops on 128-bit
+    // PSUBUSW: unsigned 16-bit saturating subtraction.
+    if (m == ZYDIS_MNEMONIC_PSUBUSW) {
+        if (!loadXmm(0, a) || !loadXmm(1, b)) return Flow::Fail;
+        uint8_t out[16];
+        for (int i = 0; i < 8; ++i) {
+            uint16_t lhs = 0;
+            uint16_t rhs = 0;
+            std::memcpy(&lhs, a + i * 2, sizeof(lhs));
+            std::memcpy(&rhs, b + i * 2, sizeof(rhs));
+            const uint16_t value = lhs > rhs
+                    ? static_cast<uint16_t>(lhs - rhs) : 0;
+            std::memcpy(out + i * 2, &value, sizeof(value));
+        }
+        if (!storeXmm(0, out)) return Flow::Fail;
+        return Flow::Next;
+    }
+
+    // Logical ops on 128-bit: packed integer and packed floating forms share
+    // the same bitwise operation.
     if (m == ZYDIS_MNEMONIC_ANDPS || m == ZYDIS_MNEMONIC_ANDPD ||
         m == ZYDIS_MNEMONIC_ORPS || m == ZYDIS_MNEMONIC_ORPD ||
         m == ZYDIS_MNEMONIC_XORPS || m == ZYDIS_MNEMONIC_XORPD ||
-        m == ZYDIS_MNEMONIC_ANDNPS || m == ZYDIS_MNEMONIC_ANDNPD) {
+        m == ZYDIS_MNEMONIC_ANDNPS || m == ZYDIS_MNEMONIC_ANDNPD ||
+        m == ZYDIS_MNEMONIC_PAND || m == ZYDIS_MNEMONIC_POR ||
+        m == ZYDIS_MNEMONIC_PXOR) {
         if (!loadXmm(0, a) || !loadXmm(1, b)) {
             // src may be mem
             if (!loadXmm(0,a)) return Flow::Fail;
@@ -5356,9 +5383,12 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
         uint8_t r[16];
         for (int i = 0; i < 16; ++i) {
-            if (m == ZYDIS_MNEMONIC_ANDPS || m == ZYDIS_MNEMONIC_ANDPD) r[i] = a[i] & b[i];
-            else if (m == ZYDIS_MNEMONIC_ORPS || m == ZYDIS_MNEMONIC_ORPD) r[i] = a[i] | b[i];
-            else if (m == ZYDIS_MNEMONIC_XORPS || m == ZYDIS_MNEMONIC_XORPD) r[i] = a[i] ^ b[i];
+            if (m == ZYDIS_MNEMONIC_ANDPS || m == ZYDIS_MNEMONIC_ANDPD ||
+                m == ZYDIS_MNEMONIC_PAND) r[i] = a[i] & b[i];
+            else if (m == ZYDIS_MNEMONIC_ORPS || m == ZYDIS_MNEMONIC_ORPD ||
+                     m == ZYDIS_MNEMONIC_POR) r[i] = a[i] | b[i];
+            else if (m == ZYDIS_MNEMONIC_XORPS || m == ZYDIS_MNEMONIC_XORPD ||
+                     m == ZYDIS_MNEMONIC_PXOR) r[i] = a[i] ^ b[i];
             else r[i] = (~a[i]) & b[i];
         }
         if (!storeXmm(0, r)) return Flow::Fail;
@@ -7191,7 +7221,8 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
     if (x64VexMnemonicSupported(mnemonic)) return true;
 
     static const std::unordered_set<std::string> supported = {
-        "adc", "add", "and", "call", "clc", "cld", "cli", "cmc", "cmp",
+        "adc", "add", "and", "andps", "bsr", "call", "cdq", "cdqe", "clc",
+        "cld", "cli", "cmc", "cmp",
         "cmpxchg", "cmpxchg16b", "cqo", "dec", "div", "idiv", "imul", "inc",
         "ja", "jae", "jb", "jbe", "jc", "je", "jg", "jge", "jl", "jle",
         "jmp", "jna", "jnae", "jnb", "jnbe", "jnc", "jne", "jng", "jnge",
@@ -7199,7 +7230,8 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
         "js", "jz", "lea", "leave", "loop", "loope", "loopne", "mov", "movsx",
         "movsxd", "movzx", "mul", "neg", "nop", "not", "or", "pop", "popfq",
         "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
-        "test", "xchg", "xadd", "xor", "popcnt", "lzcnt", "tzcnt",
+        "test", "xchg", "xadd", "xor", "xorps", "int3", "movd", "movsd",
+        "movss", "pand", "por", "psubusw", "pxor", "popcnt", "lzcnt", "tzcnt",
         "addss", "addsd", "subss", "subsd", "mulss", "mulsd", "divss", "divsd",
         "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss",
         "rsqrtss", "addps", "addpd", "subps", "subpd", "mulps", "mulpd",
