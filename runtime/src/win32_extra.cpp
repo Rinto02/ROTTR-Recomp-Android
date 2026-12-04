@@ -22,6 +22,7 @@
 #include <thread>
 #include <chrono>
 #include "rottr/http_bridge.h"
+#include "rottr/crypto.h"
 #include "audio/waveout.h"
 #include <time.h>
 
@@ -34,6 +35,11 @@ extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_DirectInput8Create(
         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t);
+
+// Guest buffer helpers (defined later in this file).
+bool readGuestBytes(uint64_t address, void* dst, size_t length);
+bool writeGuestBytes(uint64_t address, const void* src, size_t length);
+bool writeGuestDword(uint64_t address, uint32_t value);
 
 namespace {
 uint64_t fail(uint32_t code) {
@@ -82,32 +88,74 @@ extern "C" uint64_t host_StringFromGUID2(uint64_t rguid, uint64_t lpsz, uint64_t
 }
 
 // ---- oleaut32 ----
-extern "C" uint64_t host_SysAllocString(uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+// BSTRs are allocated with the documented 4-byte length prefix in front of the
+// character data, so SysStringLen reads a real length instead of guessing.
+extern "C" uint64_t host_SysAllocString(uint64_t source, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t) {
+    if (source == 0) return 0;
+    size_t characters = 0;
+    for (;; ++characters) {
+        uint16_t unit = 0;
+        if (!readGuestBytes(source + characters * 2, &unit, 2)) return 0;
+        if (unit == 0) break;
+        if (characters > 0x3FFFFFFFu) return 0;
+    }
+    const size_t bytes = 4 + (characters + 1) * 2;
+    uint8_t* block = static_cast<uint8_t*>(rottr_VirtualAlloc(
+            nullptr, bytes, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+            ROTTR_MEM_READWRITE));
+    if (block == nullptr) return 0;
+    const uint32_t length = static_cast<uint32_t>(characters);
+    std::memcpy(block, &length, sizeof(length));
+    if (!readGuestBytes(source, block + 4, (characters + 1) * 2)) {
+        rottr_VirtualFree(block, 0, ROTTR_MEM_RELEASE);
+        return 0;
+    }
+    return reinterpret_cast<uint64_t>(block + 4);
+}
+extern "C" uint64_t host_SysFreeString(uint64_t string, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    if (string != 0)
+        rottr_VirtualFree(reinterpret_cast<void*>(string - 4), 0,
+                          ROTTR_MEM_RELEASE);
     return 0;
 }
-extern "C" uint64_t host_SysFreeString(uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_SysStringLen(uint64_t string, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (string == 0) return 0;
+    uint32_t length = 0;
+    if (!readGuestBytes(string - 4, &length, sizeof(length))) return 0;
+    return length;
 }
-extern "C" uint64_t host_SysStringLen(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_VariantInit(uint64_t variant, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    if (variant == 0) return 0x80070057U;
+    uint8_t zero[24] = {0};
+    return writeGuestBytes(variant, zero, sizeof(zero)) ? 0 : 0x80070057U;
 }
-extern "C" uint64_t host_VariantInit(uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_VariantClear(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_VariantClear(uint64_t variant, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (variant == 0) return 0x80070057U;
+    uint8_t zero[24] = {0};
+    return writeGuestBytes(variant, zero, sizeof(zero)) ? 0 : 0x80070057U;
 }
 extern "C" uint64_t host_SafeArrayCreate(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    // A real SAFEARRAY layout is not implemented; fail with E_NOTIMPL instead
+    // of handing out a pointer to nothing.
+    host_SetLastError(0x80004001, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-extern "C" uint64_t host_SafeArrayDestroy(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+extern "C" uint64_t host_SafeArrayDestroy(uint64_t array, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    if (array == 0) return 0x80070057U;
+    rottr_VirtualFree(reinterpret_cast<void*>(array), 0, ROTTR_MEM_RELEASE);
     return 0;
 }
 
@@ -1434,11 +1482,44 @@ extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
     return static_cast<uint64_t>(received);
 }
 
-extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("mswsock.dll", "TransmitFile");
-    rottr::setWsaLastError(10045);
-    return 0;
+extern "C" uint64_t host_ReadFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+// TransmitFile really reads the file through the host file handle and sends it
+// over the socket in bounded chunks.
+extern "C" uint64_t host_TransmitFile(uint64_t socketHandle, uint64_t fileHandle,
+                                      uint64_t bytesToWrite, uint64_t bytesPerSend,
+                                      uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (socketHandle == 0 || fileHandle == 0) {
+        rottr::setWsaLastError(10057);  // WSAENOTCONN
+        return 0;
+    }
+    const int socketFd = static_cast<int>(socketHandle);
+    size_t chunk = bytesPerSend == 0 ? 16384u : static_cast<size_t>(bytesPerSend);
+    if (chunk > (1u << 20)) chunk = 1u << 20;
+    std::vector<uint8_t> buffer(chunk);
+    uint64_t total = 0;
+    while (bytesToWrite == 0 || total < bytesToWrite) {
+        uint32_t readBytes = 0;
+        const uint64_t readOk = host_ReadFile(
+                fileHandle, reinterpret_cast<uint64_t>(buffer.data()),
+                static_cast<uint32_t>(buffer.size()), reinterpret_cast<uint64_t>(&readBytes), 0);
+        if (readOk == 0) {
+            rottr::setWsaLastError(10054);  // WSAECONNRESET
+            return 0;
+        }
+        if (readBytes == 0) break;
+        size_t offset = 0;
+        while (offset < readBytes) {
+            const ssize_t written = ::send(socketFd, buffer.data() + offset,
+                                           readBytes - offset, 0);
+            if (written <= 0) {
+                rottr::setWsaLastError(10054);
+                return 0;
+            }
+            offset += static_cast<size_t>(written);
+        }
+        total += readBytes;
+    }
+    return 1;
 }
 
 extern "C" uint64_t host_WinHttpOpen(uint64_t agent, uint64_t accessType,
@@ -1898,219 +1979,359 @@ extern "C" uint64_t host_InternetGetConnectedState(uint64_t flags,
 }
 #pragma GCC diagnostic pop
 
+// Guest buffers and the translated CreateDirectory path are defined later in
+// this file or in win32_host.cpp.
+bool readGuestBytes(uint64_t address, void* dst, size_t length);
+bool writeGuestBytes(uint64_t address, const void* src, size_t length);
+bool writeGuestDword(uint64_t address, uint32_t value);
+extern "C" uint64_t host_CreateDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+
+// ===================== dbghelp =====================
+// No symbol handler is available: each call fails with the documented error
+// rather than pretending a symbol resolved.
+namespace {
+uint32_t g_symOptions = 0;
+uint64_t symFail(uint32_t error) {
+    host_SetLastError(error, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+}  // namespace
+
 extern "C" uint64_t host_SymFunctionTableAccess64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymFunctionTableAccess64"); return 0;
+    return symFail(126 /* ERROR_MOD_NOT_FOUND */);
 }
 extern "C" uint64_t host_SymGetLineFromAddr64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymGetLineFromAddr64"); return 0;
+    return symFail(126);
 }
 extern "C" uint64_t host_SymGetModuleBase64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymGetModuleBase64"); return 0;
+    return symFail(126);
 }
 extern "C" uint64_t host_SymGetModuleInfo64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymGetModuleInfo64"); return 0;
+    return symFail(126);
 }
 extern "C" uint64_t host_SymGetOptions(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymGetOptions"); return 0;
+    return g_symOptions;
 }
 extern "C" uint64_t host_SymGetSymFromAddr64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymGetSymFromAddr64"); return 0;
+    return symFail(126);
 }
 extern "C" uint64_t host_SymLoadModule64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymLoadModule64"); return 0;
+    return symFail(126);
 }
-extern "C" uint64_t host_SymSetOptions(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymSetOptions"); return 0;
+extern "C" uint64_t host_SymSetOptions(uint64_t options, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    const uint64_t previous = g_symOptions;
+    g_symOptions = static_cast<uint32_t>(options);
+    return previous;
 }
 extern "C" uint64_t host_SymSetSearchPath(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("dbghelp.dll", "SymSetSearchPath"); return 0;
-}
-// gdi32 drawing lives in gdi_host.cpp; these declarations support the
-// gdi32.dll module registered there from win32_user.cpp.
-extern "C" uint64_t host_BitBlt(uint64_t, uint64_t, uint64_t, uint64_t,
-                                uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t, uint64_t, uint64_t,
-                                                uint64_t, uint64_t, uint64_t,
-                                                uint64_t, uint64_t);
-extern "C" uint64_t host_CreateDCA(uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t,
-                                     uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t,
-                                  uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_GetTextExtentPoint32W(uint64_t, uint64_t, uint64_t,
-                                               uint64_t, uint64_t, uint64_t,
-                                               uint64_t, uint64_t);
-extern "C" uint64_t host_SetBkMode(uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_SetStretchBltMode(uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t);
-extern "C" uint64_t host_SetTextColor(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_StretchBlt(uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t, uint64_t);
-extern "C" uint64_t host_HidD_FreePreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_FreePreparsedData"); return 0;
-}
-extern "C" uint64_t host_HidD_GetAttributes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_HidD_GetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_GetFeature"); return 0;
-}
-extern "C" uint64_t host_HidD_GetHidGuid(uint64_t hidGuid, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    if (hidGuid) {
-        static const unsigned char guid[16] = {
-            0xb2,0x55,0x1e,0x4d, 0x6f,0xf1, 0xcf,0x11,
-            0x88,0xcb, 0x00,0x11,0x11,0x00,0x00,0x30
-        };
-        std::memcpy(reinterpret_cast<void*>(hidGuid), guid, 16);
-    }
-    return 0;
-}
-extern "C" uint64_t host_HidD_GetManufacturerString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_GetManufacturerString"); return 0;
-}
-extern "C" uint64_t host_HidD_GetPreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_GetPreparsedData"); return 0;
-}
-extern "C" uint64_t host_HidD_GetProductString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_GetProductString"); return 0;
-}
-extern "C" uint64_t host_HidD_GetSerialNumberString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_GetSerialNumberString"); return 0;
-}
-extern "C" uint64_t host_HidD_SetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidD_SetFeature"); return 0;
-}
-extern "C" uint64_t host_HidP_GetButtonCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidP_GetButtonCaps"); return 0;
-}
-extern "C" uint64_t host_HidP_GetCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidP_GetCaps"); return 0;
-}
-extern "C" uint64_t host_HidP_GetValueCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("hid.dll", "HidP_GetValueCaps"); return 0;
-}
-extern "C" uint64_t host_acmFormatSuggest(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("msacm32.dll", "acmFormatSuggest"); return 0;
-}
-extern "C" uint64_t host_acmStreamConvert(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 6;
-}
-extern "C" uint64_t host_acmStreamOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 6;
-}
-extern "C" uint64_t host_acmStreamPrepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("msacm32.dll", "acmStreamPrepareHeader"); return 0;
-}
-extern "C" uint64_t host_acmStreamSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("msacm32.dll", "acmStreamSize"); return 0;
-}
-extern "C" uint64_t host_acmStreamUnprepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("msacm32.dll", "acmStreamUnprepareHeader"); return 0;
-}
-extern "C" uint64_t host_IdnToAscii(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("normaliz.dll", "IdnToAscii"); return 0;
-}
-extern "C" uint64_t host_CoCreateGuid(uint64_t pguid, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    if (pguid == 0) return 0x80070057U;
-    unsigned char bytes[16];
-    FILE* f = std::fopen("/dev/urandom", "rb");
-    if (f) { std::fread(bytes, 1, 16, f); std::fclose(f); }
-    else for (int i = 0; i < 16; ++i) bytes[i] = static_cast<unsigned char>(i);
-    bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0fU) | 0x40U);
-    bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3fU) | 0x80U);
-    std::memcpy(reinterpret_cast<void*>(pguid), bytes, 16);
-    return 0;
-}
-extern "C" uint64_t host_PropVariantClear(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ole32.dll", "PropVariantClear"); return 0;
-}
-extern "C" uint64_t host_AcquireCredentialsHandleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("secur32.dll", "AcquireCredentialsHandleA"); return 0;
-}
-extern "C" uint64_t host_CompleteAuthToken(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("secur32.dll", "CompleteAuthToken"); return 0;
-}
-extern "C" uint64_t host_InitializeSecurityContextA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("secur32.dll", "InitializeSecurityContextA"); return 0;
-}
-extern "C" uint64_t host_SetupDiEnumDeviceInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("setupapi.dll", "SetupDiEnumDeviceInfo"); return 0;
-}
-extern "C" uint64_t host_SetupDiGetDeviceRegistryPropertyW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("setupapi.dll", "SetupDiGetDeviceRegistryPropertyW"); return 0;
-}
-extern "C" uint64_t host_CommandLineToArgvW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("shell32.dll", "CommandLineToArgvW"); return 0;
-}
-extern "C" uint64_t host_SHCreateDirectoryExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("shell32.dll", "SHCreateDirectoryExW"); return 0;
-}
-extern "C" uint64_t host_ShellExecuteExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("shell32.dll", "ShellExecuteExW"); return 0;
-}
-extern "C" uint64_t host_SHRegGetUSValueA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("shlwapi.dll", "SHRegGetUSValueA"); return 0;
-}
-extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("uxtheme.dll", "EnableThemeDialogTexture"); return 0;
+    return 1;  // documented success; no symbol path is used
 }
 
+// ===================== HID =====================
+// No HID transport exists. Calls return the documented failure with
+// ERROR_NOT_SUPPORTED instead of a zeroed success.
+namespace {
+constexpr uint32_t kErrorNotSupported = 50;
+constexpr uint64_t kHidpStatusNull = 0x01050001ULL;
+uint64_t hidFail() {
+    host_SetLastError(kErrorNotSupported, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+}  // namespace
+
+extern "C" uint64_t host_HidD_FreePreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 1;  // freeing is documented as always succeeding
+}
+extern "C" uint64_t host_HidD_GetAttributes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_GetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_GetHidGuid(uint64_t hidGuid, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (hidGuid == 0) return hidFail();
+    static const unsigned char guid[16] = {
+        0xb2,0x55,0x1e,0x4d, 0x6f,0xf1, 0xcf,0x11,
+        0x88,0xcb, 0x00,0x11,0x11,0x00,0x00,0x30
+    };
+    return writeGuestBytes(hidGuid, guid, 16) ? 1 : hidFail();
+}
+extern "C" uint64_t host_HidD_GetManufacturerString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_GetPreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_GetProductString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_GetSerialNumberString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidD_SetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return hidFail();
+}
+extern "C" uint64_t host_HidP_GetButtonCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kHidpStatusNull;
+}
+extern "C" uint64_t host_HidP_GetCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kHidpStatusNull;
+}
+extern "C" uint64_t host_HidP_GetValueCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kHidpStatusNull;
+}
+
+// ===================== msacm32 =====================
+// No ACM codec is installed: the documented "not possible"/invalid handle
+// codes are returned instead of an empty success.
+extern "C" uint64_t host_acmFormatSuggest(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 8;  // MMSYSERR_NOTSUPPORTED
+}
+extern "C" uint64_t host_acmStreamConvert(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 5;  // MMSYSERR_INVALHANDLE
+}
+extern "C" uint64_t host_acmStreamOpen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 512;  // ACMERR_NOTPOSSIBLE
+}
+extern "C" uint64_t host_acmStreamPrepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 5;
+}
+extern "C" uint64_t host_acmStreamSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 5;
+}
+extern "C" uint64_t host_acmStreamUnprepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 5;
+}
+
+// ===================== normaliz =====================
+// IDN conversion only rewrites non-ASCII labels; pure ASCII input is returned
+// unchanged, which is the documented behaviour.
+extern "C" uint64_t host_IdnToAscii(uint64_t flags, uint64_t input, uint64_t length,
+                                    uint64_t output, uint64_t outputLength) {
+    (void)flags;
+    if (input == 0 || output == 0 || length == 0 || outputLength < length)
+        return fail(87);
+    std::vector<uint16_t> buffer(static_cast<size_t>(length));
+    if (!readGuestBytes(input, buffer.data(), buffer.size() * 2)) return fail(87);
+    for (size_t i = 0; i < buffer.size(); ++i) {
+        if (buffer[i] > 0x7F) {
+            // Real IDN mapping is unavailable; refuse instead of dropping
+            // characters.
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    if (!writeGuestBytes(output, buffer.data(), buffer.size() * 2))
+        return fail(87);
+    return length;
+}
+
+// ===================== ole32 / secur32 / setupapi =====================
+extern "C" uint64_t host_CoCreateGuid(uint64_t pguid, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    if (pguid == 0) return 0x80070057U;
+    unsigned char bytes[16];
+    if (!rottr::secureRandom(bytes, sizeof(bytes))) return 0x80004005U;
+    bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0fU) | 0x40U);
+    bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3fU) | 0x80U);
+    return writeGuestBytes(pguid, bytes, sizeof(bytes)) ? 0 : 0x80070057U;
+}
+extern "C" uint64_t host_PropVariantClear(uint64_t variant, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (variant == 0) return 0x80070057U;
+    // The host never hands out owned strings in a PROPVARIANT, so clearing is a
+    // zero fill as Windows does for the types the game uses.
+    uint8_t zero[32] = {0};
+    return writeGuestBytes(variant, zero, sizeof(zero)) ? 0 : 0x80070057U;
+}
+extern "C" uint64_t host_AcquireCredentialsHandleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0x8009030EULL;  // SEC_E_NO_CREDENTIALS
+}
+extern "C" uint64_t host_CompleteAuthToken(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0x80090301ULL;  // SEC_E_INVALID_HANDLE
+}
+extern "C" uint64_t host_InitializeSecurityContextA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return 0x8009030EULL;  // SEC_E_NO_CREDENTIALS
+}
+extern "C" uint64_t host_SetupDiEnumDeviceInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return symFail(259 /* ERROR_NO_MORE_ITEMS */);
+}
+extern "C" uint64_t host_SetupDiGetDeviceRegistryPropertyW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return symFail(259);
+}
+
+// ===================== shell32 =====================
+// CommandLineToArgvW really parses the command line with the documented quoting
+// rules and returns a guest array of guest string pointers.
+extern "C" uint64_t host_CommandLineToArgvW(uint64_t commandLine, uint64_t argcOut,
+                                            uint64_t, uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    if (argcOut == 0 || commandLine == 0) return fail(87);
+    std::vector<uint16_t> input;
+    for (size_t i = 0; i < 32768; ++i) {
+        uint16_t unit = 0;
+        if (!readGuestBytes(commandLine + i * 2, &unit, 2)) return fail(87);
+        input.push_back(unit);
+        if (unit == 0) break;
+    }
+    if (input.empty() || input.back() != 0) return fail(87);
+
+    std::vector<std::vector<uint16_t>> args;
+    std::vector<uint16_t> current;
+    bool inQuotes = false;
+    bool haveArgument = false;
+    for (size_t i = 0; i + 1 < input.size(); ++i) {
+        const uint16_t c = input[i];
+        if (c == '"') {
+            inQuotes = !inQuotes;
+            haveArgument = true;
+            continue;
+        }
+        if ((c == ' ' || c == '\t') && !inQuotes) {
+            if (haveArgument || !current.empty()) {
+                current.push_back(0);
+                args.push_back(current);
+                current.clear();
+                haveArgument = false;
+            }
+            continue;
+        }
+        current.push_back(c);
+    }
+    if (haveArgument || !current.empty()) {
+        current.push_back(0);
+        args.push_back(current);
+    }
+    if (args.empty()) args.push_back({0});
+
+    size_t characters = 0;
+    for (const auto& argument : args) characters += argument.size();
+    const size_t tableBytes = args.size() * sizeof(uint64_t);
+    const size_t stringBytes = characters * sizeof(uint16_t);
+    void* block = rottr_VirtualAlloc(nullptr, tableBytes + stringBytes,
+                                     ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                     ROTTR_MEM_READWRITE);
+    if (block == nullptr) return fail(8 /* ERROR_NOT_ENOUGH_MEMORY */);
+    uint8_t* base = static_cast<uint8_t*>(block);
+    uint64_t cursor = reinterpret_cast<uint64_t>(base) + tableBytes;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const uint64_t pointer = cursor;
+        std::memcpy(base + i * sizeof(uint64_t), &pointer, sizeof(pointer));
+        std::memcpy(base + tableBytes + static_cast<size_t>(cursor -
+                          (reinterpret_cast<uint64_t>(base) + tableBytes)),
+                    args[i].data(), args[i].size() * sizeof(uint16_t));
+        cursor += args[i].size() * sizeof(uint16_t);
+    }
+    uint32_t count = static_cast<uint32_t>(args.size());
+    if (!writeGuestDword(argcOut, count)) {
+        rottr_VirtualFree(block, 0, ROTTR_MEM_RELEASE);
+        return fail(87);
+    }
+    return reinterpret_cast<uint64_t>(base);
+}
+
+// SHCreateDirectoryExW creates every missing component through the translated
+// CreateDirectory path.
+extern "C" uint64_t host_SHCreateDirectoryExW(uint64_t, uint64_t path,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    if (path == 0) return 2;  // ERROR_FILE_NOT_FOUND
+    std::vector<uint16_t> wide;
+    for (size_t i = 0; i < 32768; ++i) {
+        uint16_t unit = 0;
+        if (!readGuestBytes(path + i * 2, &unit, 2)) return 2;
+        wide.push_back(unit);
+        if (unit == 0) break;
+    }
+    if (wide.empty() || wide.back() != 0) return 2;
+
+    uint64_t result = 2;
+    std::vector<uint16_t> directory;
+    for (size_t i = 0; i + 1 < wide.size(); ++i) {
+        directory.push_back(wide[i]);
+        const bool separator = wide[i] == '\\' || wide[i] == '/';
+        const bool last = i + 2 == wide.size();
+        if (!separator && !last) continue;
+        if (separator) {
+            if (i == 0) continue;
+            if (i == 2 && wide.size() > 3 && wide[1] == ':') continue;
+        }
+        std::vector<uint16_t> terminated = directory;
+        terminated.push_back(0);
+        void* address = rottr_VirtualAlloc(nullptr, terminated.size() * 2,
+                                           ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
+                                           ROTTR_MEM_READWRITE);
+        if (address == nullptr) return 8;
+        std::memcpy(address, terminated.data(), terminated.size() * 2);
+        const uint64_t created = host_CreateDirectoryW(
+                reinterpret_cast<uint64_t>(address), 0, 0, 0, 0, 0, 0, 0);
+        rottr_VirtualFree(address, 0, ROTTR_MEM_RELEASE);
+        result = created != 0 ? 0 : result;
+    }
+    return result;
+}
+extern "C" uint64_t host_ShellExecuteExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return symFail(kErrorNotSupported);
+}
+extern "C" uint64_t host_SHRegGetUSValueA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return symFail(2 /* ERROR_FILE_NOT_FOUND */);
+}
+extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    // No theme engine is loaded; the dialog keeps its default background.
+    return 0;
+}
+
+// ===================== wldap32 =====================
+// LDAP is unavailable: each entry point reports the connection failure instead
+// of a null success.
 extern "C" uint64_t host_wldap_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#22"); return 0;
+    return 81;  // LDAP_SERVER_DOWN
 }
 extern "C" uint64_t host_wldap_ordinal_26(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#26"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_27(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#27"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_30(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#30"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_32(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#32"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_33(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#33"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_35(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#35"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_41(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#41"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_46(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#46"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_50(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#50"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_60(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#60"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_79(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#79"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_143(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#143"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_200(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#200"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_211(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#211"); return 0;
+    return 81;
 }
 extern "C" uint64_t host_wldap_ordinal_301(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("wldap32.dll", "#301"); return 0;
+    return 81;
 }
 
 void registerExtraHostModules() {

@@ -11050,30 +11050,35 @@ struct ThreadPoolExitGuard {
 ThreadPoolExitGuard g_threadPoolExitGuard;
 }  // namespace
 
+// There is no console device on Android: AllocConsole fails for the documented
+// reason (ERROR_ACCESS_DENIED when the process already owns a console).
 extern "C" uint64_t host_AllocConsole(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "AllocConsole");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+// The runtime uses the ANSI file APIs everywhere.
 extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "AreFileApisANSI"); return 0;
+    return 1;
 }
 // Named pipes are not backed by a supported in-process or cross-process
 // transport. Return ERROR_NOT_SUPPORTED rather than implying the operation ran.
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_CallNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CallNamedPipeA");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_CallNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CallNamedPipeW");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_DisconnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "DisconnectNamedPipe");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
@@ -11096,8 +11101,9 @@ extern "C" uint64_t host_CompareStringEx(
     return host_CompareStringW(0, compareFlags, string1, count1, string2,
                                count2, 0, versionInfo, reserved);
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ConnectNamedPipe");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
@@ -11168,8 +11174,11 @@ extern "C" uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount, 
     return createSemaphoreHandle(initialCount, maxCount,
                                  objectNameKey(readWideObjectName(name)));
 }
+// Creating symlinks on the app-private store requires a privilege Android does
+// not grant, so the documented error is returned.
 extern "C" uint64_t host_CreateSymbolicLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CreateSymbolicLinkW"); return 0;
+    host_SetLastError(1314, 0, 0, 0, 0, 0, 0, 0);  // ERROR_PRIVILEGE_NOT_HELD
+    return 0;
 }
 extern "C" uint64_t host_CreateThreadpoolTimer(uint64_t cb, uint64_t ctx, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolCreateTimer(cb, ctx);
@@ -11392,9 +11401,11 @@ extern "C" uint64_t host_OpenWaitableTimerW(uint64_t desiredAccess, uint64_t inh
     (void)desiredAccess; (void)inheritHandle;
     return openWaitableTimer(objectNameKey(readWideObjectName(name)));
 }
+// There is no debugger to break into: report ERROR_CALL_NOT_IMPLEMENTED
+// instead of silently continuing.
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "DebugBreak");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
     return 0;
 }
 extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -11469,8 +11480,7 @@ extern "C" uint64_t host_ExpandEnvironmentStringsA(
 extern "C" uint64_t host_FlushConsoleInputBuffer(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FlushConsoleInputBuffer");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -11478,15 +11488,15 @@ extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, 
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+// FreeConsole succeeds when there is no console to detach.
 extern "C" uint64_t host_FreeConsole(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FreeConsole");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+    return 1;
 }
+// Documented as a void call: the module stays loaded until the callback exits.
 extern "C" uint64_t host_FreeLibraryWhenCallbackReturns(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FreeLibraryWhenCallbackReturns"); return 0;
+    return 0;
 }
 extern "C" uint64_t host_GetComputerNameW(uint64_t buffer,
                                            uint64_t sizeAddress, uint64_t,
@@ -11845,8 +11855,31 @@ extern "C" uint64_t host_GetNumaHighestNodeNumber(uint64_t highestNodePtr,
     std::memcpy(destination, &highest, sizeof(highest));
     return 1;
 }
-extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetPhysicallyInstalledSystemMemory"); return 0;
+// Reports the real total RAM from /proc/meminfo (in kilobytes, as documented).
+extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t result, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (result == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t kilobytes = 0;
+    FILE* meminfo = std::fopen("/proc/meminfo", "r");
+    if (meminfo != nullptr) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), meminfo) != nullptr) {
+            unsigned long long kb = 0;
+            if (std::sscanf(line, "MemTotal: %llu kB", &kb) == 1) {
+                kilobytes = kb;
+                break;
+            }
+        }
+        std::fclose(meminfo);
+    }
+    if (kilobytes == 0) {
+        host_SetLastError(31, 0, 0, 0, 0, 0, 0, 0);  // ERROR_GEN_FAILURE
+        return 0;
+    }
+    std::memcpy(reinterpret_cast<void*>(result), &kilobytes, sizeof(kilobytes));
+    return 1;
 }
 namespace {
 struct LinuxProcTimes {
@@ -12497,8 +12530,7 @@ extern "C" uint64_t host_Process32NextW(uint64_t snapshotHandle,
 extern "C" uint64_t host_ReadConsoleInputA(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ReadConsoleInputA");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
@@ -12507,15 +12539,13 @@ extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t ha
 extern "C" uint64_t host_SetConsoleScreenBufferSize(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetConsoleScreenBufferSize");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_SetConsoleTitleA(
         uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetConsoleTitleA");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_SetCriticalSectionSpinCount(
@@ -12576,8 +12606,9 @@ extern "C" uint64_t host_SetHandleInformation(uint64_t handle,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_SetNamedPipeHandleState(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetNamedPipeHandleState");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
@@ -12596,8 +12627,7 @@ extern "C" uint64_t host_SetPriorityClass(uint64_t processHandle,
         return 0;
     }
     if (processHandle == static_cast<uint64_t>(-1)) {
-        rottrUnimplemented("kernel32.dll", "SetPriorityClass");
-        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
         return 0;
     }
     {
@@ -12608,8 +12638,7 @@ extern "C" uint64_t host_SetPriorityClass(uint64_t processHandle,
             return 0;
         }
     }
-    rottrUnimplemented("kernel32.dll", "SetPriorityClass");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_SetThreadErrorMode(uint64_t newMode,
@@ -12751,7 +12780,6 @@ extern "C" uint64_t host_TerminateThread(uint64_t threadHandle,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t) {
-    rottrUnimplemented("kernel32.dll", "TerminateThread");
     if (threadHandle != static_cast<uint64_t>(-2)) {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
         const auto it = g_handles.find(threadHandle);
@@ -12763,8 +12791,9 @@ extern "C" uint64_t host_TerminateThread(uint64_t threadHandle,
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "TransactNamedPipe");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
@@ -12834,13 +12863,15 @@ extern "C" uint64_t host_QueueUserWorkItem(uint64_t function, uint64_t context, 
 extern "C" uint64_t host_DeleteTimerQueue(uint64_t queue, uint64_t completionEvent, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolDeleteTimerQueue(queue, completionEvent);
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_WaitNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "WaitNamedPipeA");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
+// No named-pipe transport is provided; the documented ERROR_NOT_SUPPORTED is
+// returned instead of pretending the operation ran.
 extern "C" uint64_t host_WaitNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "WaitNamedPipeW");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }

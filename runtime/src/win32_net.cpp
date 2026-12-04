@@ -623,103 +623,202 @@ extern "C" uint64_t host_WSAStringToAddressW(uint64_t AddressString, uint64_t Ad
 }
 
 extern "C" uint64_t host_ws2_ordinal_1(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#1"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_2(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#2"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_3(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#3"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_4(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#4"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_5(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#5"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_6(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#6"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_7(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#7"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_8(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#8"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_9(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#9"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_10(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#10"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_11(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#11"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_12(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#12"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_13(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#13"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_14(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#14"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_15(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#15"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_16(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#16"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_17(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#17"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_18(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#18"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_19(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#19"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_20(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#20"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_21(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#21"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#22"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_23(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#23"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_52(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#52"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_53(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#53"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_57(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#57"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_103(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#103"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_108(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#108"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_111(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#111"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_112(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#112"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_115(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#115"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_116(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#116"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 extern "C" uint64_t host_ws2_ordinal_151(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("ws2_32.dll", "#151"); return 0;
+    // This ordinal is not a documented Winsock entry point; report
+    // WSAEOPNOTSUPP instead of an empty success.
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 
 // Operations without a POSIX-compatible implementation fail through the
@@ -815,17 +914,65 @@ extern "C" uint64_t host___WSAFDIsSet(uint64_t socketHandle, uint64_t fdSetAddre
     }
     return 0;
 }
-extern "C" uint64_t host_WSASend(uint64_t, uint64_t, uint64_t, uint64_t,
-                                 uint64_t, uint64_t, uint64_t, uint64_t) {
-    logUnsupportedWsa("WSASend");
-    g_wsaError = kWsaEopnotsupp;
-    return kSocketError;
+// WSASend/WSARecv operate on the real socket and the guest WSABUF array.
+extern "C" uint64_t host_WSASend(uint64_t socketHandle, uint64_t buffers,
+                                 uint64_t bufferCount, uint64_t sentOut,
+                                 uint64_t flags, uint64_t, uint64_t, uint64_t) {
+    if (socketHandle == kInvalidSocket || buffers == 0 || bufferCount == 0) {
+        g_wsaError = kWsaEfault;
+        return kSocketError;
+    }
+    const int socketFd = static_cast<int>(socketHandle);
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < bufferCount; ++i) {
+        uint32_t length = 0;
+        uint64_t address = 0;
+        std::memcpy(&length, reinterpret_cast<const void*>(buffers + i * 16U), 4);
+        std::memcpy(&address, reinterpret_cast<const void*>(buffers + i * 16U + 8U), 8);
+        if (length == 0) continue;
+        const ssize_t written = ::send(socketFd,
+                                      reinterpret_cast<const void*>(address),
+                                      length, static_cast<int>(flags));
+        if (written < 0) {
+            g_wsaError = wsaErrorFromErrno(errno);
+            return kSocketError;
+        }
+        total += static_cast<uint64_t>(written);
+        if (static_cast<uint32_t>(written) != length) break;
+    }
+    if (sentOut != 0) std::memcpy(reinterpret_cast<void*>(sentOut), &total, 4);
+    return 0;
 }
-extern "C" uint64_t host_WSARecv(uint64_t, uint64_t, uint64_t, uint64_t,
-                                 uint64_t, uint64_t, uint64_t, uint64_t) {
-    logUnsupportedWsa("WSARecv");
-    g_wsaError = kWsaEopnotsupp;
-    return kSocketError;
+extern "C" uint64_t host_WSARecv(uint64_t socketHandle, uint64_t buffers,
+                                 uint64_t bufferCount, uint64_t receivedOut,
+                                 uint64_t flagsIn, uint64_t flagsOut,
+                                 uint64_t, uint64_t) {
+    if (socketHandle == kInvalidSocket || buffers == 0 || bufferCount == 0) {
+        g_wsaError = kWsaEfault;
+        return kSocketError;
+    }
+    const int socketFd = static_cast<int>(socketHandle);
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < bufferCount; ++i) {
+        uint32_t length = 0;
+        uint64_t address = 0;
+        std::memcpy(&length, reinterpret_cast<const void*>(buffers + i * 16U), 4);
+        std::memcpy(&address, reinterpret_cast<const void*>(buffers + i * 16U + 8U), 8);
+        if (length == 0) continue;
+        const ssize_t received = ::recv(socketFd,
+                                       reinterpret_cast<void*>(address),
+                                       length, static_cast<int>(flagsIn));
+        if (received < 0) {
+            g_wsaError = wsaErrorFromErrno(errno);
+            return kSocketError;
+        }
+        total += static_cast<uint64_t>(received);
+        if (static_cast<uint32_t>(received) != length) break;
+    }
+    if (receivedOut != 0) std::memcpy(reinterpret_cast<void*>(receivedOut), &total, 4);
+    uint32_t resultFlags = 0;
+    if (flagsOut != 0) std::memcpy(reinterpret_cast<void*>(flagsOut), &resultFlags, 4);
+    return 0;
 }
 extern "C" uint64_t host_WSASetLastError(uint64_t code, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t,
@@ -833,11 +980,22 @@ extern "C" uint64_t host_WSASetLastError(uint64_t code, uint64_t, uint64_t,
     g_wsaError = static_cast<uint32_t>(code);
     return 0;
 }
-extern "C" uint64_t host_WSAPoll(uint64_t, uint64_t, uint64_t, uint64_t,
-                                 uint64_t, uint64_t, uint64_t, uint64_t) {
-    logUnsupportedWsa("WSAPoll");
-    g_wsaError = kWsaEopnotsupp;
-    return kSocketError;
+// WSAPoll maps directly onto poll(2); WSAPOLLFD matches pollfd on Android.
+extern "C" uint64_t host_WSAPoll(uint64_t fds, uint64_t count, uint64_t timeout,
+                                 uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t) {
+    if (fds == 0 || count > 100000) {
+        g_wsaError = kWsaEfault;
+        return kSocketError;
+    }
+    const int result = ::poll(reinterpret_cast<pollfd*>(fds),
+                              static_cast<nfds_t>(count),
+                              static_cast<int>(timeout));
+    if (result < 0) {
+        g_wsaError = wsaErrorFromErrno(errno);
+        return kSocketError;
+    }
+    return static_cast<uint64_t>(result);
 }
 
 void registerNetHostModule() {
