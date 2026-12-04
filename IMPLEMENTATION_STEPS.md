@@ -202,7 +202,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 - [x] 2.9 CopyFileExA/W, GetQueuedCompletionStatusEx, GlobalMemoryStatus, OpenFile and console APIs. Already implemented or return explicit ERROR_NOT_SUPPORTED; `test_win32_files` covers CopyFileExA/W and OpenFile, `test_win32_sync` covers GetQueuedCompletionStatusEx and console error behavior, and `test_win32_net` verifies the legacy GlobalMemoryStatus layout.
 - [x] 2.10 FLS allocation definition audit. Current `runtime/src/win32_host.cpp` has one `host_FlsAlloc` implementation (the other occurrence is its declaration); the host build in Actions run #204 compiles without duplicate-definition errors.
 - [x] 2.11 LoadLibrary flags and missing-module errors. `test_pe_modules` verifies unsupported LOAD_LIBRARY_AS_DATAFILE/DONT_RESOLVE_DLL_REFERENCES flags fail without mapping code, and a missing module reports ERROR_MOD_NOT_FOUND (126); LoadLibraryW returns the mapped image base.
-- [ ] 2.12 `GetProcAddress` (line ~2071): on a miss, set error 127 and log the module and function name. Currently the game got 0x00007fff00031000 for some name, so confirm it comes from a real export table and not a placeholder.
+- [x] 2.12 GetProcAddress misses. `test_pe_modules` verifies a missing guest export returns ERROR_PROC_NOT_FOUND (127) and records the exact `base.dll!MissingFunc` name in the boot report; successful lookups resolve real registered/export-table addresses.
 - [ ] 2.13 WinHTTP / WinINet / MSWSock (S27): implement the functions the game imports (socket, connect, send, recv, WSAStartup, WinHttpOpen and so on) to return real network errors on Android sockets. No fake success.
 
 ## 3. Executor (CPU) gaps
