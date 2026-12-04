@@ -384,6 +384,16 @@ uint32_t environmentValue(const char* name, uint64_t buffer, uint64_t size) {
 // real persistence instead of a success with nothing stored. Value data is
 // copied byte-for-byte (REG_SZ stays UTF-16), so a wide value read back matches
 // what was written.
+
+std::string wideToUtf8(uint64_t address) {
+    std::string value;
+    if (address == 0) return value;
+    if (!copyGuestWideString(address, value)) value.clear();
+    return value;
+}
+
+}  // namespace
+
 extern "C" uint64_t host_RegOpenKeyExA(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_RegCreateKeyExA(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -397,15 +407,6 @@ extern "C" uint64_t host_RegDeleteValueA(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_RegDeleteKeyA(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t);
-
-std::string wideToUtf8(uint64_t address) {
-    std::string value;
-    if (address == 0) return value;
-    if (!copyGuestWideString(address, value)) value.clear();
-    return value;
-}
-
-}  // namespace
 
 extern "C" uint64_t host_RegOpenKeyExW(uint64_t hkey, uint64_t subKeyPtr,
                                        uint64_t options, uint64_t sam,
