@@ -162,6 +162,14 @@ public final class NativeBridge {
         if (sNativeAvailable) nativeStopGameExecution();
     }
 
+    public static boolean pauseGameExecution() {
+        return !sNativeAvailable || nativePauseGameExecution();
+    }
+
+    public static void resumeGameExecution() {
+        if (sNativeAvailable) nativeResumeGameExecution();
+    }
+
     /** Releases caches (not game state) in response to Android onTrimMemory. */
     public static void trimMemory(int level) {
         if (sNativeAvailable) nativeTrimMemory(level);
@@ -174,6 +182,8 @@ public final class NativeBridge {
                                                         String[] files);
     private static native void nativeReleaseGameImage();
     private static native void nativeStopGameExecution();
+    private static native boolean nativePauseGameExecution();
+    private static native void nativeResumeGameExecution();
     private static native String nativeX64RuntimeStatus();
     private static native boolean nativeSetSurface(Surface surface);
     private static native void nativeReleaseSurface();

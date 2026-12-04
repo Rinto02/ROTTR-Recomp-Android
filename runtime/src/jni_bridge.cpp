@@ -156,8 +156,10 @@ std::mutex g_guestImageMutex;
 std::unique_ptr<GuestImageState> g_guestImage;
 uint64_t g_guestImageGeneration = 0;
 std::mutex g_guestExecutionMutex;
+std::mutex g_guestPauseMutex;
 pthread_t g_guestExecutionThread{};
 bool g_guestExecutionStarted = false;
+bool g_guestExecutionPaused = false;
 std::atomic<bool> g_guestUserStopRequested{false};
 
 // SAF opener JNI cache. Resolved on the Java thread in build_saf_index, because
@@ -917,6 +919,13 @@ void* guest_execution_thread(void* opaque) {
 }
 
 bool stop_guest_execution() {
+    {
+        std::lock_guard<std::mutex> pauseLock(g_guestPauseMutex);
+        if (g_guestExecutionPaused) {
+            rottr::startTheWorld();
+            g_guestExecutionPaused = false;
+        }
+    }
     std::lock_guard<std::mutex> lock(g_guestExecutionMutex);
     if (!g_guestExecutionStarted) {
         rottr::requestX64ExecutionStop();
@@ -1690,6 +1699,30 @@ Java_com_rottr_recomp_NativeBridge_nativeStopGameExecution(JNIEnv*, jclass) {
     stop_guest_execution();
     g_guestIps.store(0, std::memory_order_relaxed);
     logDxvkShaderCache("after run");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rottr_recomp_NativeBridge_nativePauseGameExecution(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(g_guestPauseMutex);
+    if (g_guestExecutionPaused) return JNI_TRUE;
+    if (!rottr::stopTheWorld(1000)) {
+        rottr::logBootReport(
+                "S44: guest pause failed; a guest thread did not reach a safe point");
+        LOGE("S44: Could not pause guest threads at safe points");
+        return JNI_FALSE;
+    }
+    g_guestExecutionPaused = true;
+    rottr::logBootReport("S44: guest execution paused at safe points");
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeResumeGameExecution(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(g_guestPauseMutex);
+    if (!g_guestExecutionPaused) return;
+    rottr::startTheWorld();
+    g_guestExecutionPaused = false;
+    rottr::logBootReport("S44: guest execution resumed");
 }
 
 JNIEXPORT jboolean JNICALL

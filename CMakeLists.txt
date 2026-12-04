@@ -736,6 +736,11 @@ target_include_directories(test_xinput_state PRIVATE runtime/include runtime/src
 target_compile_options(test_xinput_state PRIVATE -Wall -Wextra -Werror)
 add_test(NAME xinput_state COMMAND test_xinput_state)
 
+add_executable(test_guest_pause tests/test_guest_pause.cpp)
+target_link_libraries(test_guest_pause PRIVATE rottr_core)
+target_compile_options(test_guest_pause PRIVATE -Wall -Wextra -Werror)
+add_test(NAME guest_pause COMMAND test_guest_pause)
+
 # S36: swapchain/present policy and presented-frame statistics.
 add_executable(test_s39_audio_mix tests/test_s39_audio_mix.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp)

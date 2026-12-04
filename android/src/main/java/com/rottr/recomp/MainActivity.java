@@ -425,6 +425,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart() { super.onStart(); LogUtils.i(TAG, "onStart"); }
     @Override protected void onResume() {
         super.onResume();
+        NativeBridge.resumeGameExecution();
         if (inputManager == null)
             inputManager = (InputManager) getSystemService(INPUT_SERVICE);
         if (inputManager != null) {
@@ -444,6 +445,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (!NativeBridge.pauseGameExecution())
+            LogUtils.e(TAG, "Could not safely pause guest threads before backgrounding");
         if (inputManager != null) {
             inputManager.unregisterInputDeviceListener(inputDeviceListener);
             inputManager = null;
