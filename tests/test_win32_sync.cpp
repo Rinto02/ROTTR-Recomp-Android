@@ -190,6 +190,7 @@ bool unimplementedLogEndsWithNewline() {
         return false;
     }
     rottr::host_K32EnumProcessModules(0, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_K32EnumProcessModules(0, 0, 0, 0, 0, 0, 0, 0);
     std::fflush(stderr);
     const bool restored = dup2(savedStderr, STDERR_FILENO) >= 0;
     close(savedStderr);

@@ -5,16 +5,9 @@
 // implementation, this weak definition returns E_NOTIMPL and logs UNIMPL so a
 // guest COM call fails cleanly instead of crashing. F3 provides a strong
 // definition that overrides this one.
-#include <cstdint>
+#include "rottr/boot_report.h"
 
-#if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
-#include <android/log.h>
-#define ROTTR_COM_LOG(msg) \
-  __android_log_print(ANDROID_LOG_WARN, "rottr.com", "%s", msg)
-#else
-#include <cstdio>
-#define ROTTR_COM_LOG(msg) std::fprintf(stderr, "[rottr.com] %s\n", msg)
-#endif
+#include <cstdint>
 
 namespace rottr {
 
@@ -31,7 +24,7 @@ __attribute__((weak)) uint64_t rottr_com_dispatch(
   (void)r9; (void)r10; (void)r11; (void)r12;
   (void)r13; (void)r14; (void)r15;
   (void)xmm0; (void)xmm1; (void)xmm2; (void)xmm3;
-  ROTTR_COM_LOG("UNIMPL rottr_com_dispatch (COM proxy not installed)");
+  rottrUnimplemented("com", "rottr_com_dispatch (COM proxy not installed)");
   return 0x80004001u;  // E_NOTIMPL
 }
 

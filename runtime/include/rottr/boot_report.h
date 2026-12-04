@@ -32,6 +32,7 @@ struct BootReportData {
     std::array<uint8_t, 15> opcodeBytes{};
     size_t opcodeByteCount = 0;
     std::vector<std::string> unresolvedImportsHit;
+    std::vector<std::string> unimplementedCalled;
     std::vector<BootReportModule> modules;
     std::string vulkanState = "not sampled";
     // S16: HG-1 line when the Steam/EOS ownership check cannot run. Never
@@ -54,6 +55,7 @@ void captureBootReportGuestState(BootReportData& report,
 void updateBootReportInstructionCount(uint64_t executed);
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
 void logBootReport(const char* message);
+void rottrUnimplemented(const char* dll, const char* fn);
 
 // S33: DXVK load probe lines (kept in the boot report's probe_log section).
 // Records the loader result once; later calls replace it with current data.

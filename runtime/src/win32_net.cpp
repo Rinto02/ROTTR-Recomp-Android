@@ -6,6 +6,7 @@
 // TLD (RFC 2606) and numeric hosts never touch DNS.
 
 #include "rottr/x64_bridge.h"
+#include "rottr/boot_report.h"
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t, uint64_t);
@@ -562,103 +563,103 @@ extern "C" uint64_t host_WSAStringToAddressW(uint64_t AddressString, uint64_t Ad
 }
 
 extern "C" uint64_t host_ws2_ordinal_1(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#1\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#1"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_2(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#2\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#2"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_3(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#3\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#3"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_4(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#4\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#4"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_5(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#5\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#5"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_6(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#6\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#6"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_7(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#7\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#7"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_8(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#8\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#8"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_9(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#9\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#9"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_10(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#10\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#10"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_11(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#11\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#11"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_12(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#12\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#12"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_13(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#13\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#13"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_14(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#14\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#14"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_15(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#15\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#15"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_16(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#16\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#16"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_17(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#17\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#17"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_18(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#18\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#18"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_19(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#19\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#19"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_20(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#20\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#20"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_21(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#21\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#21"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#22\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#22"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_23(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#23\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#23"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_52(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#52\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#52"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_53(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#53\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#53"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_57(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#57\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#57"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_103(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#103\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#103"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_108(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#108\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#108"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_111(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#111\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#111"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_112(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#112\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#112"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_115(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#115\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#115"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_116(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#116\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#116"); return 0;
 }
 extern "C" uint64_t host_ws2_ordinal_151(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ws2_32.dll!#151\n"); return 0;
+    rottrUnimplemented("ws2_32.dll", "#151"); return 0;
 }
 
 // S26: remaining WS2_32 calls. Networking beyond basic TCP/UDP is not

@@ -40,9 +40,17 @@ namespace {
 // failure and names dll!function in the boot report, so a missing path is
 // visible instead of looking like a successful call.
 void logUnimplementedGraphics(const char* function) {
-    std::string line = "UNIMPL ";
-    line += function;
-    logBootReport(line.c_str());
+    if (function == nullptr) {
+        rottrUnimplemented("d3d11.dll", "unknown");
+        return;
+    }
+    const char* separator = std::strchr(function, '!');
+    if (separator == nullptr) {
+        rottrUnimplemented("d3d11.dll", function);
+        return;
+    }
+    const std::string dll(function, separator);
+    rottrUnimplemented(dll.c_str(), separator + 1);
 }
 }  // namespace
 

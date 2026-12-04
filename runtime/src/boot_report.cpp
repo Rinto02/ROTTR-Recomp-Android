@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <iomanip>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -45,6 +46,9 @@ static_assert(std::atomic<bool>::is_always_lock_free,
 std::atomic<uint64_t> gActiveInstructionCount{0};
 std::atomic<bool> gVulkanInitialized{false};
 std::atomic<uint64_t> gPresentedFrames{0};
+std::mutex gUnimplementedMutex;
+std::set<std::string> gUnimplementedSet;
+std::vector<std::string> gUnimplementedCalled;
 
 // S33: DXVK probe state survives finish(); the old raw log lines were written
 // into the report file and then truncated away (or corrupted a crash report).
@@ -274,6 +278,12 @@ std::string serializeReport(const BootReportData& report,
     }
     stream << "],\n"
            << "  \"vulkan_state\": " << jsonString(report.vulkanState) << ",\n"
+           << "  \"unimplemented_called\": [";
+    for (size_t i = 0; i < report.unimplementedCalled.size(); ++i) {
+        if (i != 0) stream << ',';
+        stream << jsonString(report.unimplementedCalled[i]);
+    }
+    stream << "],\n"
            << "  \"dxvk\": " << dxvkProbeJson() << ",\n"
            << "  \"probe_log\": " << probeLogJson() << "\n"
            << "}\n";
@@ -642,6 +652,18 @@ void logBootReport(const char* message) {
         gProbeLog.erase(gProbeLog.begin());
 }
 
+void rottrUnimplemented(const char* dll, const char* fn) {
+    const std::string module = dll == nullptr ? "unknown.dll" : dll;
+    const std::string function = fn == nullptr ? "unknown" : fn;
+    const std::string entry = module + "!" + function;
+    {
+        std::lock_guard<std::mutex> lock(gUnimplementedMutex);
+        if (!gUnimplementedSet.insert(entry).second) return;
+        gUnimplementedCalled.push_back(entry);
+    }
+    std::fprintf(stderr, "UNIMPL %s\n", entry.c_str());
+}
+
 void recordDxvkLibraryProbe(const DxvkLibraryProbe& probe) {
     {
         std::lock_guard<std::mutex> lock(gProbeLogMutex);
@@ -757,6 +779,11 @@ std::string ownershipGateLine() {
 
 BootReportSession::BootReportSession(const std::string& directory) {
     gActiveInstructionCount.store(0, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(gUnimplementedMutex);
+        gUnimplementedSet.clear();
+        gUnimplementedCalled.clear();
+    }
     if (directory.empty()) {
         error_ = "Diagnostics directory was empty.";
         return;
@@ -813,8 +840,13 @@ bool BootReportSession::finish(const BootReportData& report) {
     }
     const std::vector<ApiCallRecord> apiCalls = recentApiCalls(64);
     const std::vector<ApiImportCount> imports = topApiImports(50);
+    BootReportData reportWithUnimplemented = report;
+    {
+        std::lock_guard<std::mutex> lock(gUnimplementedMutex);
+        reportWithUnimplemented.unimplementedCalled = gUnimplementedCalled;
+    }
     const std::string serialized = serializeReport(
-            report, apiCalls, imports, droppedApiCallCount());
+            reportWithUnimplemented, apiCalls, imports, droppedApiCallCount());
     const bool reportWritten =
             ftruncate(reportFd_, 0) == 0 && lseek(reportFd_, 0, SEEK_SET) >= 0 &&
             writeAll(reportFd_, serialized);

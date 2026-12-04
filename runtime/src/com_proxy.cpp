@@ -155,7 +155,7 @@ std::unordered_map<uint32_t, std::vector<void*>> g_hostVtables;
 // Slots without a generated method still need a callable native entry point.
 // A host call there fails with E_NOTIMPL instead of jumping through null.
 uint64_t com_host_notimpl() {
-    logBootReport("UNIMPL com!guest object has no method for this vtable slot");
+    rottrUnimplemented("com", "guest object has no method for this vtable slot");
     return 0x80004001u;
 }
 
@@ -513,12 +513,11 @@ uint64_t rottr_com_guest_dispatch(uint32_t ifaceId, uint32_t slot,
     if (method.argCount != argCount) return 0x80070057u;  // E_INVALIDARG
     for (uint32_t i = 0; i < method.argCount; ++i) {
         if (method.argKinds[i] == COM_ARG_FLOAT) {
-            std::string message = "UNIMPL com!";
-            message += method.iface;
+            std::string message = method.iface;
             message += "::";
             message += method.name;
             message += " (float argument needs FP-register marshalling)";
-            logBootReport(message.c_str());
+            rottrUnimplemented("com", message.c_str());
             return 0x80004001u;  // E_NOTIMPL
         }
     }
@@ -526,13 +525,13 @@ uint64_t rottr_com_guest_dispatch(uint32_t ifaceId, uint32_t slot,
     rottr_cpu* cpu = activeGuestCpu();
     const X64GuestMemory* memory = activeGuestMemory();
     if (cpu == nullptr || memory == nullptr) {
-        logBootReport("UNIMPL com!host-to-guest call outside a guest call");
+        rottrUnimplemented("com", "host-to-guest call outside a guest call");
         return 0x80004005u;  // E_FAIL
     }
 
     uint64_t function = 0;
     if (!guestVtableSlot(object->guestVtable, slot, function)) {
-        logBootReport("UNIMPL com!guest object has no method for this slot");
+        rottrUnimplemented("com", "guest object has no method for this slot");
         return 0x80004001u;  // E_NOTIMPL
     }
 
@@ -548,12 +547,11 @@ uint64_t rottr_com_guest_dispatch(uint32_t ifaceId, uint32_t slot,
         // A faulting COM method fails this call only; give the caller back
         // the guest state it had before the callback.
         *cpu = outer;
-        std::string message = "UNIMPL com!";
-        message += method.iface;
+        std::string message = method.iface;
         message += "::";
         message += method.name;
         message += " (guest method did not return)";
-        logBootReport(message.c_str());
+        rottrUnimplemented("com", message.c_str());
         return 0x80004005u;  // E_FAIL
     }
 

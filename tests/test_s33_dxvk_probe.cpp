@@ -65,6 +65,8 @@ int main() {
 
     rottr::BootReportSession session(directory);
     if (!expect(session.ready(), session.error().c_str())) return 1;
+    rottr::rottrUnimplemented("test.dll", "missing_api");
+    rottr::rottrUnimplemented("test.dll", "missing_api");
     rottr::BootReportData report;
     report.stopReason = "test";
     if (!expect(session.finish(report), "write the boot report")) return 1;
@@ -97,6 +99,12 @@ int main() {
                         contains(text, "D3D11 device creation SUCCEEDED"),
                 "the probe log must keep the load and creation lines"))
         return 1;
+    if (!expect(contains(text,
+                         "\"unimplemented_called\": [\"test.dll!missing_api\"]"),
+                "the report must record each called UNIMPL function only once")) {
+        std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
+        return 1;
+    }
 
     // 3. A later failure replaces the recorded outcome instead of keeping the
     //    earlier success.
