@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="33" />
     <!-- Needed for the user-requested shared-storage /ROTTR-logs folder on Android 11+. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- S44: GameExecutionService calls startForeground(). Android 14 (target SDK 34) also
+         requires the permission that matches its foregroundServiceType. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Needed by the S27 WinHTTP/WinINet bridge (HttpURLConnection). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
