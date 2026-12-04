@@ -9,6 +9,7 @@
 #include "rottr/win32_host.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <pthread.h>
 #include <unistd.h>
 #include <cstring>
@@ -1060,6 +1061,33 @@ extern "C" uint64_t host_GetTextAlign(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_GetTextMetricsW(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_BitBlt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_StretchBlt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_CreateDCA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetTextExtentPoint32W(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t);
+extern "C" uint64_t host_SetBkMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetStretchBltMode(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t);
+extern "C" uint64_t host_SetTextColor(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_PatBlt(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_DrawTextW(uint64_t, uint64_t, uint64_t, uint64_t,
