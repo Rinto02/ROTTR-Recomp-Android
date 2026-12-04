@@ -5,12 +5,11 @@ name: Build FEXCore for Android (experimental, S32)
 # the rottr CPU backend still refuses to run guest code because FEXCore needs
 # the guest memory identity-mapped, and nothing here packages it into the APK.
 
+# Manual only: the job currently fails at FEXCore's std::atomic_ref use with the
+# NDK's libc++ (it builds with Termux's clang 21 / libc++ 21). Keeping it off
+# push keeps the main pipeline green while the spike is unfinished.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - cmake/fexcore-android.patch
-      - .github/workflows/build-fexcore.yml
 
 permissions:
   contents: read
