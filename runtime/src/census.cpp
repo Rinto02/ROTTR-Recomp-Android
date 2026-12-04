@@ -1,6 +1,7 @@
 #include "rottr/census.h"
 
 #include "rottr/pe_inspect.h"
+#include "rottr/pe_loader.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_decode.h"
 #include "rottr/x64_exec.h"
@@ -367,15 +368,34 @@ CensusResult analyzeCensus(const std::vector<CensusImage>& inputs) {
         scanDllStrings(image, dllStrings);
         for (const ImportSymbol& symbol : image.imports) {
             const std::string dll = basename(symbol.dll);
-            bool resolved = false;
-            const auto localExports = exportsByDll.find(dll);
-            if (localExports != exportsByDll.end()) {
-                resolved = localExports->second.find(lower(symbol.function)) !=
-                           localExports->second.end();
-            }
+            // Match PeModuleRegistry::resolveImportAtDepth: try the requested
+            // host module, then resolve API-set contracts to their provider,
+            // then check the provider's game-local export table.
+            bool resolved = resolveHostExport(
+                    dll, symbol.function, symbol.ordinal, symbol.byOrdinal) != 0;
             if (!resolved) {
-                resolved = resolveHostExport(symbol.dll, symbol.function, symbol.ordinal,
-                                             symbol.byOrdinal) != 0;
+                const bool isApiSet = dll.rfind("api-ms-win-", 0) == 0 ||
+                                      dll.rfind("ext-ms-win-", 0) == 0;
+                const std::string apiSetProvider =
+                        isApiSet ? resolveApiSetModuleName(dll) : dll;
+                if (!apiSetProvider.empty()) {
+                    if (isApiSet) {
+                        resolved = resolveHostExport(
+                                apiSetProvider, symbol.function, symbol.ordinal,
+                                symbol.byOrdinal) != 0;
+                    }
+                    if (!resolved) {
+                        const auto localExports =
+                                exportsByDll.find(basename(apiSetProvider));
+                        if (localExports != exportsByDll.end()) {
+                            const std::string exportName = symbol.byOrdinal
+                                    ? "#" + std::to_string(symbol.ordinal)
+                                    : lower(symbol.function);
+                            resolved = localExports->second.find(exportName) !=
+                                       localExports->second.end();
+                        }
+                    }
+                }
             }
             if (!resolved)
                 unresolved.push_back({image.input->name, symbol.dll, symbol.function});
