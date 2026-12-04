@@ -72,6 +72,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 
 ### Phase C. Threads, synchronization and processes
 - [x] **S18** Add the missing synchronization functions (code done, phone pending)
+  - `win32_sync` verifies `InitializeCriticalSectionEx` creation/flag handling and `SetCriticalSectionSpinCount` previous-value semantics.
 - [x] **S19** Add thread pools and timer queues (code done, phone pending)
 - [x] **S20** Add cross-thread context (code done, phone pending)
 - [x] **S21** Add topology and fiber functions (code done, phone pending)
