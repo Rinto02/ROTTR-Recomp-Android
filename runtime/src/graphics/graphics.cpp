@@ -132,17 +132,6 @@ extern "C" void graphics_shutdown(void) {
     g_state.perfStats = PerfStats();
 }
 
-// Render a video frame from YUV data (stub: not connected yet).
-extern "C" bool graphics_render_frame(const VideoSample& sample) {
-    (void)sample;
-    return false;
-}
-
-// Get the current back buffer texture handle (no swapchain in this module).
-extern "C" void* graphics_get_back_buffer(void) {
-    return nullptr;
-}
-
 // Get graphics adapter info.
 extern "C" void graphics_get_adapter_info(int& adapter_id, char* name, int max_name_len) {
     adapter_id = 0;

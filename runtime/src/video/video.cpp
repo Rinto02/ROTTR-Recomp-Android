@@ -8,9 +8,6 @@
 #include <algorithm>
 #include <vector>
 
-// Forward declaration for graphics subsystem
-extern "C" bool graphics_render_frame(const VideoSample& sample);
-
 // Platform-specific includes for Android
 #if defined(__ANDROID__)
 #include <android/native_window.h>
@@ -384,9 +381,8 @@ extern "C" bool video_render_frame(const VideoSample& sample) {
         }
     }
 
-    // Also forward to graphics subsystem if available
-    graphics_render_frame(sample);
-
+    // The Bink path presents through the ANativeWindow above; there is no
+    // second graphics surface to mirror the frame into.
     g_video.totalFramesRendered++;
     g_video.totalBytesProcessed += sample.dataSize;
     g_video.lastFrameTime = sample.timestamp;

@@ -179,11 +179,9 @@ extern "C" void graphics_reset_frame_stats(void);
 // S36: platform shell notification that the window changed size.
 extern "C" void graphics_on_resize(uint32_t width, uint32_t height);
 
-// Render a video frame from YUV data
-extern "C" bool graphics_render_frame(const VideoSample& sample);
-
-// Get the current back buffer texture handle
-extern "C" void* graphics_get_back_buffer(void);
+// Video frames are presented by runtime/src/video/video.cpp straight to the
+// ANativeWindow; the renderer has no video-surface entry point, so there is no
+// graphics_render_frame/graphics_get_back_buffer pair to call.
 
 // Get graphics adapter info
 extern "C" void graphics_get_adapter_info(int& adapter_id, char* name, int max_name_len);

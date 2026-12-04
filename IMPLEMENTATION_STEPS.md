@@ -426,8 +426,10 @@ The Round 3 files were compiled (not tested) and every compile error fixed, so
 
 ### Still open
 - Full CTest run and the phone-only proofs listed above; S32 needs owner
-  approval. `graphics_render_frame` (YUV software path) still returns false
-  because Bink renders through DXVK's own texture and never calls it.
+  approval. Round 5 removed the dead `graphics_render_frame` /
+  `graphics_get_back_buffer` placeholders: video presents straight to the
+  `ANativeWindow`, and Bink renders through DXVK's own texture, so the pair had
+  no caller and could only ever return false/null.
 
 ## Round 5 (4 Dec 2026): the host suite actually run
 
