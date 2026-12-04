@@ -31,6 +31,7 @@
 
 #include "rottr/guest_mem.h"
 #include "rottr/boot_report.h"
+#include "rottr/fex_probe.h"
 #include "rottr/kuser_shared.h"
 #include "rottr/census.h"
 #include "rottr/import_report.h"
@@ -534,6 +535,9 @@ std::string attempt_guest_startup(GuestImageState& state,
                 ("DXVK D3D11 device probe skipped: " + reason).c_str());
     }
     rottr::logDxvkProbeComplete();
+
+    // S32: name the active CPU backend and whether a FEXCore core is present.
+    rottr::logFexProbe();
 
     rottr::settings_load("settings.ini");
     rottr::settings_set("launch.command_line",

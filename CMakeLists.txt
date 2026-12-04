@@ -197,6 +197,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_translator.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_translator_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/arm64_block_cache.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/fex_probe.cpp
     ${ROTTR_FEX_SOURCES}
 )
 target_include_directories(rottr_core PUBLIC
@@ -217,9 +218,12 @@ option(ROTTR_X64_EXEC "Use the x64_exec executor in runX64Backend" ON)
 if(ROTTR_X64_EXEC)
     target_compile_definitions(rottr_core PUBLIC ROTTR_X64_EXEC=1)
 endif()
-# S32: optional FEXCore backend. Set ROTTR_CPU_BACKEND=fex to build the FEXCore
-# adapter next (fex_backend.cpp) and select it as the active CPU core. This is a
-# new third-party dependency: the owner accepted it; do not flip it silently.
+# S32: optional FEXCore backend. Set ROTTR_CPU_BACKEND=fex to link FEXCore and
+# build the adapter (fex_backend.cpp). This is a new third-party dependency: the
+# owner accepted it; do not flip it silently. The adapter currently refuses to
+# run (UnsupportedInstruction) because FEXCore needs the guest memory mapping
+# registered before it can execute a guest block; linking the core alone does
+# not make it a working CPU backend.
 set(ROTTR_CPU_BACKEND "" CACHE STRING "CPU backend: empty (default builtin executor) or fex")
 set(ROTTR_FEX_SOURCE_DIR "" CACHE PATH "Path to FEXCore checkout; required when ROTTR_CPU_BACKEND=fex")
 if(ROTTR_CPU_BACKEND STREQUAL "fex")
@@ -236,6 +240,9 @@ if(ROTTR_CPU_BACKEND STREQUAL "fex")
     # native aarch64 Linux toolchain (or a host where CMAKE_SYSTEM_NAME is
     # "Linux"). The FEXCore source is NOT committed to this repo; point
     # ROTTR_FEX_SOURCE_DIR at a checked-out copy.
+    message(WARNING "ROTTR_CPU_BACKEND=fex: the FEXCore adapter cannot register "
+        "guest memory yet, so runOnActiveCpuBackend reports UnsupportedInstruction "
+        "for every guest block. The spike's remaining work is that bridge.")
     add_subdirectory(${ROTTR_FEX_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fex-core)
     target_link_libraries(rottr_core PUBLIC FEXCore::FEXCore)
     target_include_directories(rottr_core PUBLIC
@@ -764,6 +771,12 @@ add_executable(test_s38_render_config tests/test_s38_render_config.cpp
 target_include_directories(test_s38_render_config PRIVATE runtime/include runtime/src)
 target_compile_options(test_s38_render_config PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s38_render_config COMMAND test_s38_render_config)
+
+# S32: CPU backend selection and the FEXCore probe.
+add_executable(test_s32_cpu_backend tests/test_s32_cpu_backend.cpp)
+target_link_libraries(test_s32_cpu_backend PRIVATE rottr_core)
+target_compile_options(test_s32_cpu_backend PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s32_cpu_backend COMMAND test_s32_cpu_backend)
 
 # S47: the documented-failure review of the audit's fake-success findings.
 add_executable(test_s47_audit_failures tests/test_s47_audit_failures.cpp)

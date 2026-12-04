@@ -95,7 +95,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
   - Device log (ROTTR_20261201_234313.log): `bink2w64.dll!0x398cf` stopped on `45 88 7b 08` (`mov byte ptr [r11+8], r15b`). Re-verified in the current code: `gprInfo` accepts GPR8 ids up to 19 (SPL/BPL/SIL/DIL and R8B-R15B) and high-byte registers keep their bits 8-15 shift; `test_x64_exec` covers the device instruction plus `mov r12b, spl`, `mov sil, 0x7f`, `mov dil, sil`, `mov spl, 0x11` and the UD2 unsupported-report, and passes in the host suite.
 - [x] **S31** Speed up the interpreter
   - Fused compare-and-branch, safe points every 64 instructions, and a validated-page cache with epoch invalidation (`test_s31_interpreter`, `test_guest_mem`). Measured 4.92M → 6.24M instructions/s (+27%) on a 3-instruction `add/cmp/jne` loop; unfused A/B is available through `ROTTR_X64_NO_FUSION`.
-- [ ] **S32** FEXCore spike (ask the owner first) — CPU backend interface added; FEXCore download/build and ≥300 MIPS measurement pending (phone)
+- [ ] **S32** FEXCore spike (owner approved 4 Dec 2026; code done, core not built)
+  - The old `fex_backend.cpp` faked a normal halt (`Halted`, 0 instructions) without registering guest memory; it now returns `UnsupportedInstruction` + `UNIMPL FEXCore: guest memory registration is not implemented`, and CMake warns when `ROTTR_CPU_BACKEND=fex` is selected. `runtime/src/fex_probe.cpp` probes for `libFEXCore.so`/`ROTTR_FEXCORE_PATH` and logs `S32: CPU backend=… external=… fexcore_library=…` in the boot report. `tools/arm64_bench` now prints real throughput: 3,000,000 instructions in 376 ms = **7.96 MIPS** on the `x64_exec` executor (this phone, Termux host). Host test: `s32_cpu_backend`. Not done: FEXCore build with its submodules, guest-memory registration and exit-reason mapping, so the ≥300 MIPS target is unmet and unticked.
 
 ### Phase F. Graphics
 - [ ] **S33** Prove DXVK loads and a device is created (code done, phone pending)
