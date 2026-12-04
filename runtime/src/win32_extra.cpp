@@ -218,20 +218,24 @@ extern "C" uint64_t host_BCryptDecrypt(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t);
 
 // ---- ncrypt ----
+// NCrypt returns SECURITY_STATUS values, where 0 is success. No storage
+// provider is implemented, so every call reports NTE_NOT_SUPPORTED instead of
+// claiming a provider or key exists.
 extern "C" uint64_t host_NCryptOpenStorageProvider(uint64_t, uint64_t, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
                                                    uint64_t, uint64_t) {
-    return 0;
+    return 0x80090029u;  // NTE_NOT_SUPPORTED
 }
-extern "C" uint64_t host_NCryptCloseStorageProvider(uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_NCryptCloseStorageProvider(uint64_t provider, uint64_t,
                                                     uint64_t, uint64_t, uint64_t,
-                                                    uint64_t, uint64_t) {
-    return 0;
+                                                    uint64_t, uint64_t,
+                                                    uint64_t) {
+    return provider == 0 ? 0x80090029u : 0;  // NTE_NOT_SUPPORTED / success
 }
 extern "C" uint64_t host_NCryptCreatePersistedKey(uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
-    return 0;
+    return 0x80090029u;  // NTE_NOT_SUPPORTED
 }
 
 // ---- crypt32 / wintrust / cryptnet ----
@@ -245,6 +249,7 @@ extern "C" uint64_t host_CryptUnprotectData(uint64_t, uint64_t, uint64_t, uint64
 }
 extern "C" uint64_t host_CertOpenStore(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_CertCloseStore(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -279,13 +284,16 @@ extern "C" uint64_t host_CertEnumCertificatesInStore(uint64_t hCertStore,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t, uint64_t) {
     (void)hCertStore; (void)pPrevCertContext;
+    host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NO_MORE_FILES
     return 0;  // No more certificates
 }
 extern "C" uint64_t host_CertOpenSystemStoreW(uint64_t hProv, uint64_t szSubsystemProtocol,
                                               uint64_t, uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
     (void)hProv; (void)szSubsystemProtocol;
-    return 1;  // Fake store handle
+    // No system certificate store is available on Android.
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    return 0;
 }
 extern "C" uint64_t host_CertFreeCertificateContext(uint64_t pCertContext,
                                                     uint64_t, uint64_t, uint64_t,
@@ -457,7 +465,9 @@ extern "C" uint64_t host_RegisterEventSourceW(uint64_t lpUNCServerName, uint64_t
                                               uint64_t, uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
     (void)lpUNCServerName; (void)lpSourceName;
-    return 1;  // Fake event source handle
+    // Android has no Windows event log.
+    host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ACCESS_DENIED
+    return 0;
 }
 extern "C" uint64_t host_ReportEventW(uint64_t hEventLog, uint64_t wType, uint64_t wCategory,
                                       uint64_t dwEventID, uint64_t lpUserSid, uint64_t wNumStrings,
@@ -465,12 +475,14 @@ extern "C" uint64_t host_ReportEventW(uint64_t hEventLog, uint64_t wType, uint64
                                       uint64_t, uint64_t, uint64_t) {
     (void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID; (void)lpUserSid;
     (void)wNumStrings; (void)dwDataSize; (void)lpStrings; (void)lpRawData;
-    return 1;
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 extern "C" uint64_t host_DeregisterEventSource(uint64_t hEventLog, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)hEventLog;
-    return 1;
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 
 extern "C" uint64_t host_GetTokenInformation(uint64_t TokenHandle, uint64_t TokenInformationClass,
@@ -487,6 +499,7 @@ extern "C" uint64_t host_LookupAccountSidA(uint64_t lpSystemName, uint64_t lpSid
                                            uint64_t peUse, uint64_t) {
     (void)lpSystemName; (void)lpSid; (void)lpName; (void)cchName;
     (void)lpReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
+    host_SetLastError(1332, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NONE_MAPPED
     return 0;  // FALSE
 }
 extern "C" uint64_t host_LookupAccountSidW(uint64_t lpSystemName, uint64_t lpSid,
@@ -495,13 +508,16 @@ extern "C" uint64_t host_LookupAccountSidW(uint64_t lpSystemName, uint64_t lpSid
                                            uint64_t peUse, uint64_t) {
     (void)lpSystemName; (void)lpSid; (void)lpName; (void)cchName;
     (void)lpReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
+    host_SetLastError(1332, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NONE_MAPPED
     return 0;  // FALSE
 }
 extern "C" uint64_t host_RegisterEventSourceA(uint64_t lpUNCServerName, uint64_t lpSourceName,
                                              uint64_t, uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t) {
     (void)lpUNCServerName; (void)lpSourceName;
-    return 1;  // Fake event source handle
+    // Android has no Windows event log.
+    host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);  // ERROR_ACCESS_DENIED
+    return 0;
 }
 extern "C" uint64_t host_ReportEventA(uint64_t hEventLog, uint64_t wType, uint64_t wCategory,
                                       uint64_t dwEventID, uint64_t lpUserSid, uint64_t wNumStrings,
@@ -509,7 +525,8 @@ extern "C" uint64_t host_ReportEventA(uint64_t hEventLog, uint64_t wType, uint64
                                       uint64_t, uint64_t, uint64_t) {
     (void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID; (void)lpUserSid;
     (void)wNumStrings; (void)dwDataSize; (void)lpStrings; (void)lpRawData;
-    return 1;
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    return 0;
 }
 extern "C" uint64_t host_CryptEnumProvidersW(uint64_t dwIndex, uint64_t pdwReserved,
                                              uint64_t dwFlags, uint64_t pdwProvType,
@@ -1173,7 +1190,12 @@ extern "C" uint64_t host_timeSetEvent(uint64_t uDelay, uint64_t uResolution,
                                       uint64_t fuEvent, uint64_t, uint64_t,
                                       uint64_t) {
     (void)uDelay; (void)uResolution; (void)lpTimeProc; (void)dwUser; (void)fuEvent;
-    return 1;  // Return a timer ID
+    // A real WINMM timer would have to invoke the guest callback from a host
+    // thread, which the single-threaded executor cannot safely do yet. Report
+    // the documented failure (0 = no timer) instead of a timer id that never
+    // fires.
+    rottr::rottrUnimplemented("winmm.dll", "timeSetEvent");
+    return 0;
 }
 extern "C" uint64_t host_timeKillEvent(uint64_t uTimerID, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
