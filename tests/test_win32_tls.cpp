@@ -238,7 +238,9 @@ int main() {
                 "dynamic TLS exports must be registered"))
         return 1;
     rottr_cpu dynamicTlsCpu{};
-    rottr_cpu_reset(&dynamicTlsCpu, 0, base + 0x100000);
+    // callHostProc reads Win64 stack arguments at RSP+0x28; keep that range
+    // inside the committed page rather than at the PROT_NONE page boundary.
+    rottr_cpu_reset(&dynamicTlsCpu, 0, base + 0x100000 - 0x100);
     dynamicTlsCpu.gsBase = reinterpret_cast<uintptr_t>(dynamicTeb);
     std::vector<uint64_t> dynamicTlsIndices;
     dynamicTlsIndices.reserve(65);
