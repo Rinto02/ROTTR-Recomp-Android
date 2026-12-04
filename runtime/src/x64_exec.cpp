@@ -7222,7 +7222,7 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
 
     static const std::unordered_set<std::string> supported = {
         "adc", "add", "and", "andps", "bsr", "call", "cdq", "cdqe", "clc",
-        "cld", "cli", "cmc", "cmp",
+        "cld", "cli", "cmc", "cmp", "cwde",
         "cmpxchg", "cmpxchg16b", "cqo", "dec", "div", "idiv", "imul", "inc",
         "ja", "jae", "jb", "jbe", "jc", "je", "jg", "jge", "jl", "jle",
         "jmp", "jna", "jnae", "jnb", "jnbe", "jnc", "jne", "jng", "jnge",
