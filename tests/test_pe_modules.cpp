@@ -22,6 +22,39 @@ namespace {
 
 using namespace pe_fixture;
 
+namespace rottr {
+extern "C" uint64_t host_K32EnumProcessModules(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_K32GetModuleBaseNameA(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_K32GetModuleFileNameExA(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_K32GetModuleInformation(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_K32GetProcessMemoryInfo(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateToolhelp32Snapshot(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_Process32FirstW(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_Process32NextW(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CloseHandle(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetLastError(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+}  // namespace rottr
+
 // .text at RVA 0x1000/rawOffset 0x200, .idata at RVA 0x2000/rawOffset 0x400
 // File offset for .idata RVA r: 0x400 + (r - 0x2000)
 
@@ -417,6 +450,134 @@ int main() {
         return 1;
 
     rottr::setGuestModuleRegistry(&registry);
+    {
+        std::array<uint64_t, 1> partialModuleBases{};
+        uint32_t neededBytes = 0;
+        if (!expect(rottr::host_K32EnumProcessModules(
+                            static_cast<uint64_t>(-1),
+                            reinterpret_cast<uint64_t>(
+                                    partialModuleBases.data()),
+                            sizeof(partialModuleBases),
+                            reinterpret_cast<uint64_t>(&neededBytes),
+                            0, 0, 0, 0) == 0,
+                    "module enumeration rejects an undersized buffer") ||
+            !expect(neededBytes >= 3 * sizeof(uint64_t),
+                    "undersized enumeration still reports the required size") ||
+            !expect(rottr::host_GetLastError(
+                            0, 0, 0, 0, 0, 0, 0, 0) == 122,
+                    "undersized enumeration reports insufficient buffer"))
+            return 1;
+
+        std::array<uint64_t, 16> moduleBases{};
+        neededBytes = 0;
+        if (!expect(rottr::host_K32EnumProcessModules(
+                            static_cast<uint64_t>(-1),
+                            reinterpret_cast<uint64_t>(moduleBases.data()),
+                            sizeof(moduleBases),
+                            reinterpret_cast<uint64_t>(&neededBytes),
+                            0, 0, 0, 0) == 1,
+                    "enumerate the loaded process modules") ||
+            !expect(neededBytes >= 3 * sizeof(uint64_t),
+                    "module enumeration reports all loaded modules") ||
+            !expect(moduleBases[0] == registry.mainModule()->base(),
+                    "module enumeration places the main image first"))
+            return 1;
+
+        char moduleName[32]{};
+        if (!expect(rottr::host_K32GetModuleBaseNameA(
+                            static_cast<uint64_t>(-1), base->base(),
+                            reinterpret_cast<uint64_t>(moduleName),
+                            sizeof(moduleName), 0, 0, 0, 0) == 8,
+                    "get a module base name") ||
+            !expect(std::strcmp(moduleName, "base.dll") == 0,
+                    "module base name is exact"))
+            return 1;
+
+        char modulePath[32]{};
+        if (!expect(rottr::host_K32GetModuleFileNameExA(
+                            static_cast<uint64_t>(-1), base->base(),
+                            reinterpret_cast<uint64_t>(modulePath),
+                            sizeof(modulePath), 0, 0, 0, 0) == 8,
+                    "get a module path") ||
+            !expect(std::strcmp(modulePath, "base.dll") == 0,
+                    "module path matches the loaded module name"))
+            return 1;
+
+        std::array<uint8_t, 24> moduleInfo{};
+        uint64_t reportedBase = 0;
+        uint32_t reportedSize = 0;
+        if (!expect(rottr::host_K32GetModuleInformation(
+                            static_cast<uint64_t>(-1), base->base(),
+                            reinterpret_cast<uint64_t>(moduleInfo.data()),
+                            moduleInfo.size(), 0, 0, 0, 0) == 1,
+                    "query module information"))
+            return 1;
+        std::memcpy(&reportedBase, moduleInfo.data(), sizeof(reportedBase));
+        std::memcpy(&reportedSize, moduleInfo.data() + 8,
+                    sizeof(reportedSize));
+        if (!expect(reportedBase == base->base() &&
+                            reportedSize == base->imageSize(),
+                    "module information includes the mapped base and image size"))
+            return 1;
+
+        alignas(8) std::array<uint8_t, 80> processMemory{};
+        const uint32_t processMemorySize =
+                static_cast<uint32_t>(processMemory.size());
+        std::memcpy(processMemory.data(), &processMemorySize,
+                    sizeof(processMemorySize));
+        if (!expect(rottr::host_K32GetProcessMemoryInfo(
+                            static_cast<uint64_t>(-1),
+                            reinterpret_cast<uint64_t>(processMemory.data()),
+                            processMemory.size(), 0, 0, 0, 0, 0) == 1,
+                    "query current-process memory counters"))
+            return 1;
+        uint64_t workingSet = 0;
+        uint64_t privateUsage = 0;
+        std::memcpy(&workingSet, processMemory.data() + 16,
+                    sizeof(workingSet));
+        std::memcpy(&privateUsage, processMemory.data() + 72,
+                    sizeof(privateUsage));
+        if (!expect(workingSet != 0 && privateUsage != 0,
+                    "memory counters report resident and private usage"))
+            return 1;
+
+        const uint64_t snapshot = rottr::host_CreateToolhelp32Snapshot(
+                0x2, 0, 0, 0, 0, 0, 0, 0);
+        if (!expect(snapshot != static_cast<uint64_t>(-1),
+                    "create a process snapshot"))
+            return 1;
+        alignas(8) std::array<uint8_t, 568> processEntry{};
+        const uint32_t processEntrySize =
+                static_cast<uint32_t>(processEntry.size());
+        std::memcpy(processEntry.data(), &processEntrySize,
+                    sizeof(processEntrySize));
+        if (!expect(rottr::host_Process32FirstW(
+                            snapshot,
+                            reinterpret_cast<uint64_t>(processEntry.data()),
+                            0, 0, 0, 0, 0, 0) == 1,
+                    "read the first process snapshot entry"))
+            return 1;
+        uint32_t processId = 0;
+        std::memcpy(&processId, processEntry.data() + 8,
+                    sizeof(processId));
+        const auto* processName = reinterpret_cast<const char16_t*>(
+                processEntry.data() + 44);
+        if (!expect(processId != 0 &&
+                            std::u16string(processName) == u"main.exe",
+                    "process entry has the current PID and image name") ||
+            !expect(rottr::host_Process32NextW(
+                            snapshot,
+                            reinterpret_cast<uint64_t>(processEntry.data()),
+                            0, 0, 0, 0, 0, 0) == 0,
+                    "process enumeration ends after the current process") ||
+            !expect(rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 18,
+                    "process enumeration reports no more files") ||
+            !expect(rottr::host_CloseHandle(
+                            snapshot, 0, 0, 0, 0, 0, 0, 0) == 1,
+                    "close the process snapshot"))
+            return 1;
+    }
+
     rottr_cpu apiCpu{};
     apiCpu.gpr[1] = narrowName;
     apiCpu.gpr[4] = apiStack;

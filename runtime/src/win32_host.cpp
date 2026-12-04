@@ -227,6 +227,14 @@ struct HandleEntry {
 std::map<uint64_t, HandleEntry> g_handles;
 std::mutex g_handlesMutex;
 uint64_t g_nextHandle = 0x1000;
+struct ToolhelpSnapshot {
+    bool includeProcess = false;
+    bool processReturned = false;
+    uint32_t processId = 0;
+    std::string processImage;
+};
+std::map<uint64_t, ToolhelpSnapshot> g_toolhelpSnapshots;
+std::mutex g_toolhelpSnapshotsMutex;
 // ---- K3.2: I/O completion ports and overlapped I/O ----
 struct IoCompletionPacket {
     uint64_t overlapped = 0;   // guest OVERLAPPED*
@@ -3494,6 +3502,9 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
         // Waitable timer: dropping the last reference joins its worker.
         std::lock_guard<std::mutex> lock(g_timersMutex);
         g_timers.erase(handle);
+    } else if (type == 10) {
+        std::lock_guard<std::mutex> lock(g_toolhelpSnapshotsMutex);
+        g_toolhelpSnapshots.erase(handle);
     }
     // Closing a Windows thread handle does not terminate the thread.
     // Keep its pthread joinable and tracked until it is waited or the process exits.
@@ -10965,8 +10976,128 @@ extern "C" uint64_t host_CreateTimerQueue(uint64_t, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_CreateTimerQueueTimer(uint64_t phNew, uint64_t queue, uint64_t cb, uint64_t param, uint64_t due, uint64_t period, uint64_t flags, uint64_t) {
     return poolCreateTimerQueueTimer(phNew, queue, cb, param, due, period, flags);
 }
-extern "C" uint64_t host_CreateToolhelp32Snapshot(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CreateToolhelp32Snapshot"); return 0;
+namespace {
+bool validCurrentProcessHandle(uint64_t processHandle) {
+    if (processHandle == static_cast<uint64_t>(-1)) return true;
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    const auto it = g_handles.find(processHandle);
+    return it != g_handles.end() && it->second.type == 9 &&
+           it->second.processId == static_cast<uint32_t>(::getpid());
+}
+
+bool writeModuleList(uint64_t output, uint64_t capacity,
+                     uint64_t neededAddress,
+                     const std::vector<PeImage*>& modules) {
+    const uint64_t required = static_cast<uint64_t>(modules.size()) *
+                              sizeof(uint64_t);
+    uint8_t* neededOutput = nullptr;
+    if (neededAddress == 0 ||
+        !callbackMemoryRange(neededAddress, sizeof(uint32_t), true,
+                             neededOutput))
+        return false;
+    if (capacity != 0 && output == 0) return false;
+    const uint64_t copiedBytes = std::min(capacity, required);
+    uint8_t* destination = nullptr;
+    if (copiedBytes != 0 &&
+        !callbackMemoryRange(output, static_cast<size_t>(copiedBytes), true,
+                             destination))
+        return false;
+    const size_t copiedCount = std::min(
+            modules.size(), static_cast<size_t>(copiedBytes / sizeof(uint64_t)));
+    for (size_t i = 0; i < copiedCount; ++i) {
+        const uint64_t base = modules[i]->base();
+        std::memcpy(destination + i * sizeof(base), &base, sizeof(base));
+    }
+    const uint32_t required32 = required > UINT32_MAX
+            ? UINT32_MAX : static_cast<uint32_t>(required);
+    std::memcpy(neededOutput, &required32, sizeof(required32));
+    return true;
+}
+
+std::string moduleNameByBase(PeModuleRegistry& registry, uint64_t base) {
+    PeImage* image = base == 0 ? registry.mainModule()
+                               : registry.findModuleByBase(base);
+    return image == nullptr ? std::string() : registry.moduleName(image);
+}
+
+bool copyModuleAnsiName(const std::string& value, uint64_t output,
+                        uint64_t capacity, uint64_t& copied) {
+    if (output == 0 || capacity == 0) return false;
+    std::vector<uint8_t> bytes(value.begin(), value.end());
+    const size_t count = std::min(bytes.size(),
+                                  static_cast<size_t>(capacity - 1));
+    std::vector<char> terminated(count + 1U, '\0');
+    if (count != 0)
+        std::memcpy(terminated.data(), bytes.data(), count);
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(output, terminated.size(), true, destination))
+        return false;
+    std::memcpy(destination, terminated.data(), terminated.size());
+    copied = count;
+    return true;
+}
+
+bool processEntryData(uint8_t* destination, uint32_t processId,
+                      const std::string& imageName) {
+    uint32_t suppliedSize = 0;
+    std::memcpy(&suppliedSize, destination, sizeof(suppliedSize));
+    constexpr uint32_t kProcessEntry32WSize = 568;
+    if (suppliedSize != kProcessEntry32WSize) return false;
+    std::memset(destination, 0, kProcessEntry32WSize);
+    std::memcpy(destination, &suppliedSize, sizeof(suppliedSize));
+    std::memcpy(destination + 8, &processId, sizeof(processId));
+    const uint32_t threads = 1;
+    std::memcpy(destination + 28, &threads, sizeof(threads));
+    const uint32_t parent = static_cast<uint32_t>(::getppid());
+    std::memcpy(destination + 32, &parent, sizeof(parent));
+    const std::vector<uint16_t> wideName = pathToUtf16(imageName);
+    if (wideName.size() >= 260) return false;
+    if (!wideName.empty())
+        std::memcpy(destination + 44, wideName.data(),
+                    wideName.size() * sizeof(uint16_t));
+    return true;
+}
+}  // namespace
+
+extern "C" uint64_t host_CreateToolhelp32Snapshot(
+        uint64_t flags, uint64_t processId, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kSnapshotProcess = 0x2;
+    constexpr uint64_t kSnapshotModule = 0x8;
+    constexpr uint64_t kSnapshotModule32 = 0x10;
+    constexpr uint64_t kSupported = kSnapshotProcess | kSnapshotModule |
+                                    kSnapshotModule32;
+    if ((flags & ~kSupported) != 0 || (flags & kSupported) == 0 ||
+        (processId != 0 &&
+         processId != static_cast<uint64_t>(::getpid()))) {
+        host_SetLastError(processId != 0 &&
+                                  processId != static_cast<uint64_t>(::getpid())
+                          ? 87 : 50,
+                          0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if ((flags & (kSnapshotModule | kSnapshotModule32)) != 0 &&
+        registry == nullptr) {
+        host_SetLastError(299, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    ToolhelpSnapshot snapshot;
+    snapshot.includeProcess = (flags & kSnapshotProcess) != 0;
+    snapshot.processId = static_cast<uint32_t>(::getpid());
+    if (registry != nullptr && registry->mainModule() != nullptr)
+        snapshot.processImage = registry->moduleName(registry->mainModule());
+    if (snapshot.processImage.empty()) snapshot.processImage = "rottr.exe";
+    const size_t imageSeparator = snapshot.processImage.find_last_of("/\\");
+    if (imageSeparator != std::string::npos)
+        snapshot.processImage.erase(0, imageSeparator + 1U);
+    const uint64_t handle = allocHandle(10);
+    {
+        std::lock_guard<std::mutex> lock(g_toolhelpSnapshotsMutex);
+        g_toolhelpSnapshots.emplace(handle, std::move(snapshot));
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return handle;
 }
 // Shared by CreateWaitableTimerA/W and CreateWaitableTimerExW. A named timer
 // that already exists yields another handle to the same object.
@@ -11876,20 +12007,196 @@ extern "C" uint64_t host_InitializeCriticalSectionEx(
         uint64_t, uint64_t, uint64_t) {
     return initializeCriticalSection(csPtr, spinCount, flags);
 }
-extern "C" uint64_t host_K32EnumProcessModules(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "K32EnumProcessModules"); return 0;
+extern "C" uint64_t host_K32EnumProcessModules(
+        uint64_t processHandle, uint64_t moduleArray, uint64_t arraySize,
+        uint64_t neededAddress, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!validCurrentProcessHandle(processHandle)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) {
+        host_SetLastError(299, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const std::vector<PeImage*> modules = registry->loadedModules();
+    if (!writeModuleList(moduleArray, arraySize, neededAddress, modules)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t requiredBytes = static_cast<uint64_t>(modules.size()) *
+                                   sizeof(uint64_t);
+    if (arraySize < requiredBytes) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
-extern "C" uint64_t host_K32GetModuleBaseNameA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "K32GetModuleBaseNameA"); return 0;
+
+extern "C" uint64_t host_K32GetModuleBaseNameA(
+        uint64_t processHandle, uint64_t moduleBase, uint64_t output,
+        uint64_t capacity, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!validCurrentProcessHandle(processHandle)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) {
+        host_SetLastError(299, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string name = moduleNameByBase(*registry, moduleBase);
+    if (name.empty()) {
+        host_SetLastError(126, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t separator = name.find_last_of("/\\");
+    if (separator != std::string::npos) name.erase(0, separator + 1U);
+    uint64_t copied = 0;
+    if (!copyModuleAnsiName(name, output, capacity, copied)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return copied;
 }
-extern "C" uint64_t host_K32GetModuleFileNameExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "K32GetModuleFileNameExA"); return 0;
+
+extern "C" uint64_t host_K32GetModuleFileNameExA(
+        uint64_t processHandle, uint64_t moduleBase, uint64_t output,
+        uint64_t capacity, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!validCurrentProcessHandle(processHandle)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) {
+        host_SetLastError(299, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const std::string name = moduleNameByBase(*registry, moduleBase);
+    if (name.empty()) {
+        host_SetLastError(126, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t copied = 0;
+    if (!copyModuleAnsiName(name, output, capacity, copied)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return copied;
 }
-extern "C" uint64_t host_K32GetModuleInformation(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "K32GetModuleInformation"); return 0;
+
+extern "C" uint64_t host_K32GetModuleInformation(
+        uint64_t processHandle, uint64_t moduleBase, uint64_t output,
+        uint64_t outputSize, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!validCurrentProcessHandle(processHandle)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    PeImage* image = registry == nullptr
+            ? nullptr
+            : (moduleBase == 0 ? registry->mainModule()
+                               : registry->findModuleByBase(moduleBase));
+    if (image == nullptr) {
+        host_SetLastError(registry == nullptr ? 299 : 126,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    constexpr size_t kModuleInfoSize = 24;
+    uint8_t* destination = nullptr;
+    if (outputSize < kModuleInfoSize || output == 0 ||
+        !callbackMemoryRange(output, kModuleInfoSize, true, destination)) {
+        host_SetLastError(outputSize < kModuleInfoSize ? 122 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memset(destination, 0, kModuleInfoSize);
+    const uint64_t base = image->base();
+    const uint32_t size = image->imageSize();
+    const uint64_t entryPoint = image->entryPoint();
+    std::memcpy(destination, &base, sizeof(base));
+    std::memcpy(destination + 8, &size, sizeof(size));
+    std::memcpy(destination + 16, &entryPoint, sizeof(entryPoint));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
-extern "C" uint64_t host_K32GetProcessMemoryInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "K32GetProcessMemoryInfo"); return 0;
+
+extern "C" uint64_t host_K32GetProcessMemoryInfo(
+        uint64_t processHandle, uint64_t output, uint64_t outputSize,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!validCurrentProcessHandle(processHandle)) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    constexpr size_t kBaseCountersSize = 72;
+    if (output == 0 || outputSize < kBaseCountersSize) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(output, sizeof(uint32_t), true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint32_t suppliedSize = 0;
+    std::memcpy(&suppliedSize, destination, sizeof(suppliedSize));
+    if (suppliedSize < kBaseCountersSize ||
+        suppliedSize > outputSize) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!callbackMemoryRange(output, suppliedSize, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t vmPeak = 0, vmSize = 0, vmHwm = 0, vmRss = 0;
+    uint64_t vmData = 0, vmStack = 0, vmSwap = 0;
+    FILE* status = std::fopen("/proc/self/status", "r");
+    if (status == nullptr) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    char line[256];
+    while (std::fgets(line, sizeof(line), status) != nullptr) {
+        unsigned long long value = 0;
+        if (std::sscanf(line, "VmPeak: %llu kB", &value) == 1) vmPeak = value * 1024U;
+        else if (std::sscanf(line, "VmSize: %llu kB", &value) == 1) vmSize = value * 1024U;
+        else if (std::sscanf(line, "VmHWM: %llu kB", &value) == 1) vmHwm = value * 1024U;
+        else if (std::sscanf(line, "VmRSS: %llu kB", &value) == 1) vmRss = value * 1024U;
+        else if (std::sscanf(line, "VmData: %llu kB", &value) == 1) vmData = value * 1024U;
+        else if (std::sscanf(line, "VmStk: %llu kB", &value) == 1) vmStack = value * 1024U;
+        else if (std::sscanf(line, "VmSwap: %llu kB", &value) == 1) vmSwap = value * 1024U;
+    }
+    std::fclose(status);
+    if (vmSize == 0 || vmRss == 0) {
+        host_SetLastError(1, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct rusage usage {};
+    if (::getrusage(RUSAGE_SELF, &usage) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t counters[kBaseCountersSize] = {};
+    std::memcpy(counters, &suppliedSize, sizeof(suppliedSize));
+    const uint64_t pageFaults = static_cast<uint64_t>(usage.ru_minflt) +
+                                static_cast<uint64_t>(usage.ru_majflt);
+    const uint32_t pageFaults32 = static_cast<uint32_t>(
+            std::min<uint64_t>(pageFaults, UINT32_MAX));
+    std::memcpy(counters + 4, &pageFaults32, sizeof(pageFaults32));
+    const uint64_t values[8] = {
+            vmHwm, vmRss, 0, 0, 0, 0, vmData + vmStack + vmSwap, vmPeak};
+    std::memcpy(counters + 8, values, sizeof(values));
+    std::memcpy(destination, counters, sizeof(counters));
+    if (suppliedSize >= 80 && outputSize >= 80) {
+        const uint64_t privateUsage = vmData + vmStack + vmSwap;
+        std::memcpy(destination + 72, &privateUsage, sizeof(privateUsage));
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_LCMapStringEx(
         uint64_t, uint64_t mapFlags, uint64_t source, uint64_t sourceCount,
@@ -11914,11 +12221,57 @@ extern "C" uint64_t host_OpenEventW(uint64_t desiredAccess,
     (void)inheritHandle;
     return openEventHandle(objectNameKey(readWideObjectName(name)));
 }
-extern "C" uint64_t host_Process32FirstW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "Process32FirstW"); return 0;
+extern "C" uint64_t host_Process32FirstW(uint64_t snapshotHandle,
+                                           uint64_t entryAddress,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t) {
+    uint8_t* destination = nullptr;
+    if (entryAddress == 0 ||
+        !callbackMemoryRange(entryAddress, 568, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_toolhelpSnapshotsMutex);
+    auto it = g_toolhelpSnapshots.find(snapshotHandle);
+    if (it == g_toolhelpSnapshots.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!it->second.includeProcess || it->second.processReturned) {
+        host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!processEntryData(destination, it->second.processId,
+                          it->second.processImage)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    it->second.processReturned = true;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
-extern "C" uint64_t host_Process32NextW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "Process32NextW"); return 0;
+extern "C" uint64_t host_Process32NextW(uint64_t snapshotHandle,
+                                          uint64_t entryAddress,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t) {
+    uint8_t* destination = nullptr;
+    if (entryAddress == 0 ||
+        !callbackMemoryRange(entryAddress, 568, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_toolhelpSnapshotsMutex);
+    auto it = g_toolhelpSnapshots.find(snapshotHandle);
+    if (it == g_toolhelpSnapshots.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!it->second.includeProcess || !it->second.processReturned) {
+        host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "ReadConsoleInputA"); return 0;
