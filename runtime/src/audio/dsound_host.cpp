@@ -360,7 +360,10 @@ uint64_t buf_Initialize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kE_NOTIMPL;  // buffers are created by CreateSoundBuffer
+    // Secondary buffers are fully created by CreateSoundBuffer; re-initialising
+    // one is not a supported operation.
+    rottrUnimplemented("dsound.dll", "IDirectSoundBuffer::Initialize");
+    return kE_NOTIMPL;
 }
 uint64_t buf_Lock(uint64_t self, uint64_t offset, uint64_t bytes,
                   uint64_t out1, uint64_t bytes1Out, uint64_t out2,

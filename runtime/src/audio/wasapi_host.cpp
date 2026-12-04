@@ -150,6 +150,9 @@ extern "C" uint64_t enum_GetDefaultAudioEndpoint(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t enum_EnumAudioEndpoints(uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t) {
+    // Enumerating every endpoint is not implemented; the default endpoint is
+    // what the game uses and it is provided by GetDefaultAudioEndpoint.
+    rottrUnimplemented("mmdevapi.dll", "IMMDeviceEnumerator::EnumAudioEndpoints");
     return kE_NOTIMPL;
 }
 

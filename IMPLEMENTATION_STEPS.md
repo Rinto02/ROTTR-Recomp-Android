@@ -294,3 +294,67 @@ Counts: ws2_32 34 (mostly ordinals), kernel32 26, wldap32 16, gdi32 12, hid 10, 
 
 ### R6. Do not tick (phone proof only)
 S33, S36, S37 (BC is supported natively: `textureCompressionBC=1`, so the fallback decoder is not needed on this phone; record that), S38, S39, S40, S41, S43, S48. Mark "(code done, phone pending)".
+
+---
+
+## Round 3 (4 Dec 2026): code written, compile/test deferred by the owner
+
+The owner asked for code to be written and committed first; the host build and
+CTest were not run for this round. Everything below is **written only** until
+the next `cmake`/`ctest` run proves it.
+
+### New real subsystems
+- `runtime/src/gdi_host.cpp` + gdi32 module: real DCs, DIB sections, compatible
+  bitmaps, fonts, pens, brushes, `BitBlt`/`StretchBlt`/`PatBlt` with the
+  documented ROPs, `GetObjectW`, `GetTextExtentPoint32W`, `GetTextMetricsW`,
+  text/bk colour and mode state, `DrawTextW` (`DT_CALCRECT` uses real metrics).
+  Registered once from `win32_user.cpp`; the duplicate gdi32 module in
+  `win32_extra.cpp` was removed.
+- `runtime/src/crypto.cpp` + `runtime/include/rottr/crypto.h`: MD5, SHA-1,
+  SHA-256 and AES-128/192/256 (`crypto.cpp`), plus `/dev/urandom` entropy.
+- `runtime/src/bcrypt_host.cpp`: real BCrypt providers, streaming hashes,
+  symmetric keys, AES ECB/CBC encrypt/decrypt (9th/10th arguments read from the
+  guest stack), `BCryptGenRandom`, `BCryptSetProperty`/`GetProperty`,
+  `BCryptDestroyKey`, `BCryptHash`. Unsupported algorithms/keys return
+  `STATUS_NOT_SUPPORTED` instead of success.
+
+### Documented failures instead of zeroed success
+- kernel32: `AllocConsole` (ERROR_ACCESS_DENIED), console reads/buffer/title
+  (ERROR_INVALID_HANDLE), named pipes (ERROR_NOT_SUPPORTED),
+  `CreateSymbolicLinkW` (ERROR_PRIVILEGE_NOT_HELD); `AreFileApisANSI` returns
+  TRUE, `FreeConsole` TRUE, `FreeLibraryWhenCallbackReturns` is a real no-op,
+  `GetPhysicallyInstalledSystemMemory` reports `/proc/meminfo`.
+- dbghelp (ERROR_MOD_NOT_FOUND, real `SymSetOptions`/`SymGetOptions`),
+  hid (ERROR_NOT_SUPPORTED, `HidP_*` return `HIDP_STATUS_NULL`),
+  msacm32 (ACMERR_NOTPOSSIBLE / MMSYSERR_INVALHANDLE),
+  secur32 (SEC_E_NO_CREDENTIALS / SEC_E_INVALID_HANDLE),
+  setupapi (ERROR_NO_MORE_ITEMS), shlwapi/shell32 failures,
+  wldap32 ordinals (LDAP_SERVER_DOWN), waveIn/mixer (MMSYSERR_NODRIVER).
+- XAudio2 effect/filter methods return `XAUDIO2_E_INVALID_CALL` and log
+  `UNIMPL`; WASAPI `EnumAudioEndpoints` and DirectSound
+  `IDirectSoundBuffer::Initialize` log `UNIMPL` before `E_NOTIMPL`.
+
+### Real implementations added
+- `CommandLineToArgvW` (quoting rules, guest pointer array),
+  `SHCreateDirectoryExW` (recursive through the translated CreateDirectory),
+  `SHCreateDirectoryExW` helpers, BSTR (`SysAllocString`/`SysStringLen`/
+  `SysFreeString` with the 4-byte length prefix), `VariantInit`/`VariantClear`,
+  `PropVariantClear`, `CoCreateGuid` (real UUIDv4), `IdnToAscii` (ASCII
+  passthrough, refuses non-ASCII instead of dropping characters),
+  `wsprintfA`/`wsprintfW` (`%s %d %u %x %X %c %p` over guest varargs),
+  `WSASend`/`WSARecv`/`WSAPoll`/`TransmitFile` and `TransmitFile`'s chunked
+  file-to-socket copy. ws2_32 ordinals report `WSAEOPNOTSUPP`.
+
+### Audit result after this round
+`python3 tools/check_stubs.py`: 123 findings, of which **5** are `UNIMPL`
+bodies (`DebugBreak`, `GetProcAddress` unsupported-flags path,
+`GetQueuedCompletionStatusEx` alertable path, `LoadLibraryExW` unsupported
+flags, `ReadConsoleW`) — each is a conditional, documented-failure path, not a
+bare stub. The remaining `return 0`-only bodies still need the reachability
+review in S47.
+
+### Still open after this round
+- Host build/CTest for every file above (the owner deferred testing).
+- S12 phone restart proof, S27 real HTTPS on the phone, S33/S36/S37/S38/S39 to
+  S41/S43/S48 phone proof, S32 owner approval, R2.2 present-a-frame probe,
+  R3.3 Bink frame upload, R5.4 final reachability audit.

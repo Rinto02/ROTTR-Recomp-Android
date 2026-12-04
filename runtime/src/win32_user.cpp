@@ -335,13 +335,149 @@ extern "C" uint64_t host_LoadImageA(uint64_t, uint64_t, uint64_t, uint64_t, uint
                                     uint64_t, uint64_t, uint64_t) {
     return allocGdi();
 }
-extern "C" uint64_t host_wsprintfW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t) {
-    return 0;
+namespace {
+bool gReadU8(uint64_t address, uint8_t* value) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory != nullptr && memory->data != nullptr) {
+        if (address < memory->base) return false;
+        const size_t offset = static_cast<size_t>(address - memory->base);
+        if (offset >= memory->size) return false;
+        *value = memory->data[offset];
+        return true;
+    }
+    rottr_guest_mem* fallback = rottr_guest_default_mem();
+    return fallback != nullptr &&
+           rottr_guest_read(fallback, static_cast<uintptr_t>(address), value, 1) == 0;
 }
-extern "C" uint64_t host_wsprintfA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t) {
-    return 0;
+
+bool gReadU16(uint64_t address, uint16_t* value) {
+    return gReadU8(address, reinterpret_cast<uint8_t*>(value)) &&
+           gReadU8(address + 1, reinterpret_cast<uint8_t*>(value) + 1);
+}
+
+// Formatting shared by wsprintfA/W. Variadic arguments live on the guest
+// stack after the second (format) argument, exactly like the Windows ABI.
+uint64_t guestStackWord(size_t index) {
+    const rottr_cpu* cpu = rottr::activeGuestCpu();
+    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
+    if (cpu == nullptr || memory == nullptr || memory->data == nullptr) return 0;
+    const uint64_t rsp = cpu->gpr[4];
+    if (rsp < memory->base) return 0;
+    const uint64_t offset = rsp - memory->base + 0x28 + index * 8;
+    if (offset > memory->size || sizeof(uint64_t) > memory->size - offset) return 0;
+    uint64_t value = 0;
+    std::memcpy(&value, memory->data + static_cast<size_t>(offset), sizeof(value));
+    return value;
+}
+
+// Returns the number of characters written (not counting the terminator).
+uint64_t formatInto(uint64_t destination, uint64_t formatAddress, bool wide) {
+    if (destination == 0 || formatAddress == 0) return 0;
+    size_t out = 0;
+    size_t argumentIndex = 0;
+    for (size_t i = 0; i < 65536; ++i) {
+        uint16_t formatUnit = 0;
+        if (wide) {
+            if (!gReadU16(formatAddress + i * 2, &formatUnit)) break;
+        } else {
+            uint8_t narrow = 0;
+            if (!gReadU8(formatAddress + i, &narrow)) break;
+            formatUnit = narrow;
+        }
+        if (formatUnit == 0) return out;
+        if (formatUnit != '%') {
+            if (wide) {
+                uint16_t unit = formatUnit;
+                gWrite(destination + out * 2, &unit, 2);
+            } else {
+                uint8_t byte = static_cast<uint8_t>(formatUnit);
+                gWrite(destination + out, &byte, 1);
+            }
+            ++out;
+            continue;
+        }
+        uint16_t specifier = 0;
+        ++i;
+        if (wide) {
+            if (!gReadU16(formatAddress + i * 2, &specifier)) break;
+        } else {
+            uint8_t narrow = 0;
+            if (!gReadU8(formatAddress + i, &narrow)) break;
+            specifier = narrow;
+        }
+        if (specifier == '%') {
+            if (wide) { uint16_t u = '%'; gWrite(destination + out * 2, &u, 2); }
+            else { uint8_t b = '%'; gWrite(destination + out, &b, 1); }
+            ++out;
+            continue;
+        }
+        const uint64_t argument = guestStackWord(argumentIndex++);
+        char text[64];
+        std::memset(text, 0, sizeof(text));
+        if (specifier == 's') {
+            bool copied = false;
+            for (size_t c = 0; c < 65535; ++c) {
+                uint16_t unit = 0;
+                const uint64_t source = wide ? argument + c * 2 : argument + c;
+                if (unit == 0xFFFF) break;
+                if (wide) {
+                    if (!gReadU16(source, &unit)) break;
+                } else {
+                    uint8_t narrow = 0;
+                    if (!gReadU8(source, &narrow)) break;
+                    unit = narrow;
+                }
+                if (unit == 0) { copied = true; break; }
+                if (wide) gWrite(destination + out * 2, &unit, 2);
+                else { uint8_t b = static_cast<uint8_t>(unit); gWrite(destination + out, &b, 1); }
+                ++out;
+            }
+            (void)copied;
+            continue;
+        }
+        bool known = true;
+        if (specifier == 'd' || specifier == 'i') {
+            std::snprintf(text, sizeof(text), "%lld", static_cast<long long>(argument));
+        } else if (specifier == 'u') {
+            std::snprintf(text, sizeof(text), "%llu", static_cast<unsigned long long>(argument));
+        } else if (specifier == 'x') {
+            std::snprintf(text, sizeof(text), "%llx", static_cast<unsigned long long>(argument));
+        } else if (specifier == 'X') {
+            std::snprintf(text, sizeof(text), "%llX", static_cast<unsigned long long>(argument));
+        } else if (specifier == 'c') {
+            text[0] = static_cast<char>(argument);
+        } else if (specifier == 'p') {
+            std::snprintf(text, sizeof(text), "%llX", static_cast<unsigned long long>(argument));
+        } else {
+            known = false;
+        }
+        if (!known) {
+            // Unknown conversion: stop instead of writing garbage.
+            return out;
+        }
+        for (size_t c = 0; text[c] != 0; ++c) {
+            if (wide) { uint16_t u = static_cast<uint8_t>(text[c]); gWrite(destination + out * 2, &u, 2); }
+            else { uint8_t b = static_cast<uint8_t>(text[c]); gWrite(destination + out, &b, 1); }
+            ++out;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+extern "C" uint64_t host_wsprintfW(uint64_t destination, uint64_t format,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    const uint64_t written = formatInto(destination, format, true);
+    if (destination != 0) { uint16_t terminator = 0; gWrite(destination + written * 2, &terminator, 2); }
+    return written;
+}
+extern "C" uint64_t host_wsprintfA(uint64_t destination, uint64_t format,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t) {
+    const uint64_t written = formatInto(destination, format, false);
+    if (destination != 0) { uint8_t terminator = 0; gWrite(destination + written, &terminator, 1); }
+    return written;
 }
 extern "C" uint64_t host_CharUpperW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t) {

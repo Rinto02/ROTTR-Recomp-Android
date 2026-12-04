@@ -1199,114 +1199,60 @@ extern "C" uint64_t host_mixerSetControlDetails(uint64_t hmx, uint64_t pmxcd,
     (void)hmx; (void)pmxcd; (void)fdwDetails;
     return 0;
 }
-extern "C" uint64_t host_waveInGetDevCapsA(uint64_t uDeviceID, uint64_t pwic,
-                                           uint64_t cbwic, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t) {
-    (void)uDeviceID; (void)pwic; (void)cbwic;
-    return 0;
+// ===================== waveIn (capture) =====================
+// No capture device exists on this host. Each call returns the documented
+// MMSYSERR_NODRIVER failure instead of a zeroed success.
+namespace {
+constexpr uint64_t kWaveMmsyserrNodriver = 6;
+}  // namespace
+extern "C" uint64_t host_waveInGetDevCapsA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInOpen(uint64_t phwi, uint64_t uDeviceID,
-                                    uint64_t pwfx, uint64_t dwCallback,
-                                    uint64_t dwCallbackInstance, uint64_t fdwOpen,
-                                    uint64_t, uint64_t) {
-    (void)uDeviceID; (void)pwfx; (void)dwCallback; (void)dwCallbackInstance; (void)fdwOpen;
-    if (phwi) {
-        *reinterpret_cast<uint64_t*>(phwi) = 1;  // Fake handle
-    }
-    return 0;
+extern "C" uint64_t host_waveInGetDevCapsW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;  // Report 1 input device
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t) {
+    return 0;  // there are no capture devices
 }
-extern "C" uint64_t host_waveInGetDevCapsW(uint64_t uDeviceID, uint64_t pwic,
-                                           uint64_t cbwic, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t) {
-    (void)uDeviceID; (void)pwic; (void)cbwic;
-    return 0;
+extern "C" uint64_t host_waveInOpen(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInMessage(uint64_t hwi, uint64_t uMsg,
-                                       uint64_t dw1, uint64_t dw2,
+extern "C" uint64_t host_waveInMessage(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwi; (void)uMsg; (void)dw1; (void)dw2;
-    return 0;
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInAddBuffer(uint64_t hwi, uint64_t pwh,
-                                         uint64_t cbwh, uint64_t, uint64_t,
-                                         uint64_t, uint64_t, uint64_t) {
-    (void)hwi; (void)pwh; (void)cbwh;
-    return 0;
+extern "C" uint64_t host_waveInAddBuffer(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInUnprepareHeader(uint64_t hwi, uint64_t pwh,
-                                               uint64_t cbwh, uint64_t, uint64_t,
-                                               uint64_t, uint64_t, uint64_t) {
-    (void)hwi; (void)pwh; (void)cbwh;
-    return 0;
+extern "C" uint64_t host_waveInPrepareHeader(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInPrepareHeader(uint64_t hwi, uint64_t pwh,
-                                             uint64_t cbwh, uint64_t, uint64_t,
-                                             uint64_t, uint64_t, uint64_t) {
-    (void)hwi; (void)pwh; (void)cbwh;
-    return 0;
+extern "C" uint64_t host_waveInUnprepareHeader(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t) {
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInStart(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_waveInStart(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwi;
-    return 0;
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_waveInReset(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_waveInReset(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwi;
-    return 0;
+    return kWaveMmsyserrNodriver;
 }
-extern "C" uint64_t host_mixerGetControlDetailsW(uint64_t hmxobj, uint64_t pmxcd,
-                                                 uint64_t fdwDetails, uint64_t, uint64_t,
-                                                 uint64_t, uint64_t, uint64_t) {
-    (void)hmxobj; (void)pmxcd; (void)fdwDetails;
-    return 0;
-}
-extern "C" uint64_t host_mixerGetLineControlsW(uint64_t hmxobj, uint64_t pmxlc,
-                                               uint64_t fdwControls, uint64_t, uint64_t,
-                                               uint64_t, uint64_t, uint64_t) {
-    (void)hmxobj; (void)pmxlc; (void)fdwControls;
-    return 0;
-}
-extern "C" uint64_t host_mixerGetLineInfoW(uint64_t hmxobj, uint64_t pmxl,
-                                           uint64_t fdwInfo, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t) {
-    (void)hmxobj; (void)pmxl; (void)fdwInfo;
-    return 0;
-}
-extern "C" uint64_t host_mixerOpen(uint64_t phmx, uint64_t uMxId,
-                                   uint64_t dwCallback, uint64_t dwInstance,
-                                   uint64_t fdwOpen, uint64_t, uint64_t, uint64_t) {
-    (void)uMxId; (void)dwCallback; (void)dwInstance; (void)fdwOpen;
-    if (phmx) {
-        *reinterpret_cast<uint64_t*>(phmx) = 1;  // Fake handle
-    }
-    return 0;
-}
-extern "C" uint64_t host_timeGetDevCaps(uint64_t ptc, uint64_t cbtc,
-                                        uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t) {
-    (void)ptc; (void)cbtc;
-    if (ptc && cbtc >= 8) {
-        // TIMECAPS structure: wPeriodMin, wPeriodMax
-        uint16_t* caps = reinterpret_cast<uint16_t*>(ptc);
-        caps[0] = 1;  // wPeriodMin = 1ms
-        caps[1] = 1000;  // wPeriodMax = 1000ms
-    }
-    return 0;
-}
-
-extern "C" uint64_t host_joyGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_waveInClose(uint64_t hwi, uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_waveInClose(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    (void)hwi;
-    return 0;
+    return kWaveMmsyserrNodriver;
 }
 
 // ---- imm32 ----

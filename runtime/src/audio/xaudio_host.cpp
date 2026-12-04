@@ -162,7 +162,10 @@ uint64_t xa_VoiceNotImplemented(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kE_NOTIMPL;
+    // Effect/filter chains are not implemented: report the documented invalid
+    // call instead of silently succeeding.
+    rottrUnimplemented("xaudio2_9.dll", "IXAudio2Voice effect method");
+    return 0x88960001u;  // XAUDIO2_E_INVALID_CALL
 }
 uint64_t xa_SetVolume(uint64_t self, uint64_t, uint64_t, uint64_t, uint64_t,
                       uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -456,7 +459,8 @@ uint64_t xa_NotImplemented(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kE_NOTIMPL;
+    rottrUnimplemented("xaudio2_9.dll", "IXAudio2 effect method");
+    return 0x88960001u;  // XAUDIO2_E_INVALID_CALL
 }
 uint64_t xa_Discontinuity(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,

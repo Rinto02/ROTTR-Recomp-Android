@@ -127,7 +127,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [x] **S46** Add a census coverage test
   - Host test: `import_report` classifies registered unsupported exports, lists them as `UNIMPL`, and rejects incomplete coverage.
 - [ ] **S47** Final connection audit (audit tool/test added; findings remain under review)
-  - Host test: `stubs`. Audit currently reports 75 `UNIMPL` bodies and 134 `return 0`-only bodies; no missing or duplicate definitions were found. These candidates still need reachability and documented-failure review.
+  - Host test: `stubs`. Round 3 (4 Dec) replaced the GDI/BCrypt/dbghelp/HID/ACM/SSPI/setupapi/shell32/wldap32/waveIn stubs with real code or documented failures, and added real `CommandLineToArgvW`, `SHCreateDirectoryExW`, BSTR/VARIANT, `wsprintfA/W`, `WSASend/Recv/Poll` and `TransmitFile`. `python3 tools/check_stubs.py` now reports 123 findings, only 5 `UNIMPL` bodies (all conditional documented-failure paths). The remaining `return 0`-only bodies still need reachability review, so the step stays open. Build/CTest for this round is pending (owner deferred testing).
 - [ ] **S48** Reach the main menu (audit 2 Dec: needs a boot report showing the main menu)
 
 ### Added from device logs
