@@ -420,52 +420,14 @@ extern "C" uint64_t host_SetProcessDPIAware(uint64_t, uint64_t, uint64_t, uint64
                                             uint64_t) {
     return 1;
 }
-extern "C" uint64_t host_GetDC(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                               uint64_t, uint64_t, uint64_t) {
-    return allocGdi();
-}
-extern "C" uint64_t host_ReleaseDC(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t) {
-    return 1;
-}
 extern "C" uint64_t host_GetDesktopWindow(uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t, uint64_t) {
     return 0x10000ULL;
 }
 
 // ===================== GDI32 =====================
-extern "C" uint64_t host_GetDeviceCaps(uint64_t, uint64_t index, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    switch (index) {
-        case 8: return 96;    // LOGPIXELSX
-        case 9: return 96;    // LOGPIXELSY
-        case 10: return 1920; // HORZRES
-        case 11: return 1080; // VERTRES
-        case 12: return 32;   // BITSPIXEL
-        default: return 0;
-    }
-}
-extern "C" uint64_t host_CreateCompatibleDC(uint64_t, uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t,
-                                            uint64_t) {
-    return allocGdi();
-}
-extern "C" uint64_t host_CreateDIBSection(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_SelectObject(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_DeleteObject(uint64_t, uint64_t, uint64_t, uint64_t,
-                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;
-}
-extern "C" uint64_t host_GetStockObject(uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    return allocGdi();
-}
+// Device contexts, bitmaps, fonts, pens and brushes are implemented in
+// gdi_host.cpp; this file only registers them.
 extern "C" uint64_t host_GetDeviceGammaRamp(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t) {
@@ -475,14 +437,6 @@ extern "C" uint64_t host_SetDeviceGammaRamp(uint64_t, uint64_t, uint64_t, uint64
                                             uint64_t, uint64_t, uint64_t,
                                             uint64_t) {
     return 1;
-}
-extern "C" uint64_t host_CreateSolidBrush(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    return allocGdi();
-}
-extern "C" uint64_t host_CreatePen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                   uint64_t, uint64_t, uint64_t) {
-    return allocGdi();
 }
 
 // ===================== COMDLG32 =====================
@@ -829,12 +783,6 @@ extern "C" uint64_t host_SetActiveWindow(uint64_t hWnd, uint64_t, uint64_t, uint
     (void)hWnd;
     return 1;  // Previous active window
 }
-extern "C" uint64_t host_DrawTextW(uint64_t hDC, uint64_t lpchText, uint64_t cchText,
-                                   uint64_t lpRect, uint64_t uFormat, uint64_t,
-                                   uint64_t, uint64_t) {
-    (void)hDC; (void)lpchText; (void)cchText; (void)lpRect; (void)uFormat;
-    return 0;
-}
 extern "C" uint64_t host_GetWindowPlacement(uint64_t hWnd, uint64_t lpwndpl,
                                             uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t) {
@@ -937,6 +885,49 @@ extern "C" uint64_t host_DialogBoxParamW(uint64_t hInstance, uint64_t lpTemplate
     (void)hInstance; (void)lpTemplateName; (void)hWndParent; (void)lpDialogFunc; (void)dwInitParam;
     return -1;
 }
+
+// GDI objects and drawing live in gdi_host.cpp.
+extern "C" uint64_t host_GetDeviceCaps(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateCompatibleDC(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t);
+extern "C" uint64_t host_CreateDIBSection(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t);
+extern "C" uint64_t host_SelectObject(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_DeleteObject(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetStockObject(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateSolidBrush(uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t);
+extern "C" uint64_t host_CreatePen(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetBkColor(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetBkColor(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetTextColor(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetBkMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetMapMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetMapMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetTextAlign(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetTextAlign(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetTextMetricsW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_PatBlt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_DrawTextW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
 
 void registerUserHostModules() {
     HostModule user;
@@ -1092,6 +1083,28 @@ void registerUserHostModules() {
         {"SetDeviceGammaRamp", reinterpret_cast<uint64_t>(&host_SetDeviceGammaRamp)},
         {"CreateSolidBrush", reinterpret_cast<uint64_t>(&host_CreateSolidBrush)},
         {"CreatePen", reinterpret_cast<uint64_t>(&host_CreatePen)},
+        {"SetBkColor", reinterpret_cast<uint64_t>(&host_SetBkColor)},
+        {"GetBkColor", reinterpret_cast<uint64_t>(&host_GetBkColor)},
+        {"GetTextColor", reinterpret_cast<uint64_t>(&host_GetTextColor)},
+        {"GetBkMode", reinterpret_cast<uint64_t>(&host_GetBkMode)},
+        {"SetMapMode", reinterpret_cast<uint64_t>(&host_SetMapMode)},
+        {"GetMapMode", reinterpret_cast<uint64_t>(&host_GetMapMode)},
+        {"SetTextAlign", reinterpret_cast<uint64_t>(&host_SetTextAlign)},
+        {"GetTextAlign", reinterpret_cast<uint64_t>(&host_GetTextAlign)},
+        {"GetTextMetricsW", reinterpret_cast<uint64_t>(&host_GetTextMetricsW)},
+        {"PatBlt", reinterpret_cast<uint64_t>(&host_PatBlt)},
+        {"BitBlt", reinterpret_cast<uint64_t>(&host_BitBlt)},
+        {"StretchBlt", reinterpret_cast<uint64_t>(&host_StretchBlt)},
+        {"CreateCompatibleBitmap", reinterpret_cast<uint64_t>(&host_CreateCompatibleBitmap)},
+        {"CreateDCA", reinterpret_cast<uint64_t>(&host_CreateDCA)},
+        {"CreateFontW", reinterpret_cast<uint64_t>(&host_CreateFontW)},
+        {"DeleteDC", reinterpret_cast<uint64_t>(&host_DeleteDC)},
+        {"ExtEscape", reinterpret_cast<uint64_t>(&host_ExtEscape)},
+        {"GetObjectW", reinterpret_cast<uint64_t>(&host_GetObjectW)},
+        {"GetTextExtentPoint32W", reinterpret_cast<uint64_t>(&host_GetTextExtentPoint32W)},
+        {"SetBkMode", reinterpret_cast<uint64_t>(&host_SetBkMode)},
+        {"SetStretchBltMode", reinterpret_cast<uint64_t>(&host_SetStretchBltMode)},
+        {"SetTextColor", reinterpret_cast<uint64_t>(&host_SetTextColor)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());

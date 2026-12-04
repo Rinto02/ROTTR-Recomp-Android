@@ -176,6 +176,9 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_user.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_extra.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/crypto.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/bcrypt_host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/gdi_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/voice_mixer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/waveout.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_locale.cpp

@@ -112,62 +112,37 @@ extern "C" uint64_t host_SafeArrayDestroy(uint64_t, uint64_t, uint64_t, uint64_t
 }
 
 // ---- bcrypt ----
+// Real implementations live in bcrypt_host.cpp (hashes, AES, random).
 extern "C" uint64_t host_BCryptOpenAlgorithmProvider(uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t, uint64_t,
-                                                     uint64_t, uint64_t) {
-    rottrUnimplemented("bcrypt.dll", "BCryptOpenAlgorithmProvider");
-    return 0xC00000BB;  // STATUS_NOT_SUPPORTED
-}
+                                                     uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptCloseAlgorithmProvider(uint64_t, uint64_t, uint64_t,
                                                       uint64_t, uint64_t, uint64_t,
-                                                      uint64_t, uint64_t) {
-    return 0;
-}
-extern "C" uint64_t host_BCryptGenRandom(uint64_t, uint64_t, uint64_t buffer,
-                                         uint64_t length, uint64_t, uint64_t,
-                                         uint64_t, uint64_t) {
-    // K4.3: BCryptGenRandom must fill the buffer with cryptographic randomness
-    // or fail. Read from /dev/urandom; never report success without writing.
-    if (buffer == 0 || length == 0) return fail(0xC000000D);  // STATUS_INVALID_PARAMETER
-    uint8_t* dst = reinterpret_cast<uint8_t*>(buffer);
-    size_t remaining = static_cast<size_t>(length);
-    FILE* urandom = std::fopen("/dev/urandom", "rb");
-    if (urandom == nullptr) return fail(0xC000006A);  // STATUS_INSUFFICIENT_RESOURCES
-    size_t read = std::fread(dst, 1, remaining, urandom);
-    std::fclose(urandom);
-    if (read != remaining) return fail(0xC000006A);
-    return 0;  // STATUS_SUCCESS
-}
+                                                      uint64_t, uint64_t);
+extern "C" uint64_t host_BCryptGenRandom(uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptCreateHash(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("bcrypt.dll", "BCryptCreateHash");
-    return 0xC00000BB;  // STATUS_NOT_SUPPORTED
-}
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptHashData(uint64_t, uint64_t, uint64_t, uint64_t,
-                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptFinishHash(uint64_t, uint64_t, uint64_t, uint64_t,
-                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptDestroyHash(uint64_t, uint64_t, uint64_t, uint64_t,
-                                           uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+                                           uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptGenerateSymmetricKey(uint64_t, uint64_t, uint64_t,
                                                     uint64_t, uint64_t, uint64_t,
-                                                    uint64_t, uint64_t) {
-    return 0;
-}
+                                                    uint64_t, uint64_t);
+extern "C" uint64_t host_BCryptDestroyKey(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_BCryptSetProperty(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_BCryptGetProperty(uint64_t, uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptEncrypt(uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_BCryptDecrypt(uint64_t, uint64_t, uint64_t, uint64_t,
-                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
-}
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
 
 // ---- ncrypt ----
 extern "C" uint64_t host_NCryptOpenStorageProvider(uint64_t, uint64_t, uint64_t,
@@ -1950,42 +1925,35 @@ extern "C" uint64_t host_SymSetOptions(uint64_t, uint64_t, uint64_t, uint64_t, u
 extern "C" uint64_t host_SymSetSearchPath(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("dbghelp.dll", "SymSetSearchPath"); return 0;
 }
-extern "C" uint64_t host_BitBlt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "BitBlt"); return 0;
-}
-extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "CreateCompatibleBitmap"); return 0;
-}
-extern "C" uint64_t host_CreateDCA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "CreateDCA"); return 0;
-}
-extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "CreateFontW"); return 0;
-}
-extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "DeleteDC"); return 0;
-}
-extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "ExtEscape"); return 0;
-}
-extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "GetObjectW"); return 0;
-}
-extern "C" uint64_t host_GetTextExtentPoint32W(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "GetTextExtentPoint32W"); return 0;
-}
-extern "C" uint64_t host_SetBkMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "SetBkMode"); return 0;
-}
-extern "C" uint64_t host_SetStretchBltMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "SetStretchBltMode"); return 0;
-}
-extern "C" uint64_t host_SetTextColor(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "SetTextColor"); return 0;
-}
-extern "C" uint64_t host_StretchBlt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("gdi32.dll", "StretchBlt"); return 0;
-}
+// gdi32 drawing lives in gdi_host.cpp; these declarations support the
+// gdi32.dll module registered there from win32_user.cpp.
+extern "C" uint64_t host_BitBlt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t);
+extern "C" uint64_t host_CreateDCA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetTextExtentPoint32W(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t);
+extern "C" uint64_t host_SetBkMode(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_SetStretchBltMode(uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t);
+extern "C" uint64_t host_SetTextColor(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_StretchBlt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_HidD_FreePreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("hid.dll", "HidD_FreePreparsedData"); return 0;
 }
@@ -2174,6 +2142,9 @@ void registerExtraHostModules() {
         {"BCryptFinishHash", reinterpret_cast<uint64_t>(&host_BCryptFinishHash)},
         {"BCryptDestroyHash", reinterpret_cast<uint64_t>(&host_BCryptDestroyHash)},
         {"BCryptGenerateSymmetricKey", reinterpret_cast<uint64_t>(&host_BCryptGenerateSymmetricKey)},
+        {"BCryptDestroyKey", reinterpret_cast<uint64_t>(&host_BCryptDestroyKey)},
+        {"BCryptSetProperty", reinterpret_cast<uint64_t>(&host_BCryptSetProperty)},
+        {"BCryptGetProperty", reinterpret_cast<uint64_t>(&host_BCryptGetProperty)},
         {"BCryptEncrypt", reinterpret_cast<uint64_t>(&host_BCryptEncrypt)},
         {"BCryptDecrypt", reinterpret_cast<uint64_t>(&host_BCryptDecrypt)},
     };
@@ -2558,23 +2529,6 @@ void registerExtraHostModules() {
         {"EnableThemeDialogTexture", reinterpret_cast<uint64_t>(&host_EnableThemeDialogTexture)},
     };
 
-    HostModule gdi32;
-    gdi32.name = "gdi32.dll";
-    gdi32.exportsByName = {
-        {"BitBlt", reinterpret_cast<uint64_t>(&host_BitBlt)},
-        {"CreateCompatibleBitmap", reinterpret_cast<uint64_t>(&host_CreateCompatibleBitmap)},
-        {"CreateDCA", reinterpret_cast<uint64_t>(&host_CreateDCA)},
-        {"CreateFontW", reinterpret_cast<uint64_t>(&host_CreateFontW)},
-        {"DeleteDC", reinterpret_cast<uint64_t>(&host_DeleteDC)},
-        {"ExtEscape", reinterpret_cast<uint64_t>(&host_ExtEscape)},
-        {"GetObjectW", reinterpret_cast<uint64_t>(&host_GetObjectW)},
-        {"GetTextExtentPoint32W", reinterpret_cast<uint64_t>(&host_GetTextExtentPoint32W)},
-        {"SetBkMode", reinterpret_cast<uint64_t>(&host_SetBkMode)},
-        {"SetStretchBltMode", reinterpret_cast<uint64_t>(&host_SetStretchBltMode)},
-        {"SetTextColor", reinterpret_cast<uint64_t>(&host_SetTextColor)},
-        {"StretchBlt", reinterpret_cast<uint64_t>(&host_StretchBlt)},
-    };
-
     std::lock_guard<std::mutex> lock(hostModulesMutex());
     hostModules().push_back(std::move(combase));
     hostModules().push_back(std::move(oleaut));
@@ -2607,7 +2561,6 @@ void registerExtraHostModules() {
     hostModules().push_back(std::move(mswsock));
     hostModules().push_back(std::move(winhttp));
     hostModules().push_back(std::move(wininet));
-    hostModules().push_back(std::move(gdi32));
     hostModules().push_back(std::move(hid));
     hostModules().push_back(std::move(msacm32));
     hostModules().push_back(std::move(ole32));
