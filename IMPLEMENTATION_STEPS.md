@@ -353,6 +353,21 @@ flags, `ReadConsoleW`) — each is a conditional, documented-failure path, not a
 bare stub. The remaining `return 0`-only bodies still need the reachability
 review in S47.
 
+### Verified already present (no new code needed)
+- R5.3: `Java_com_rottr_recomp_NativeBridge_nativeSetSaveDirectory` calls
+  `rottr::saf_set_save_root`, which registers the SAF writer
+  (`saf_set_writer` -> `saf_open_write_path`); guest writes to profile paths
+  therefore reach the app-private save root.
+- 7.1: `MainActivity.onActivityResult` null-checks `data`, `data.getData()`
+  and the result code before using the URI, and reports failures in a toast.
+- S44: `GameExecutionService` calls `startForeground` with a
+  `mediaPlayback` service type, and `MainActivity.onPause`/`onResume` pause and
+  resume the guest threads (`pauseGameExecution`/`resumeGameExecution`).
+- S45: `onPlayPressed` runs the automatic census in a background thread when
+  `census.json` is missing and then continues to the boot screen.
+  These need the phone to prove the behaviour, so they stay ticked only after a
+  device log.
+
 ### Still open after this round
 - Host build/CTest for every file above (the owner deferred testing).
 - S12 phone restart proof, S27 real HTTPS on the phone, S33/S36/S37/S38/S39 to
