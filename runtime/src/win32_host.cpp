@@ -2211,11 +2211,19 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
         g_lastError = 87;
         return 0;
     }
+    std::string loadName = name;
     const std::string normalized = normalizeHostModuleName(name);
-    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    if (normalized.rfind("api-ms-win-", 0) == 0 ||
+        normalized.rfind("ext-ms-win-", 0) == 0) {
+        const std::string realModule = rottr::resolveApiSetModuleName(normalized);
+        if (realModule.empty()) { g_lastError = 126; return 0; }
+        loadName = realModule;
+    }
+    const std::string normalizedLoad = normalizeHostModuleName(loadName);
+    if (hasRegisteredHostModule(normalizedLoad)) return hostModuleHandle(normalizedLoad);
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
-    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(loadName, &error);
     if (image == nullptr) {
         g_lastError = 126;
         return 0;
@@ -2239,12 +2247,28 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
         g_lastError = 87;
         return 0;
     }
+    std::string loadName = name;
     const std::string normalized = normalizeHostModuleName(name);
-    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    if (normalized.rfind("api-ms-win-", 0) == 0 ||
+        normalized.rfind("ext-ms-win-", 0) == 0) {
+        const std::string realModule = rottr::resolveApiSetModuleName(normalized);
+        if (realModule.empty()) {
+            char line[512];
+            std::snprintf(line, sizeof(line),
+                          "LoadLibraryW failed for \"%s\": unknown api-set",
+                          name.c_str());
+            logBootReport(line);
+            g_lastError = 126;
+            return 0;
+        }
+        loadName = realModule;
+    }
+    const std::string normalizedLoad = normalizeHostModuleName(loadName);
+    if (hasRegisteredHostModule(normalizedLoad)) return hostModuleHandle(normalizedLoad);
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
     PeImage* image =
-            registry == nullptr ? nullptr : registry->loadModule(name, &error);
+            registry == nullptr ? nullptr : registry->loadModule(loadName, &error);
     if (image == nullptr) {
         char line[512];
         std::snprintf(line, sizeof(line),
@@ -2297,12 +2321,20 @@ extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
         g_lastError = 87;
         return 0;
     }
+    std::string loadName = name;
     const std::string normalized = normalizeHostModuleName(name);
-    if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
+    if (normalized.rfind("api-ms-win-", 0) == 0 ||
+        normalized.rfind("ext-ms-win-", 0) == 0) {
+        const std::string realModule = rottr::resolveApiSetModuleName(normalized);
+        if (realModule.empty()) { g_lastError = 126; return 0; }
+        loadName = realModule;
+    }
+    const std::string normalizedLoad = normalizeHostModuleName(loadName);
+    if (hasRegisteredHostModule(normalizedLoad)) return hostModuleHandle(normalizedLoad);
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
     PeImage* image =
-            registry == nullptr ? nullptr : registry->loadModule(name, &error);
+            registry == nullptr ? nullptr : registry->loadModule(loadName, &error);
     if (image == nullptr) {
         g_lastError = 126;  // ERROR_MOD_NOT_FOUND
         return 0;
