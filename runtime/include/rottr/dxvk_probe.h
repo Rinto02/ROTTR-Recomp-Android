@@ -5,6 +5,7 @@
 // loader cannot be queried, the fields stay false and `detail` says why.
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace rottr {

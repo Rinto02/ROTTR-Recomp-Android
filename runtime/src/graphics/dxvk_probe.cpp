@@ -19,7 +19,7 @@
 namespace rottr {
 namespace {
 
-#if defined(__linux__)
+#if defined(ROTTR_HAVE_DXVK) && defined(__linux__)
 std::mutex gDxvkLoadMutex;
 void* gD3d11Handle = nullptr;
 void* gDxgiHandle = nullptr;
