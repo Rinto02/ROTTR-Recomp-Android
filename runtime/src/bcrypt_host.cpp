@@ -23,7 +23,6 @@ constexpr uint32_t kStatusInvalidHandle = 0xC0000008u;
 constexpr uint32_t kStatusNotSupported = 0xC00000BBu;
 constexpr uint32_t kStatusBufferTooSmall = 0xC0000023u;
 constexpr uint32_t kStatusInvalidBufferSize = 0xC0000206u;
-constexpr uint32_t kStatusObjectNameNotFound = 0xC0000034u;
 
 bool gRead(uint64_t address, void* dst, size_t length) {
     const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
@@ -57,9 +56,6 @@ bool gWrite(uint64_t address, const void* src, size_t length) {
            rottr_guest_write(fallback, address, src, length) == 0;
 }
 
-bool gReadU32(uint64_t address, uint32_t& value) {
-    return gRead(address, &value, sizeof(value));
-}
 bool gWriteU32(uint64_t address, uint32_t value) {
     return gWrite(address, &value, sizeof(value));
 }

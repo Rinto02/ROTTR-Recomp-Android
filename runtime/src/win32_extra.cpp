@@ -36,10 +36,35 @@ extern "C" uint64_t host_DirectInput8Create(
         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t, uint64_t);
 
-// Guest buffer helpers (defined later in this file).
-bool readGuestBytes(uint64_t address, void* dst, size_t length);
-bool writeGuestBytes(uint64_t address, const void* src, size_t length);
-bool writeGuestDword(uint64_t address, uint32_t value);
+// Guest buffer helpers shared by the WinHTTP/WinINet block.
+bool readGuestBytes(uint64_t address, void* dst, size_t length) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory != nullptr && memory->allocator != nullptr)
+        return rottr_guest_read(memory->allocator, address, dst, length) == 0;
+    rottr_guest_mem* fallback = rottr_guest_default_mem();
+    return fallback != nullptr &&
+           rottr_guest_read(fallback, address, dst, length) == 0;
+}
+
+bool writeGuestBytes(uint64_t address, const void* src, size_t length) {
+    const X64GuestMemory* memory = activeGuestMemory();
+    if (memory != nullptr && memory->allocator != nullptr)
+        return rottr_guest_write(memory->allocator, address, src, length) == 0;
+    rottr_guest_mem* fallback = rottr_guest_default_mem();
+    return fallback != nullptr &&
+           rottr_guest_write(fallback, address, src, length) == 0;
+}
+
+bool readGuestDword(uint64_t address, uint32_t& out) {
+    uint32_t value = 0;
+    if (!readGuestBytes(address, &value, sizeof(value))) return false;
+    out = value;
+    return true;
+}
+
+bool writeGuestDword(uint64_t address, uint32_t value) {
+    return writeGuestBytes(address, &value, sizeof(value));
+}
 
 namespace {
 uint64_t fail(uint32_t code) {
@@ -104,7 +129,7 @@ extern "C" uint64_t host_SysAllocString(uint64_t source, uint64_t, uint64_t,
     const size_t bytes = 4 + (characters + 1) * 2;
     uint8_t* block = static_cast<uint8_t*>(rottr_VirtualAlloc(
             nullptr, bytes, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
-            ROTTR_MEM_READWRITE));
+            ROTTR_PAGE_READWRITE));
     if (block == nullptr) return 0;
     const uint32_t length = static_cast<uint32_t>(characters);
     std::memcpy(block, &length, sizeof(length));
@@ -1187,33 +1212,70 @@ extern "C" uint64_t host_timeKillEvent(uint64_t uTimerID, uint64_t, uint64_t, ui
     (void)uTimerID;
     return 0;
 }
+// No mixer device exists on this host. Every mixer entry point reports the
+// documented MMSYSERR_NODRIVER failure instead of a zeroed success.
 extern "C" uint64_t host_mixerGetDevCapsW(uint64_t uMxId, uint64_t pmxcaps,
                                           uint64_t cbmxcaps, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t) {
     (void)uMxId; (void)pmxcaps; (void)cbmxcaps;
-    return 0;  // MMSYSERR_NOERROR
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_mixerSetControlDetails(uint64_t hmx, uint64_t pmxcd,
                                                 uint64_t fdwDetails, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t) {
     (void)hmx; (void)pmxcd; (void)fdwDetails;
-    return 0;
+    return rottr::kWaveMmsyserrNodriver;
+}
+extern "C" uint64_t host_mixerGetControlDetailsW(uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t) {
+    return rottr::kWaveMmsyserrNodriver;
+}
+extern "C" uint64_t host_mixerGetLineControlsW(uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t, uint64_t) {
+    return rottr::kWaveMmsyserrNodriver;
+}
+extern "C" uint64_t host_mixerGetLineInfoW(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    return rottr::kWaveMmsyserrNodriver;
+}
+extern "C" uint64_t host_mixerOpen(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    return rottr::kWaveMmsyserrNodriver;
+}
+// WINMM timer capabilities: the scheduler-backed timeSetEvent path provides a
+// single periodic/one-shot timer at 1 ms resolution.
+extern "C" uint64_t host_timeGetDevCaps(uint64_t caps, uint64_t size,
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    if (caps == 0) return rottr::kWaveMmsyserrInvalparam;
+    // TIMECAPS { UINT wPeriodMin; UINT wPeriodMax; }
+    uint32_t values[2] = {1, 1000};
+    if (size < sizeof(values)) return rottr::kWaveMmsyserrInvalparam;
+    std::memcpy(reinterpret_cast<void*>(caps), values, sizeof(values));
+    return rottr::kWaveMmsyserrNoerror;
+}
+// Windows enumerates up to 16 joystick ids; the real devices are read through
+// XInput/DirectInput, so the legacy joystick API only reports the count.
+extern "C" uint64_t host_joyGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    return 16;
 }
 // ===================== waveIn (capture) =====================
 // No capture device exists on this host. Each call returns the documented
 // MMSYSERR_NODRIVER failure instead of a zeroed success.
-namespace {
-constexpr uint64_t kWaveMmsyserrNodriver = 6;
-}  // namespace
 extern "C" uint64_t host_waveInGetDevCapsA(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInGetDevCapsW(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t,
                                            uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t,
@@ -1222,37 +1284,37 @@ extern "C" uint64_t host_waveInGetNumDevs(uint64_t, uint64_t, uint64_t, uint64_t
 }
 extern "C" uint64_t host_waveInOpen(uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInMessage(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInAddBuffer(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInPrepareHeader(uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInUnprepareHeader(uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInStart(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInReset(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 extern "C" uint64_t host_waveInClose(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    return kWaveMmsyserrNodriver;
+    return rottr::kWaveMmsyserrNodriver;
 }
 
 // ---- imm32 ----
@@ -1327,18 +1389,6 @@ std::string ansiArg(uint64_t address) {
     return value;
 }
 
-bool readGuestBytes(uint64_t address, void* dst, size_t length) {
-    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
-    if (memory == nullptr || memory->allocator == nullptr) return false;
-    return rottr_guest_read(memory->allocator, address, dst, length) == 0;
-}
-
-bool writeGuestBytes(uint64_t address, const void* src, size_t length) {
-    const rottr::X64GuestMemory* memory = rottr::activeGuestMemory();
-    if (memory == nullptr || memory->allocator == nullptr) return false;
-    return rottr_guest_write(memory->allocator, address, src, length) == 0;
-}
-
 uint64_t readGuestPointer(uint64_t address) {
     uint64_t value = 0;
     readGuestBytes(address, &value, 8);
@@ -1356,16 +1406,6 @@ std::vector<std::string> wideStringArray(uint64_t address) {
     return values;
 }
 
-bool readGuestDword(uint64_t address, uint32_t& out) {
-    uint32_t value = 0;
-    if (!readGuestBytes(address, &value, 4)) return false;
-    out = value;
-    return true;
-}
-
-bool writeGuestDword(uint64_t address, uint32_t value) {
-    return writeGuestBytes(address, &value, 4);
-}
 }  // namespace
 
 extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
@@ -1447,7 +1487,8 @@ extern "C" uint64_t host_TransmitFile(uint64_t socketHandle, uint64_t fileHandle
         uint32_t readBytes = 0;
         const uint64_t readOk = host_ReadFile(
                 fileHandle, reinterpret_cast<uint64_t>(buffer.data()),
-                static_cast<uint32_t>(buffer.size()), reinterpret_cast<uint64_t>(&readBytes), 0);
+                static_cast<uint32_t>(buffer.size()),
+                reinterpret_cast<uint64_t>(&readBytes), 0, 0, 0, 0);
         if (readOk == 0) {
             rottr::setWsaLastError(10054);  // WSAECONNRESET
             return 0;
@@ -2157,7 +2198,7 @@ extern "C" uint64_t host_CommandLineToArgvW(uint64_t commandLine, uint64_t argcO
     const size_t stringBytes = characters * sizeof(uint16_t);
     void* block = rottr_VirtualAlloc(nullptr, tableBytes + stringBytes,
                                      ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
-                                     ROTTR_MEM_READWRITE);
+                                     ROTTR_PAGE_READWRITE);
     if (block == nullptr) return fail(8 /* ERROR_NOT_ENOUGH_MEMORY */);
     uint8_t* base = static_cast<uint8_t*>(block);
     uint64_t cursor = reinterpret_cast<uint64_t>(base) + tableBytes;
@@ -2207,7 +2248,7 @@ extern "C" uint64_t host_SHCreateDirectoryExW(uint64_t, uint64_t path,
         terminated.push_back(0);
         void* address = rottr_VirtualAlloc(nullptr, terminated.size() * 2,
                                            ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
-                                           ROTTR_MEM_READWRITE);
+                                           ROTTR_PAGE_READWRITE);
         if (address == nullptr) return 8;
         std::memcpy(address, terminated.data(), terminated.size() * 2);
         const uint64_t created = host_CreateDirectoryW(

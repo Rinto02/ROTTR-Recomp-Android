@@ -28,7 +28,6 @@ extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t,
 constexpr int kErrorInvalidHandle = 6;
 constexpr int kErrorInvalidParameter = 87;
 constexpr int kErrorNotEnoughMemory = 8;
-constexpr uint64_t kGdiError = 0xFFFFFFFFFFFFFFFFULL;
 
 bool gRead(uint64_t address, void* dst, size_t length) {
     if (address == 0 || length == 0) return true;
@@ -195,15 +194,6 @@ bool findObject(uint64_t handle, GdiObject& out) {
     auto it = t.objects.find(handle);
     if (it == t.objects.end()) return false;
     out = it->second;
-    return true;
-}
-
-bool findObjectRef(uint64_t handle, GdiObject*& out) {
-    ensureStockObjects();
-    GdiTable& t = table();
-    auto it = t.objects.find(handle);
-    if (it == t.objects.end()) return false;
-    out = &it->second;
     return true;
 }
 
@@ -519,7 +509,7 @@ extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t hdc, uint64_t width,
     bitmap.stride = rowStride(bitmap.width, bpp);
     const size_t size = bitmap.stride * static_cast<size_t>(bitmap.height);
     void* bits = rottr_VirtualAlloc(nullptr, size, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
-                                    ROTTR_MEM_READWRITE);
+                                    ROTTR_PAGE_READWRITE);
     if (bits == nullptr) return fail(kErrorNotEnoughMemory);
     std::memset(bits, 0, size);
     bitmap.bits = reinterpret_cast<uint64_t>(bits);
@@ -562,7 +552,7 @@ extern "C" uint64_t host_CreateDIBSection(uint64_t hdc, uint64_t bitmapInfo,
     bitmap.stride = rowStride(bitmap.width, bpp);
     const size_t size = bitmap.stride * static_cast<size_t>(bitmap.height);
     void* bits = rottr_VirtualAlloc(nullptr, size, ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
-                                    ROTTR_MEM_READWRITE);
+                                    ROTTR_PAGE_READWRITE);
     if (bits == nullptr) return fail(kErrorNotEnoughMemory);
     std::memset(bits, 0, size);
     bitmap.bits = reinterpret_cast<uint64_t>(bits);

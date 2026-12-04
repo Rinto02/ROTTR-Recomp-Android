@@ -37,7 +37,7 @@ foreach(_com_header d3d11.h dxgi.h)
     endif()
 endforeach()
 if(NOT COM_HAS_HEADERS)
-    if(ANDROID)
+    if(ANDROID AND NOT ROTTR_ANDROID_HOST_TESTS)
         message(FATAL_ERROR "mingw-w64 D3D11/DXGI headers are missing from bin_input/; "
                 "the Android graphics build requires them for COM thunk generation. "
                 "Owner input for K1.6: place the headers in bin_input/.")

@@ -1074,6 +1074,10 @@ extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetDC(uint64_t, uint64_t, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ReleaseDC(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t,
