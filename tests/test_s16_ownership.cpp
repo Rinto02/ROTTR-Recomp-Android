@@ -133,6 +133,21 @@ int main() {
     rottr::BootReportData report;
     report.stopReason = "test";
     report.ownershipGate = line;
+    rottr::captureFailedDllEntryApiCalls(report);
+    bool capturedFailProbe = false;
+    for (const rottr::ApiCallRecord& call : report.failedDllEntryApiCalls) {
+        if (call.module == "kernel32.dll" && call.function == "FailProbe" &&
+            call.result == 0) {
+            capturedFailProbe = true;
+            break;
+        }
+    }
+    if (!expect(capturedFailProbe,
+                "capture the failed DllMain's last host API call with its return value"))
+        return 1;
+    if (!expect(report.failedDllEntryApiCalls.size() <= 16,
+                "failed DllMain trace must be bounded to the last 16 calls"))
+        return 1;
     if (!expect(session.finish(report), "write the boot report")) return 1;
     std::ifstream stream(session.reportPath());
     const std::string text((std::istreambuf_iterator<char>(stream)),
@@ -141,7 +156,11 @@ int main() {
                         text.find("HG-1: ownership check") != std::string::npos &&
                         text.find("kernel32.dll!FailProbe returned 0x0 "
                                   "(GetLastError=0x5)") != std::string::npos,
-                "the boot report must carry the failing API and error code")) {
+                "the boot report must carry the failing API and error code") ||
+        !expect(text.find("\"failed_dll_entry_api_calls\": [") != std::string::npos &&
+                        text.find("\"module\":\"kernel32.dll\",\"function\":\"FailProbe\"") != std::string::npos &&
+                        text.find("\"return\":\"0x0000000000000000\"") != std::string::npos,
+                "the boot report must serialize the failed DllMain API name and return value")) {
         std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
         return 1;
     }
