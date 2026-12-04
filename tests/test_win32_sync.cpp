@@ -566,6 +566,34 @@ int main() {
                 "InitializeCriticalSectionEx must reject unsupported flags"))
         return 1;
 
+    // R1.2: Windows code reuses stack addresses for critical sections without
+    // always calling DeleteCriticalSection first. Reinitialization replaces
+    // the old idle host entry instead of returning ERROR_INVALID_PARAMETER.
+    constexpr uint64_t csReused = 0x2100;
+    if (!expect(rottr::host_InitializeCriticalSectionEx(
+                        csReused, 17, 0, 0, 0, 0, 0, 0) == 1,
+                "first InitializeCriticalSectionEx at reused storage") ||
+        !expect(rottr::host_InitializeCriticalSectionAndSpinCount(
+                        csReused, 23, 0, 0, 0, 0, 0, 0) == 1,
+                "InitializeCriticalSectionAndSpinCount must replace an idle entry") ||
+        !expect(rottr::host_SetCriticalSectionSpinCount(
+                        csReused, 0, 0, 0, 0, 0, 0, 0) == 23,
+                "reinitialized critical section must retain its new spin count") ||
+        !expect(rottr::host_InitializeCriticalSection(
+                        csReused, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "InitializeCriticalSection must also replace an idle entry") ||
+        !expect(rottr::host_SetCriticalSectionSpinCount(
+                        csReused, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "plain reinitialization must reset the spin count") ||
+        !expect(rottr::host_EnterCriticalSection(
+                        csReused, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_LeaveCriticalSection(
+                                csReused, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_DeleteCriticalSection(
+                                csReused, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "reinitialized critical section must remain usable and deletable"))
+        return 1;
+
     // ---- Slim reader/writer lock: shared/exclusive semantics and stress ----
     if (!expect(rottr::host_InitializeSRWLock(
                         g_srwLock, 0, 0, 0, 0, 0, 0, 0) != 0,

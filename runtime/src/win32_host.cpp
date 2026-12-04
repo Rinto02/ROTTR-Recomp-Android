@@ -738,10 +738,25 @@ uint64_t initializeCriticalSection(uint64_t csPtr, uint64_t spinCount,
     }
     entry->initialized = true;
     entry->spinCount = static_cast<uint32_t>(spinCount);
-    std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
-    if (!g_criticalSections.emplace(csPtr, std::move(entry)).second) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
-        return 0;
+    std::shared_ptr<CriticalSectionEntry> previous;
+    {
+        std::lock_guard<std::mutex> lock(g_criticalSectionsMutex);
+        auto existing = g_criticalSections.find(csPtr);
+        if (existing != g_criticalSections.end()) {
+            previous = existing->second;
+            {
+                std::lock_guard<std::mutex> stateLock(previous->stateMutex);
+                // Reinitialization is used when stack storage is reused. Do
+                // not destroy a native mutex while another thread owns it.
+                if (previous->recursion != 0) {
+                    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+                    return 0;
+                }
+            }
+            existing->second = entry;
+        } else {
+            g_criticalSections.emplace(csPtr, entry);
+        }
     }
     return 1;
 }
