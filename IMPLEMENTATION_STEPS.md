@@ -321,3 +321,85 @@ These functions exist but return false or dead values. They can mislead the game
 - `runtime/src/win32_system.cpp` (1): `IsProcessorFeaturePresent`
 - `runtime/src/win32_user.cpp` (59): `SystemParametersInfoW`, `SystemParametersInfoA`, `SetCursorPos`, `SetCursor`, `ShowCursor`, `ClipCursor`, `GetKeyState`, `GetAsyncKeyState`, `GetKeyboardState`, `MapVirtualKeyW`, `MapVirtualKeyA`, `ToUnicode`, `GetKeyboardLayout`, `RegisterRawInputDevices`, `KillTimer`, `MsgWaitForMultipleObjects`, `SendMessageW`, `SendMessageA`, `SetWindowLongPtrW`, `SetWindowLongPtrA`, `GetWindowLongPtrW`, `GetWindowLongPtrA`, `AdjustWindowRect`, `ClientToScreen`, `ScreenToClient`, `SetForegroundWindow`, `GetWindow`, `IsIconic`, `IsZoomed`, `wsprintfW`, `wsprintfA`, `CharUpperW`, `CharLowerW`, `CharUpperA`, `CharLowerA`, `EnumDisplayMonitors`, `EnumDisplaySettingsW`, `EnumDisplaySettingsA`, `EnumDisplayDevicesW`, `EnumDisplayDevicesA`, `SetProcessDPIAware`, `ReleaseDC`, `CreateDIBSection`, `SelectObject`, `DeleteObject`, `GetDeviceGammaRamp`, `SetDeviceGammaRamp`, `GetOpenFileNameW`, `GetSaveFileNameW`, `PathFindOnPathW`, `PathIsDirectoryW`, `PathFileExistsW`, `PathAppendW`, `PathCombineW`, `PathStripPathW`, `PathRemoveFileSpecW`, `CloseThemeData`, `IsThemeActive`, `SetWindowTheme`
 - `runtime/src/win32_window.cpp` (2): `TranslateMessage`, `DefWindowProcA`
+
+
+---
+
+## Code-only TODO (4 Dec 2026, repo main 8451551)
+
+Only code to write. No phone or test instructions. Rules: no fake success, no Steam/EOS bypass, no removed features, no weakened tests. Each item names the file and the change.
+
+Where the game stops now: `steam_api64.dll` DllMain, during startup. Log: `BOOT_FAIL dll_entry_point_failed: steam_api64.dll`, RIP=0xdeadbeefdeadbeef (the return sentinel).
+
+## 1. Current blocker (do first, in order)
+
+- [ ] 1.1 `runtime/src/win32_host.cpp:10594` `host_InitializeCriticalSectionEx` only logs UNIMPL and returns 0. Windows returns nonzero (TRUE) on success. The MSVC runtime inside steam_api64 calls it in DllMain, sees FALSE and fails. Implement it with the same body as `host_InitializeCriticalSection` (line 4539), honouring the flags and spin count. Return 1.
+- [ ] 1.2 `host_SetCriticalSectionSpinCount` (UNIMPL): store the spin count and return the previous one.
+- [ ] 1.3 Fix every UNIMPL print: `"UNIMPL kernel32.dll!X\\n"` has a doubled backslash, so it prints a literal `\n` and glues lines together. Change `\\n` to `\n` in all 71 places.
+- [ ] 1.4 Add one shared `rottrUnimplemented(const char* dll, const char* fn)` that logs once per function and records it in the boot report (new list `unimplemented_called`). Replace every ad-hoc UNIMPL print with it. A stub that was actually called must show up in the report.
+- [ ] 1.5 `runtime/src/pe_loader.cpp:1343` HG-1 branch: it sets the module initialized and returns true, yet `jni_bridge.cpp:770` still reports `dll_entry_point_failed`. Find which path fails (failedModuleName() is set at pe_loader.cpp:1357 for non-ownership modules, or the guest stop reason came from the executor). Make `callEntryPoints` return the true state, and make the HG-1 report line say exactly what failed (the Windows API that returned an error). Do not patch the DLL and do not force `result` to 1.
+- [ ] 1.6 In `jni_bridge.cpp` add the last 16 host-API calls (name, args, return) to the boot report when a DllMain fails. This points straight at the next missing API.
+
+## 2. Windows API that returns 0 or does nothing (replace with real behaviour)
+
+All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows error code via SetLastError.
+
+- [ ] 2.1 Memory: GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock (route to the existing heap).
+- [ ] 2.2 Strings and locale: CompareStringEx, LCMapStringEx (use the LCMapStringW code at line 5848), lstrcmpA, GetGeoInfoA, GetUserGeoID, ExpandEnvironmentStringsA.
+- [ ] 2.3 Environment: GetEnvironmentVariableW, SetEnvironmentVariableA (match the existing A/W variants).
+- [ ] 2.4 Paths and files: GetSystemDirectoryW, SearchPathW, ReOpenFile, SetFileInformationByHandle, GetFileInformationByHandleEx, CompareFileTime, FileTimeToLocalFileTime, CreateHardLinkW.
+- [ ] 2.5 Threads and process: GetProcessTimes, GetThreadTimes, SetPriorityClass, SetThreadErrorMode, TerminateThread, SetHandleInformation, OpenEventA/W, OpenProcess, FlushProcessWriteBuffers, GetComputerNameW, DebugBreak.
+- [ ] 2.6 Module and process info: K32EnumProcessModules, K32GetModuleBaseNameA, K32GetModuleFileNameExA, K32GetModuleInformation, K32GetProcessMemoryInfo, CreateToolhelp32Snapshot, Process32FirstW/NextW (read from the module registry).
+- [ ] 2.7 Fibers: ConvertFiberToThread. Also `VerifyVersionInfoA` and `VerSetConditionMask` (reuse the W code).
+- [ ] 2.8 Named pipes (CallNamedPipe, ConnectNamedPipe, DisconnectNamedPipe, WaitNamedPipe, TransactNamedPipe, SetNamedPipeHandleState): either implement in-process pipes or return ERROR_NOT_SUPPORTED. Do not return 0 with no error.
+- [ ] 2.9 CopyFileExA/W, GetQueuedCompletionStatusEx, GlobalMemoryStatus, OpenFile, and the console functions (AllocConsole, FreeConsole, GetConsoleWindow, SetConsoleTitleA, SetConsoleScreenBufferSize, ReadConsoleInputA, FlushConsoleInputBuffer).
+- [ ] 2.10 `host_FlsAlloc` is defined twice (lines ~5764 and ~6989). Check they are in separate `#if` blocks. Keep exactly one.
+- [ ] 2.11 `LoadLibraryExW` (line ~2159) ignores its flags, and `LoadLibraryW` returns `image->base()`. Check `LOAD_LIBRARY_AS_DATAFILE`, `DONT_RESOLVE_DLL_REFERENCES`, and that a module not found sets error 126.
+- [ ] 2.12 `GetProcAddress` (line ~2071): on a miss, set error 127 and log the module and function name. Currently the game got 0x00007fff00031000 for some name, so confirm it comes from a real export table and not a placeholder.
+- [ ] 2.13 WinHTTP / WinINet / MSWSock (S27): implement the functions the game imports (socket, connect, send, recv, WSAStartup, WinHttpOpen and so on) to return real network errors on Android sockets. No fake success.
+
+## 3. Executor (CPU) gaps
+
+- [ ] 3.1 `runtime/src/x64_runtime.cpp:275-278`: remove the stale text "NOT AVAILABLE / cannot execute yet". Report the real state.
+- [ ] 3.2 S28 x87: fix `extF80_sqrt` (FSQRT(4.0) returns the wrong value), then restore the FSQRT test in `tests/test_x87.cpp`.
+- [ ] 3.3 S29 AVX/VEX: CPUID hides AVX. Add a table of the VEX opcodes the game uses (from census.json) and implement the missing ones in `x64_exec.cpp`, or keep AVX hidden and make every code path the game takes work without it.
+- [ ] 3.4 S30: print the exact opcode bytes, the module name and RVA on every unsupported instruction (already partly in the boot report). Implement each opcode that census.json lists as unsupported.
+- [ ] 3.5 Census: it reports `executor_supported=false` for movaps and adc, which the executor handles. Fix the census lookup so it asks the real decoder table.
+
+## 4. Memory (S49 follow-up)
+
+- [ ] 4.1 `ROTTR_MAX_REGIONS` is a fixed 65536 cap. Make the region table growable.
+- [ ] 4.2 Release the process-heap arenas when guest memory is destroyed (they can outlive it).
+- [ ] 4.3 Thread safety: guard the arena allocator with a lock or use per-thread arenas.
+
+## 5. Graphics: DXVK device and first frame (S33–S38)
+
+- [ ] 5.1 S33: `boot_report.cpp` probe says `library_probe_recorded=false`. Call `dlopen` on `libdxvk_d3d11.so` and `libdxvk_dxgi.so`, record the dlerror text, then call `D3D11CreateDevice` once and record the HRESULT.
+- [ ] 5.2 S34: guest COM callbacks. Host code that calls a guest-implemented interface (IUnknown vtable inside guest memory) needs a thunk that runs the guest CPU.
+- [ ] 5.3 S35: from the census, list which D3D11/DXGI methods the game calls. Remove each stub that returns E_NOTIMPL or does nothing, starting with the ones the game calls most.
+- [ ] 5.4 S36: connect the swap chain to the Vulkan surface (ANativeWindow): CreateSwapChain, GetBuffer, Present, ResizeBuffers. Handle surface lost and resize on rotate.
+- [ ] 5.5 S37: BC6H/BC7. `rottr_bc_decode` exists and nothing calls it. Query `textureCompressionBC` on Adreno 825 and, if it is missing, call the decoder when a BC texture is created.
+- [ ] 5.6 S38: re-implement the pipeline cache and render-scale setting that was lost when `vulkan_renderer.cpp` was restored to 7104cb7. Persist the cache to app storage.
+
+## 6. Audio, input, video (S39–S43)
+
+- [ ] 6.1 `audio/voice_mixer.cpp` and `audio/waveout.cpp` exist upstream: connect them to an Android output (AAudio or Oboe) in `jni_bridge.cpp`/CMake, with a real callback pulling from the mixer.
+- [ ] 6.2 XAudio2 and DirectSound entry points: route to the voice mixer, return real HRESULTs.
+- [ ] 6.3 Input: map touch and gamepad (Android `InputDevice` events through JNI) to XInput `XInputGetState` and DirectInput state. Vibration to `XInputSetState`.
+- [ ] 6.4 Bink video (bink2w64.dll): connect its frame output to the swap chain (via the D3D11 texture it renders to) and its audio to 6.1.
+
+## 7. App side (Java/Kotlin, JNI)
+
+- [ ] 7.1 `MainActivity`: NPE when handling the folder-picker result (`Bundle.getString` null). Null-check and show the error in the UI.
+- [ ] 7.2 S12: call `saf_set_writer` in `jni_bridge.cpp` so saves persist (only the opener is connected now).
+- [ ] 7.3 S44: pause/resume handling in `GameExecutionService` and `MainActivity` (surface destroyed, app backgrounded): pause the guest threads and the renderer, resume on return.
+- [ ] 7.4 S45: run ANALYZE automatically before the first Play if there is no census for the game build.
+
+## 8. Last
+
+- [ ] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (it is empty now because every import resolves to something).
+- [ ] 8.2 S47: connection audit. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
+- [ ] 8.3 S31 (interpreter speed) and S32 (FEXCore backend) need the owner's approval first. Do not add dependencies.
+
+## Order that gets the game furthest fastest
+1.1 → 1.2 → 1.5 → 1.4/1.6 → 2.1–2.7 → 5.1 → 5.4 → 3.x as the log names them → 6.x → 7.x.
