@@ -203,7 +203,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 - [x] 2.10 FLS allocation definition audit. Current `runtime/src/win32_host.cpp` has one `host_FlsAlloc` implementation (the other occurrence is its declaration); the host build in Actions run #204 compiles without duplicate-definition errors.
 - [x] 2.11 LoadLibrary flags and missing-module errors. `test_pe_modules` verifies unsupported LOAD_LIBRARY_AS_DATAFILE/DONT_RESOLVE_DLL_REFERENCES flags fail without mapping code, and a missing module reports ERROR_MOD_NOT_FOUND (126); LoadLibraryW returns the mapped image base.
 - [x] 2.12 GetProcAddress misses. `test_pe_modules` verifies a missing guest export returns ERROR_PROC_NOT_FOUND (127) and records the exact `base.dll!MissingFunc` name in the boot report; successful lookups resolve real registered/export-table addresses.
-- [ ] 2.13 WinHTTP / WinINet / MSWSock (S27): implement the functions the game imports (socket, connect, send, recv, WSAStartup, WinHttpOpen and so on) to return real network errors on Android sockets. No fake success.
+- [x] 2.13 WinHTTP / WinINet / MSWSock (S27, code done; phone pending). `win32_net.cpp` uses real Android sockets and WSA error mapping; `win32_extra.cpp` routes WinHTTP/WinINet through the Java `HttpURLConnection` bridge and returns documented errors when unavailable. `test_win32_net`, `test_s27_http` and `test_s27_http_bridge` cover socket errors, offline failure and the HTTP request/read/headers/close path. A real HTTPS GET on the phone remains unverified.
 
 ## 3. Executor (CPU) gaps
 
