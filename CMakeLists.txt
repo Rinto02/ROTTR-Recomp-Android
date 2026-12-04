@@ -468,6 +468,11 @@ target_link_libraries(test_x64_vex_audit PRIVATE rottr_core)
 target_compile_options(test_x64_vex_audit PRIVATE -Wall -Wextra -Werror)
 add_test(NAME x64_vex_audit COMMAND test_x64_vex_audit)
 
+add_executable(test_census_support tests/test_census_support.cpp)
+target_link_libraries(test_census_support PRIVATE rottr_core)
+target_compile_options(test_census_support PRIVATE -Wall -Wextra -Werror)
+add_test(NAME census_support COMMAND test_census_support)
+
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     add_executable(test_x64_differential tests/test_x64_differential.cpp)
     target_link_libraries(test_x64_differential PRIVATE rottr_core)

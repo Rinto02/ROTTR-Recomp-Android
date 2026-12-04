@@ -46,6 +46,31 @@ int main() {
             return 1;
     }
 
+    // ADC and MOVAPS have real executor handlers and are also reported as
+    // supported by the instruction census.
+    {
+        constexpr uint8_t code[] = {
+            0xb8,0x01,0,0,0,   // mov eax, 1
+            0xf9,               // stc
+            0x11,0xd8,           // adc eax, ebx
+            0x0f,0x28,0xc1,     // movaps xmm0, xmm1
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        cpu.gpr[3] = 0;
+        for (size_t i = 0; i < sizeof(cpu.xmm[1]); ++i)
+            cpu.xmm[1][i] = static_cast<uint8_t>(i * 13U + 7U);
+        const auto result = rottr::runX64Exec(cpu, guest, 16);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "executor must run ADC and MOVAPS") ||
+            !expect(cpu.gpr[0] == 2, "ADC must include the carry flag") ||
+            !expect(std::memcmp(cpu.xmm[0], cpu.xmm[1], sizeof(cpu.xmm[0])) == 0,
+                    "MOVAPS must copy its XMM source"))
+            return 1;
+    }
+
     // The instruction from the device log, where bink2w64.dll's TLS callback
     // stopped: 45 88 7b 08 = `mov byte ptr [r11+8], r15b`, followed by the
     // low-byte register moves that share the same GPR8 mapping.

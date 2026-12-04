@@ -31,6 +31,7 @@ extern "C" {
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 
 #if defined(__ANDROID__) && !defined(ROTTR_HOST_BUILD)
 #include <android/log.h>
@@ -7183,6 +7184,71 @@ bool x64ExecIsDefaultBackend() {
 #else
     return false;
 #endif
+}
+
+bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
+    if (mnemonic == nullptr) return false;
+    if (x64VexMnemonicSupported(mnemonic)) return true;
+
+    static const std::unordered_set<std::string> supported = {
+        "adc", "add", "and", "call", "clc", "cld", "cli", "cmc", "cmp",
+        "cmpxchg", "cmpxchg16b", "cqo", "dec", "div", "idiv", "imul", "inc",
+        "ja", "jae", "jb", "jbe", "jc", "je", "jg", "jge", "jl", "jle",
+        "jmp", "jna", "jnae", "jnb", "jnbe", "jnc", "jne", "jng", "jnge",
+        "jnl", "jnle", "jno", "jnp", "jns", "jnz", "jo", "jp", "jpe", "jpo",
+        "js", "jz", "lea", "leave", "loop", "loope", "loopne", "mov", "movsx",
+        "movsxd", "movzx", "mul", "neg", "nop", "not", "or", "pop", "popfq",
+        "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
+        "test", "xchg", "xadd", "xor", "popcnt", "lzcnt", "tzcnt",
+        "addss", "addsd", "subss", "subsd", "mulss", "mulsd", "divss", "divsd",
+        "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss",
+        "rsqrtss", "addps", "addpd", "subps", "subpd", "mulps", "mulpd",
+        "divps", "divpd", "sqrtps", "sqrtpd", "minps", "minpd", "maxps",
+        "maxpd", "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu",
+        "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd",
+        "ucomisd", "cvtsi2ss", "cvtsi2sd", "cvtss2si", "cvttss2si",
+        "cvtsd2si", "cvttsd2si", "cvtps2dq", "cvttps2dq", "cvtdq2ps",
+        "cvtss2sd", "cvtsd2ss", "cvtpd2ps", "cvtps2pd", "cvtdq2pd",
+        "cvtpd2dq", "shufps", "shufpd", "pshufd", "pshufhw", "pshuflw",
+        "unpcklps", "unpckhps", "unpcklpd", "unpckhpd", "punpcklbw",
+        "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq",
+        "punpcklqdq", "punpckhqdq", "packsswb", "packssdw", "packuswb",
+        "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+        "pmullw", "pmulld", "pminub", "pminuw", "pminud", "pmaxub", "pmaxuw",
+        "pmaxud", "pavgb", "pavgw", "pcmpeqb", "pcmpeqw", "pcmpeqd",
+        "pcmpeqq", "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq", "psllw",
+        "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad",
+        "pslldq", "psrldq", "pmaddwd", "psadbw", "pmovmskb", "movmskps",
+        "movmskpd", "movlps", "movhps", "movlhps", "movhlps", "movntps",
+        "movntpd", "movntdq", "maskmovdqu", "haddps", "haddpd", "hsubps",
+        "hsubpd", "addsubps", "addsubpd", "movddup", "pshufb", "phaddw",
+        "phaddd", "phsubw", "phsubd", "pmaddubsw", "phsubsw", "psignb",
+        "psignw", "psignd", "palignr", "pblendw", "pblendvb", "blendps",
+        "blendpd", "blendvps", "blendvpd", "dpps", "dppd", "ptest", "roundps",
+        "roundpd", "roundss", "roundsd", "extractps", "insertps", "pextrb",
+        "pextrw", "pextrd", "pextrq", "pinsrb", "pinsrw", "pinsrd", "pinsrq",
+        "pmuldq", "pminsb", "pminsd", "pmaxsb", "pmaxsd", "pmpsadbw",
+        "phminposuw", "protb", "protw", "protd", "protq", "crc32", "pcmpestri",
+        "pcmpestrm", "pcmpistri", "pcmpistrm",
+        "fld", "fild", "fst", "fstp", "fist", "fistp", "fadd", "faddp",
+        "fsub", "fsubp", "fmul", "fmulp", "fdiv", "fdivp", "fchs", "fabs",
+        "fsqrt", "fxch", "fucomp", "fucompp", "fcomi", "fucomi", "fnstcw",
+        "fnstsw", "fldcw", "fwait", "fxsave", "fxrstor", "f2xm1", "fyl2x",
+        "fptan", "fpatan", "fxtract", "fprem", "fprem1", "fscale",
+        "andn", "bextr", "blsi", "blsmsk", "blsr", "bzhi", "mulx", "pdep",
+        "pext", "rorx", "sarx", "shlx", "shrx", "aesenc", "aesenclast",
+        "aesdec", "aesdeclast", "aesimc", "aeskeygenassist", "pclmulqdq",
+        "cpuid", "rdtsc", "rdtscp", "xgetbv", "xsetbv", "xsave", "xsaveopt",
+        "xrstor", "bswap", "movbe", "seto", "setno", "setb", "setnb", "setz",
+        "setnz", "setbe", "setnbe", "sets", "setns", "setp", "setnp", "setl",
+        "setnl", "setle", "setnle", "cmovo", "cmovno", "cmovb", "cmovnb",
+        "cmovz", "cmovnz", "cmovbe", "cmovnbe", "cmovs", "cmovns", "cmovp",
+        "cmovnp", "cmovl", "cmovnl", "cmovle", "cmovnle", "loop", "jrcxz",
+        "bt", "bts", "btr", "btc", "rol", "ror", "rcl", "rcr", "shld", "shrd",
+        "ud2", "lahf", "sahf", "stc", "std", "enter", "prefetcht0", "prefetcht1",
+        "prefetcht2", "prefetchnta", "adcx", "adox"
+    };
+    return supported.find(mnemonic) != supported.end();
 }
 
 }  // namespace rottr

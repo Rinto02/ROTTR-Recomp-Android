@@ -3,7 +3,7 @@
 #include "rottr/pe_inspect.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_decode.h"
-#include "rottr/x64_vex_support.h"
+#include "rottr/x64_exec.h"
 
 #include <Zydis/Zydis.h>
 
@@ -16,7 +16,6 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -254,107 +253,6 @@ void readImports(ImageData& image) {
     }
 }
 
-bool supportedMnemonic(const std::string& mnemonic, const std::string& extension) {
-    static const std::unordered_set<std::string> supported = {
-        "add", "and", "call", "clc", "cld", "cli", "cmc", "cmp", "cqo", "dec",
-        "div", "idiv", "imul", "inc", "ja", "jae", "jb", "jbe", "jc", "je",
-        "jg", "jge", "jl", "jle", "jmp", "jna", "jnae", "jnb", "jnbe", "jnc",
-        "jne", "jng", "jnge", "jnl", "jnle", "jno", "jnp", "jns", "jnz", "jo",
-        "jp", "jpe", "jpo", "js", "jz", "lea", "leave", "loop", "loope", "loopne",
-        "mov", "movsx", "movsxd", "movzx", "mul", "neg", "nop", "not", "or", "pop",
-        "popfq", "push", "pushfq", "ret", "sal", "sar", "sbb", "shl", "shr", "sub",
-        "test", "xchg", "xor",
-        "popcnt", "lzcnt", "tzcnt"
-    };
-    // B4.1 scalar float SSE/SSE2 arithmetic; B4.2 packed arithmetic + compares.
-    static const std::unordered_set<std::string> supportedSse = {
-        "addss", "addsd", "subss", "subsd", "mulss", "mulsd", "divss", "divsd",
-        "sqrtss", "sqrtsd", "minss", "minsd", "maxss", "maxsd", "rcpss", "rsqrtss",
-        "addps", "addpd", "subps", "subpd", "mulps", "mulpd", "divps", "divpd",
-        "sqrtps", "sqrtpd", "minps", "minpd", "maxps", "maxpd",
-        "cmpps", "cmppd", "cmpss", "cmpsd", "comiss", "ucomiss", "comisd", "ucomisd",
-        "cvtsi2ss", "cvtsi2sd", "cvtss2si", "cvttss2si", "cvtsd2si", "cvttsd2si",
-        "cvtps2dq", "cvttps2dq", "cvtdq2ps", "cvtss2sd", "cvtsd2ss",
-        "cvtpd2ps", "cvtps2pd", "cvtdq2pd", "cvtpd2dq",
-        "shufps", "shufpd", "pshufd", "pshufhw", "pshuflw",
-        "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
-        "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd",
-        "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
-        "packsswb", "packssdw", "packuswb",
-        "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
-        "pmullw", "pmulld", "pminub", "pminuw", "pminud", "pmaxub", "pmaxuw", "pmaxud",
-        "pavgb", "pavgw", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq",
-        "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq",
-        "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad",
-        "pslldq", "psrldq", "pmaddwd", "psadbw", "pmovmskb", "movmskps", "movmskpd",
-        "movlps", "movhps", "movlhps", "movhlps", "movntps", "movntpd", "movntdq",
-        "maskmovdqu",
-        "haddps", "haddpd", "hsubps", "hsubpd", "addsubps", "addsubpd", "movddup",
-        "pshufb", "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "phsubsw",
-        "psignb", "psignw", "psignd", "palignr",
-        "pblendw", "pblendvb", "blendps", "blendpd", "blendvps", "blendvpd",
-        "dpps", "dppd", "ptest", "roundps", "roundpd", "roundss", "roundsd",
-        "extractps", "insertps", "pextrb", "pextrw", "pextrd", "pextrq",
-        "pinsrb", "pinsrw", "pinsrd", "pinsrq", "pmuldq", "pminsb", "pminsd",
-        "pmaxsb", "pmaxsd", "pmpsadbw", "phminposuw", "protb", "protw", "protd", "protq",
-        "crc32", "pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"
-    };
-    // B6.2 x87 loads/stores/arithmetic.
-    static const std::unordered_set<std::string> supportedX87 = {
-        "fld", "fild", "fst", "fstp", "fist", "fistp",
-        "fadd", "faddp", "fsub", "fsubp", "fmul", "fmulp", "fdiv", "fdivp",
-        "fchs", "fabs", "fsqrt", "fxch",
-        "fucomp", "fucompp", "fcomi", "fucomi",
-        "fnstcw", "fnstsw", "fldcw", "fwait", "fxsave", "fxrstor",
-        "f2xm1", "fyl2x", "fptan", "fpatan", "fxtract", "fprem", "fprem1", "fscale"
-    };
-    static const std::unordered_set<std::string> supportedBmi1 = {
-        "andn", "bextr", "blsi", "blsmsk", "blsr", "tzcnt"
-    };
-    static const std::unordered_set<std::string> supportedBmi2 = {
-        "bzhi", "mulx", "pdep", "pext", "rorx", "sarx", "shlx", "shrx"
-    };
-    if (extension == "BMI1")
-        return supportedBmi1.find(mnemonic) != supportedBmi1.end();
-    if (extension == "BMI2")
-        return supportedBmi2.find(mnemonic) != supportedBmi2.end();
-    if (extension == "POPCNT") return mnemonic == "popcnt";
-    if (extension == "LZCNT") return mnemonic == "lzcnt";
-    if (extension == "CX16") return mnemonic == "cmpxchg16b";
-    if (extension == "RDTSCP") return mnemonic == "rdtscp";
-    if (extension == "PENTIUM")
-        return mnemonic == "cpuid" || mnemonic == "rdtsc";
-    if (extension == "FXSAVE")
-        return mnemonic == "fxsave" || mnemonic == "fxrstor";
-    if (extension == "BASE")
-        return supported.find(mnemonic) != supported.end();
-    if (extension == "X87")
-        return supportedX87.find(mnemonic) != supportedX87.end();
-    // B7.2 VEX-encoded forms (AVX/AVX2/FMA/F16C). The executor's handler
-    // table is the only source of truth, so the census cannot report a VEX
-    // instruction as supported when execVex has no case for it (S29 audit).
-    if (extension == "AVX" || extension == "AVX2" || extension == "FMA" ||
-        extension == "F16C")
-        return x64VexMnemonicSupported(mnemonic.c_str());
-    static const std::unordered_set<std::string> supportedAes = {
-        "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc",
-        "aeskeygenassist"
-    };
-    if (extension == "AES")
-        return supportedAes.find(mnemonic) != supportedAes.end();
-    if (extension == "PCLMULQDQ")
-        return mnemonic == "pclmulqdq";
-    if (extension == "XSAVE")
-        return mnemonic == "xgetbv" || mnemonic == "xsetbv" ||
-               mnemonic == "xsave" || mnemonic == "xsaveopt" ||
-               mnemonic == "xrstor";
-    if (extension == "SSE" || extension == "SSE2" ||
-        extension == "SSE3" || extension == "SSSE3" ||
-        extension == "SSE4" || extension == "SSE4A")
-        return supportedSse.find(mnemonic) != supportedSse.end();
-    return false;
-}
-
 void scanCode(ImageData& image, std::map<std::pair<std::string, std::string>, InstructionCount>& counts,
               ImageSummary& summary) {
     for (const PeSection& section : image.report.sections) {
@@ -381,7 +279,7 @@ void scanCode(ImageData& image, std::map<std::pair<std::string, std::string>, In
             auto& count = counts[key];
             count.mnemonic = mnemonic;
             count.extension = extension;
-            count.supported = supportedMnemonic(mnemonic, extension);
+            count.supported = x64ExecutorSupportsMnemonic(mnemonic.c_str());
             ++count.count;
             ++summary.instructions;
             offset += instruction.length;

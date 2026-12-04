@@ -17,6 +17,9 @@ X64RunResult runX64Exec(rottr_cpu& cpu, const X64GuestMemory& memory,
 // True when runX64Backend dispatches to runX64Exec.
 bool x64ExecIsDefaultBackend();
 
+// Shared by the executor's coverage metadata and census.
+bool x64ExecutorSupportsMnemonic(const char* mnemonic);
+
 // Number of Jcc instructions so far executed by the fused compare-and-branch
 // path instead of a full executor loop iteration. Diagnostic counter for the
 // S31 performance test.
