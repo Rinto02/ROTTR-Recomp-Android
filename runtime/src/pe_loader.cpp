@@ -1286,7 +1286,9 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
         entry->initialized = true;
         return true;
     }
-    if (entry->initialized || entry->initializing) return true;
+    if (entry->initialized || entry->initializing ||
+        entry->ownershipGateRejected)
+        return true;
     entry->initializing = true;
     const std::vector<std::string> dependencies = entry->dependencies;
     for (const std::string& dependency : dependencies) {
@@ -1315,11 +1317,12 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
         }
     }
     if (entry == nullptr || entry->failed) return false;
+    const std::string entryName = entry->name;
     // E1: the shipped C/C++ runtime (ucrtbase/vcruntime140/msvcp140) always
     // has its static TLS template ready; it is loaded as a real module and its
     // exports (malloc/free, memcpy, operator new, _initterm, _CxxThrowException,
     // ...) are used directly rather than shadowed by host stubs.
-    std::string loweredName = entry->name;
+    std::string loweredName = entryName;
     for (char& c : loweredName)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const bool crtModule = loweredName == "ucrtbase.dll" ||
@@ -1327,36 +1330,48 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
                            loweredName == "msvcp140.dll";
     const bool tlsReady = staticTlsReady || crtModule ||
                           image->staticTlsSlotIndex_ != 0xffffffffU;
-    const bool isOwnershipModule = isOwnershipCheckModule(entry->name);
+    const bool isOwnershipModule = isOwnershipCheckModule(entryName);
     if (!isOwnershipModule && image->hasTls() && !tlsReady) {
         entry->initializing = false;
         entry->failed = true;
-        noteFailedModule(entry->name);
+        noteFailedModule(entryName);
         return false;
     }
 
     uint64_t result = 0;
     const bool tlsOk = !image->hasTls() || image->runTlsCallbacks(cpu, memory);
-    const bool dllMainOk = image->callDllMain(cpu, memory, 1U, result);
-    const bool initialized = tlsOk && dllMainOk && result != 0;
-
-    if (!initialized && isOwnershipModule) {
-        // Steam/EOS ownership gate: TLS callbacks or DllMain returned FALSE
-        // (no Steam client on Android). Report HG-1 but allow boot to continue.
-        const char* reason = tlsOk ? "DllMain returned FALSE" : "TLS callbacks failed";
-        noteOwnershipGateUnavailable(entry->name, reason);
-        // Treat as initialized so boot proceeds.
+    const bool dllMainOk =
+            tlsOk && image->callDllMain(cpu, memory, 1U, result);
+    if (!tlsOk || !dllMainOk) {
+        for (Module& module : modules_) {
+            if (module.image.get() != image) continue;
+            module.initializing = false;
+            module.failed = true;
+            break;
+        }
+        noteFailedModule(entry->name);
+        return false;
     }
+
+    const bool initialized = result != 0;
+    const bool ownershipGateRejected = !initialized && isOwnershipModule;
+
+    if (ownershipGateRejected)
+        noteOwnershipGateUnavailable(
+                entryName,
+                "DllMain returned FALSE for DLL_PROCESS_ATTACH");
 
     for (Module& module : modules_) {
         if (module.image.get() != image) continue;
         module.initializing = false;
-        module.initialized = initialized || isOwnershipModule;
-        module.failed = !initialized && !isOwnershipModule;
+        module.initialized = initialized;
+        module.failed = !initialized && !ownershipGateRejected;
+        module.ownershipGateRejected = ownershipGateRejected;
         break;
     }
-    if (!initialized && entry != nullptr) noteFailedModule(entry->name);
-    return initialized || isOwnershipModule;
+    if (!initialized && !ownershipGateRejected)
+        noteFailedModule(entryName);
+    return initialized || ownershipGateRejected;
 }
 
 bool PeModuleRegistry::runTlsCallbacks(PeImage* image, rottr_cpu& cpu,

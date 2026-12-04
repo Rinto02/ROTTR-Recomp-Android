@@ -315,6 +315,7 @@ private:
         bool failed = false;
         bool initializing = false;
         bool initialized = false;
+        bool ownershipGateRejected = false;
         std::vector<std::string> dependencies;
     };
 

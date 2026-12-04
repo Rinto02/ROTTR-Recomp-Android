@@ -31,6 +31,7 @@ std::vector<uint8_t> ownershipDll() {
     builder.raw(0x200, {0x31, 0xc0, 0xc3});
     return builder.build();
 }
+
 }  // namespace
 
 int main() {
@@ -66,6 +67,7 @@ int main() {
     rottr::X64GuestMemory guest{
             guestBase, static_cast<uint8_t*>(guestRegion.host), guestSize,
             true, true};
+
     rottr_cpu cpu{};
     rottr_cpu_reset(&cpu, 0, guestBase + 0xff800U);
 
@@ -74,10 +76,10 @@ int main() {
         return 1;
 
     const std::string line = rottr::ownershipGateLine();
-    if (!expect(line.rfind("HG-1: ownership check could not be satisfied "
-                           "legitimately (steam_api64.dll: DllMain",
-                    0) == 0,
-                "the gate line must name steam_api64.dll and the real failure")) {
+    if (!expect(line.find("HG-1: ownership check could not be satisfied "
+                          "legitimately (steam_api64.dll: DllMain returned FALSE "
+                          "for DLL_PROCESS_ATTACH)") != std::string::npos,
+                "the gate line must name the module and its actual DllMain result")) {
         std::fprintf(stderr, "  gate=\"%s\"\n", line.c_str());
         return 1;
     }
