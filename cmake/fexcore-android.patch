@@ -38,6 +38,18 @@ index 138d7ff..6762436 100644
        OUTPUT_VARIABLE GIT_HASH
        ERROR_QUIET
        OUTPUT_STRIP_TRAILING_WHITESPACE)
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index fa9c8c8..6fc99a2 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -12,6 +12,7 @@ $end_info$
+ */
+ 
+ #include "Interface/Context/Context.h"
++#include <FEXCore/Utils/AtomicRefPolyfill.h>
+ #include "Interface/Core/LookupCache.h"
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Core/Interpreter/InterpreterOps.h"
 diff --git a/FEXCore/Source/Utils/AllocatorHooks.cpp b/FEXCore/Source/Utils/AllocatorHooks.cpp
 index 63f84a8..e92f0cb 100644
 --- a/FEXCore/Source/Utils/AllocatorHooks.cpp
@@ -68,6 +80,18 @@ index 63f84a8..e92f0cb 100644
  }
  void aligned_free(void* ptr) {
    return ::free(ptr);
+diff --git a/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp b/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
+index 01e5bb2..ebd39e7 100644
+--- a/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
++++ b/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ 
+ #include "Interface/Core/CPUBackend.h"
++#include <FEXCore/Utils/AtomicRefPolyfill.h>
+ #include "Interface/Context/Context.h"
+ #include <FEXCore/Utils/SpinWaitLock.h>
+ 
 diff --git a/FEXCore/Source/Utils/FileUtils.cpp b/FEXCore/Source/Utils/FileUtils.cpp
 index d3e62ca..f47b96d 100644
 --- a/FEXCore/Source/Utils/FileUtils.cpp
@@ -86,6 +110,89 @@ index d3e62ca..f47b96d 100644
  static inline bool unlinkat(int fd, const char* path, bool dir) {
    if (::unlinkat(fd, path, dir ? AT_REMOVEDIR : 0) == -1) {
      return errno == ENOENT;
+diff --git a/FEXCore/Source/Utils/atomic_bitset.h b/FEXCore/Source/Utils/atomic_bitset.h
+index b4add11..60499f9 100644
+--- a/FEXCore/Source/Utils/atomic_bitset.h
++++ b/FEXCore/Source/Utils/atomic_bitset.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ #include <FEXCore/Utils/Allocator.h>
++#include <FEXCore/Utils/AtomicRefPolyfill.h>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/MathUtils.h>
+ 
+diff --git a/FEXCore/include/FEXCore/Utils/AtomicRefPolyfill.h b/FEXCore/include/FEXCore/Utils/AtomicRefPolyfill.h
+new file mode 100644
+index 0000000..e106dbe
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Utils/AtomicRefPolyfill.h
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++// Polyfill for std::atomic_ref on toolchains (e.g. Android NDK 27) whose
++// libc++ does not provide it. Uses compiler __atomic builtins, which Clang
++// supports on every target. Only active when the standard library lacks
++// std::atomic_ref, so platforms that provide it are unaffected.
++#if !defined(__cpp_lib_atomic_ref)
++
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++
++namespace std {
++
++template <typename T>
++struct atomic_ref {
++  T* ptr;
++
++  atomic_ref(T& ref) noexcept : ptr(&ref) {}
++
++  T load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_load_n(ptr, static_cast<int>(order));
++  }
++
++  void store(T val, std::memory_order order = std::memory_order_seq_cst) noexcept {
++    __atomic_store_n(ptr, val, static_cast<int>(order));
++  }
++
++  bool compare_exchange_strong(T& expected, T desired,
++                              std::memory_order succ = std::memory_order_seq_cst,
++                              std::memory_order fail = std::memory_order_seq_cst) noexcept {
++    return __atomic_compare_exchange_n(ptr, &expected, desired, false,
++                                       static_cast<int>(succ), static_cast<int>(fail));
++  }
++
++  T fetch_add(T val, std::memory_order order = std::memory_order_seq_cst) noexcept {
++    return __atomic_fetch_add(ptr, val, static_cast<int>(order));
++  }
++
++  T fetch_sub(T val, std::memory_order order = std::memory_order_seq_cst) noexcept {
++    return __atomic_fetch_sub(ptr, val, static_cast<int>(order));
++  }
++
++  T operator++() noexcept { return __atomic_add_fetch(ptr, T(1), __ATOMIC_SEQ_CST); }
++  T operator++(int) noexcept { return __atomic_fetch_add(ptr, T(1), __ATOMIC_SEQ_CST); }
++  T operator--() noexcept { return __atomic_sub_fetch(ptr, T(1), __ATOMIC_SEQ_CST); }
++  T operator--(int) noexcept { return __atomic_fetch_sub(ptr, T(1), __ATOMIC_SEQ_CST); }
++};
++
++} // namespace std
++
++#endif // !__cpp_lib_atomic_ref
+diff --git a/FEXCore/include/FEXCore/Utils/SHMStats.h b/FEXCore/include/FEXCore/Utils/SHMStats.h
+index c5844fe..1e9dd19 100644
+--- a/FEXCore/include/FEXCore/Utils/SHMStats.h
++++ b/FEXCore/include/FEXCore/Utils/SHMStats.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ #include <atomic>
++#include <FEXCore/Utils/AtomicRefPolyfill.h>
+ #include <cstddef>
+ #include <cstdint>
+ 
 diff --git a/FEXCore/include/FEXCore/Utils/SpinWaitLock.h b/FEXCore/include/FEXCore/Utils/SpinWaitLock.h
 index af59a6e..c54a2aa 100644
 --- a/FEXCore/include/FEXCore/Utils/SpinWaitLock.h
@@ -219,6 +326,18 @@ index af59a6e..c54a2aa 100644
  }
  
  #undef SPINLOOP_8BIT
+diff --git a/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h b/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
+index bf1bd2b..ed579c7 100644
+--- a/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
++++ b/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ #include <atomic>
++#include <FEXCore/Utils/AtomicRefPolyfill.h>
+ #include <cstdint>
+ #include <limits.h>
+ 
 diff --git a/FEXCore/include/FEXCore/fextl/functional.h b/FEXCore/include/FEXCore/fextl/functional.h
 index 8e8ed65..8a94bc9 100644
 --- a/FEXCore/include/FEXCore/fextl/functional.h
