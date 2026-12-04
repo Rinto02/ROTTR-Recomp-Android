@@ -24,6 +24,12 @@ jobs:
   fexcore-android:
     name: FEXCore arm64-v8a
     runs-on: ubuntu-24.04
+    # Same image as the APK job, so the NDK path below is the pinned one.
+    container:
+      image: ghcr.io/rinto02/rottr-android-builder:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
