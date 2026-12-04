@@ -3,6 +3,7 @@
 #include "rottr/x64_bridge.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -41,6 +42,31 @@ uint64_t host_GetFileSize(uint64_t handle, uint64_t highSizePtr,
 uint64_t host_GetFileSizeEx(uint64_t handle, uint64_t sizePtr,
                             uint64_t, uint64_t, uint64_t, uint64_t,
                             uint64_t, uint64_t);
+uint64_t host_GetFileInformationByHandle(uint64_t handle, uint64_t info,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t);
+uint64_t host_GetFileInformationByHandleEx(uint64_t handle, uint64_t infoClass,
+                                          uint64_t info, uint64_t size,
+                                          uint64_t, uint64_t, uint64_t,
+                                          uint64_t);
+uint64_t host_SetFileInformationByHandle(uint64_t handle, uint64_t infoClass,
+                                         uint64_t info, uint64_t size,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t);
+uint64_t host_ReOpenFile(uint64_t handle, uint64_t access, uint64_t share,
+                         uint64_t flags, uint64_t, uint64_t, uint64_t,
+                         uint64_t);
+uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
+                               uint64_t newPositionPtr, uint64_t method,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_CompareFileTime(uint64_t first, uint64_t second,
+                              uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t);
+uint64_t host_FileTimeToLocalFileTime(uint64_t input, uint64_t output,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t);
+uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_FlushFileBuffers(uint64_t handle, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_SetFilePointerEx(uint64_t handle, uint64_t distance,
@@ -343,6 +369,31 @@ int main() {
             return static_cast<uint64_t>(-1);
         return result;
     };
+    auto putWide = [&](size_t offset, const std::u16string& text) {
+        std::fill(guestData.begin() + offset,
+                  guestData.begin() + std::min(offset + 0x100, guestData.size()),
+                  0);
+        std::memcpy(guestData.data() + offset, text.data(),
+                    text.size() * sizeof(char16_t));
+        return guestBase + offset;
+    };
+    auto invokeGuestApi = [&](const char* api, uint64_t rcx, uint64_t rdx,
+                              uint64_t r8, uint64_t r9,
+                              const uint64_t stackArgs[4]) {
+        guestCpu.gpr[1] = rcx;
+        guestCpu.gpr[2] = rdx;
+        guestCpu.gpr[8] = r8;
+        guestCpu.gpr[9] = r9;
+        std::memcpy(guestData.data() + 0x828, stackArgs,
+                    sizeof(uint64_t) * 4);
+        const uint64_t proc =
+            rottr::resolveHostExport("kernel32.dll", api, 0, false);
+        uint64_t result = 0;
+        if (proc == 0 ||
+            !rottr::callHostProc(proc, guestCpu, guestMemory, result))
+            return static_cast<uint64_t>(-1);
+        return result;
+    };
 
     const std::string unicodeUtf8Path =
         testDirPath + "/\xCE\xA9Wide.txt";
@@ -379,6 +430,233 @@ int main() {
                     !std::filesystem::exists(unicodeUtf8Dir),
                 "RemoveDirectoryW must remove an empty UTF-16 directory"))
         return 1;
+
+    // ---- TODO 2.4: system paths, search, handle metadata and file times ----
+    const uint64_t noStackArgs[4] = {};
+    const uint64_t systemOutput = guestBase + 0x400;
+    const uint64_t systemLength = invokeGuestApi(
+            "GetSystemDirectoryW", systemOutput, 128, 0, 0, noStackArgs);
+    const std::u16string expectedSystem = u"C:\\Windows\\System32";
+    if (!expect(systemLength == expectedSystem.size() &&
+                    std::memcmp(guestData.data() + 0x400,
+                                expectedSystem.c_str(),
+                                (expectedSystem.size() + 1) *
+                                        sizeof(char16_t)) == 0,
+                "GetSystemDirectoryW must write the system directory"))
+        return 1;
+    const uint64_t shortSystemLength = invokeGuestApi(
+            "GetSystemDirectoryW", systemOutput, 2, 0, 0, noStackArgs);
+    if (!expect(shortSystemLength == expectedSystem.size() + 1 &&
+                    rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 122,
+                "GetSystemDirectoryW must report required capacity"))
+        return 1;
+
+    const std::string searchFile = testDirPath + "/SearchTarget.dat";
+    {
+        FILE* file = std::fopen(searchFile.c_str(), "wb");
+        if (!file) {
+            std::fprintf(stderr, "cannot create SearchPathW test file\n");
+            return 1;
+        }
+        std::fputs("search", file);
+        std::fclose(file);
+    }
+    const uint64_t searchDirPtr = putWide(0x100, widen(testDirPath));
+    const uint64_t searchNamePtr = putWide(0x200, u"SearchTarget");
+    const uint64_t searchExtPtr = putWide(0x300, u".dat");
+    const uint64_t searchOutput = guestBase + 0x400;
+    const uint64_t filePartOutput = guestBase + 0x700;
+    const uint64_t searchStack[4] = {searchOutput, filePartOutput, 0, 0};
+    const uint64_t searchLength = invokeGuestApi(
+            "SearchPathW", searchDirPtr, searchNamePtr, searchExtPtr, 256,
+            searchStack);
+    const std::u16string expectedSearch =
+            widen(testDirPath + "/SearchTarget.dat");
+    uint64_t filePartAddress = 0;
+    std::memcpy(&filePartAddress, guestData.data() + 0x700,
+                sizeof(filePartAddress));
+    const size_t baseNameLength = std::u16string(u"SearchTarget.dat").size();
+    if (!expect(searchLength == expectedSearch.size() &&
+                    std::memcmp(guestData.data() + 0x400,
+                                expectedSearch.c_str(),
+                                (expectedSearch.size() + 1) *
+                                        sizeof(char16_t)) == 0 &&
+                    filePartAddress == searchOutput +
+                            (expectedSearch.size() - baseNameLength) *
+                                    sizeof(char16_t),
+                "SearchPathW must resolve extension and file-part output"))
+        return 1;
+    const uint64_t shortSearchStack[4] = {searchOutput, 0, 0, 0};
+    const uint64_t requiredSearch = invokeGuestApi(
+            "SearchPathW", searchDirPtr, searchNamePtr, searchExtPtr, 2,
+            shortSearchStack);
+    if (!expect(requiredSearch == expectedSearch.size() + 1 &&
+                    rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 122,
+                "SearchPathW must return required capacity when buffer is short"))
+        return 1;
+
+    const std::string metadataFilePath = testDirPath + "/Metadata.bin";
+    {
+        FILE* file = std::fopen(metadataFilePath.c_str(), "wb");
+        if (!file) {
+            std::fprintf(stderr, "cannot create file metadata test file\n");
+            return 1;
+        }
+        std::fputs("metadata-data", file);
+        std::fclose(file);
+    }
+    uint64_t metadataHandle = rottr::host_CreateFileA(
+            reinterpret_cast<uint64_t>(metadataFilePath.c_str()),
+            kGenericRead | kGenericWrite, 0, 0, 3, 0, 0, 0);
+    if (!expect(metadataHandle != static_cast<uint64_t>(-1) &&
+                        metadataHandle != 0,
+                "metadata test file must open read/write"))
+        return 1;
+    uint8_t standardInfo[24] = {};
+    if (!expect(rottr::host_GetFileInformationByHandleEx(
+                        metadataHandle, 1,
+                        reinterpret_cast<uint64_t>(standardInfo),
+                        sizeof(standardInfo), 0, 0, 0, 0) == 1,
+                "GetFileInformationByHandleEx must return standard metadata"))
+        return 1;
+    int64_t metadataSize = 0;
+    std::memcpy(&metadataSize, standardInfo + 8, sizeof(metadataSize));
+    if (!expect(metadataSize == 13 && standardInfo[21] == 0,
+                "standard metadata must report file size and non-directory"))
+        return 1;
+    uint8_t legacyInfo[52] = {};
+    if (!expect(rottr::host_GetFileInformationByHandle(
+                        metadataHandle, reinterpret_cast<uint64_t>(legacyInfo),
+                        0, 0, 0, 0, 0, 0) == 1 &&
+                    legacyInfo[36] == 13,
+                "GetFileInformationByHandle must report the file size"))
+        return 1;
+    uint8_t nameInfo[128] = {};
+    if (!expect(rottr::host_GetFileInformationByHandleEx(
+                        metadataHandle, 2, reinterpret_cast<uint64_t>(nameInfo),
+                        sizeof(nameInfo), 0, 0, 0, 0) == 1,
+                "GetFileInformationByHandleEx must return the file name"))
+        return 1;
+    uint32_t fileNameBytes = 0;
+    std::memcpy(&fileNameBytes, nameInfo, sizeof(fileNameBytes));
+    if (!expect(fileNameBytes == std::u16string(u"Metadata.bin").size() *
+                                         sizeof(char16_t) &&
+                    std::memcmp(nameInfo + sizeof(fileNameBytes),
+                                u"Metadata.bin", fileNameBytes) == 0,
+                "FileNameInfo must contain the UTF-16 basename"))
+        return 1;
+    uint8_t basicInfo[40] = {};
+    if (!expect(rottr::host_GetFileInformationByHandleEx(
+                        metadataHandle, 0, reinterpret_cast<uint64_t>(basicInfo),
+                        sizeof(basicInfo), 0, 0, 0, 0) == 1,
+                "GetFileInformationByHandleEx must return basic metadata"))
+        return 1;
+    int64_t unsupportedCreationTime[4] = {1, 0, 0, 0};
+    if (!expect(rottr::host_SetFileInformationByHandle(
+                        metadataHandle, 0,
+                        reinterpret_cast<uint64_t>(unsupportedCreationTime),
+                        40, 0, 0, 0, 0) == 0 &&
+                    rottr::host_GetLastError(
+                        0, 0, 0, 0, 0, 0, 0, 0) == 50,
+                "unsupported creation-time updates must fail explicitly"))
+        return 1;
+    int64_t metadataFileSize = 0;
+    const int64_t shortenedSize = 4;
+    if (!expect(rottr::host_SetFileInformationByHandle(
+                        metadataHandle, 6,
+                        reinterpret_cast<uint64_t>(&shortenedSize),
+                        sizeof(shortenedSize), 0, 0, 0, 0) == 1 &&
+                    rottr::host_GetFileSizeEx(
+                        metadataHandle,
+                        reinterpret_cast<uint64_t>(&metadataFileSize),
+                        0, 0, 0, 0, 0, 0) == 1 &&
+                    metadataFileSize == shortenedSize,
+                "SetFileInformationByHandle EOF class must truncate the file"))
+        return 1;
+    const int64_t restoredSize = 13;
+    if (!expect(rottr::host_SetFileInformationByHandle(
+                        metadataHandle, 6,
+                        reinterpret_cast<uint64_t>(&restoredSize),
+                        sizeof(restoredSize), 0, 0, 0, 0) == 1,
+                "SetFileInformationByHandle must restore the file length"))
+        return 1;
+    rottr::host_CloseHandle(metadataHandle, 0, 0, 0, 0, 0, 0, 0);
+
+    uint64_t reopenSource = rottr::host_CreateFileA(
+            reinterpret_cast<uint64_t>(testFile), kGenericRead, 0, 0, 3, 0, 0, 0);
+    uint64_t originalPosition = 0;
+    if (!expect(rottr::host_SetFilePointerEx(
+                        reopenSource, 5,
+                        reinterpret_cast<uint64_t>(&originalPosition), 0,
+                        0, 0, 0, 0) == 1,
+                "ReOpenFile fixture must seek the original handle"))
+        return 1;
+    const uint64_t reopened = rottr::host_ReOpenFile(
+            reopenSource, kGenericRead, 0, 0, 0, 0, 0, 0);
+    uint8_t reopenedByte = 0;
+    uint32_t reopenedCount = 0;
+    if (!expect(reopened != static_cast<uint64_t>(-1) && reopened != 0 &&
+                    rottr::host_ReadFile(
+                        reopened, reinterpret_cast<uint64_t>(&reopenedByte), 1,
+                        reinterpret_cast<uint64_t>(&reopenedCount), 0, 0, 0,
+                        0) == 1 &&
+                    reopenedByte == 'H' && reopenedCount == 1,
+                "ReOpenFile must create an independently positioned handle"))
+        return 1;
+    uint8_t originalByte = 0;
+    if (!expect(rottr::host_ReadFile(
+                        reopenSource, reinterpret_cast<uint64_t>(&originalByte),
+                        1, 0, 0, 0, 0, 0) == 1 &&
+                    originalByte == ',',
+                "ReOpenFile must not share the original file position"))
+        return 1;
+    rottr::host_CloseHandle(reopened, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_CloseHandle(reopenSource, 0, 0, 0, 0, 0, 0, 0);
+
+    uint64_t firstTime = 100;
+    uint64_t secondTime = 101;
+    if (!expect(rottr::host_CompareFileTime(
+                        reinterpret_cast<uint64_t>(&firstTime),
+                        reinterpret_cast<uint64_t>(&secondTime),
+                        0, 0, 0, 0, 0, 0) == static_cast<uint64_t>(-1),
+                "CompareFileTime must order FILETIME values"))
+        return 1;
+    const char* oldTimezone = std::getenv("TZ");
+    const bool hadTimezone = oldTimezone != nullptr;
+    const std::string savedTimezone = hadTimezone ? oldTimezone : "";
+    setenv("TZ", "UTC-02", 1);
+    tzset();
+    const uint64_t utcTime = 132223104000000123ULL;
+    uint64_t localTime = 0;
+    const uint64_t conversionResult = rottr::host_FileTimeToLocalFileTime(
+            reinterpret_cast<uint64_t>(&utcTime),
+            reinterpret_cast<uint64_t>(&localTime), 0, 0, 0, 0, 0, 0);
+    if (hadTimezone)
+        setenv("TZ", savedTimezone.c_str(), 1);
+    else
+        unsetenv("TZ");
+    tzset();
+    if (!expect(conversionResult == 1 &&
+                    localTime == utcTime + 2ULL * 60 * 60 * 10000000ULL,
+                "FileTimeToLocalFileTime must apply the local UTC offset"))
+        return 1;
+
+    const std::string hardLinkPath = testDirPath + "/HelloWorld.link";
+    const uint64_t hardLinkResult = invokeGuestApi(
+            "CreateHardLinkW", putWide(0x100, widen(hardLinkPath)),
+            putWide(0x200, widen(testFileStr)), 0, 0, noStackArgs);
+    struct stat originalStat {};
+    struct stat linkStat {};
+    if (!expect(hardLinkResult == 1 &&
+                    ::stat(testFile, &originalStat) == 0 &&
+                    ::stat(hardLinkPath.c_str(), &linkStat) == 0 &&
+                    originalStat.st_ino == linkStat.st_ino &&
+                    originalStat.st_dev == linkStat.st_dev,
+                "CreateHardLinkW must create a real link to the same file"))
+        return 1;
+    std::filesystem::remove(hardLinkPath, cleanupError);
+    std::filesystem::remove(searchFile, cleanupError);
+    std::filesystem::remove(metadataFilePath, cleanupError);
 
     const std::string deleteFileStr = testDirPath + "/DeleteA.txt";
     const char* deleteFile = deleteFileStr.c_str();

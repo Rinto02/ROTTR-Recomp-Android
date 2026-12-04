@@ -2563,6 +2563,75 @@ extern "C" uint64_t host_CreateFileW(uint64_t namePtr, uint64_t access,
     return host_CreateFileA(reinterpret_cast<uint64_t>(path.c_str()), access,
                             share, sa, disp, flags, templateFile, 0);
 }
+extern "C" uint64_t host_ReOpenFile(uint64_t originalHandle,
+                                    uint64_t desiredAccess, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    std::string path;
+    bool wasSaf = false;
+    uint64_t safSize = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(originalHandle);
+        if (it == g_handles.end() || it->second.type != 1) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return static_cast<uint64_t>(-1);
+        }
+        path = it->second.path;
+        wasSaf = it->second.safFd >= 0;
+        safSize = it->second.safSize;
+    }
+    if (path.empty()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    const bool readable = desiredAccess == 0 ||
+            (desiredAccess & (0x80000000ULL | 0x10000000ULL | 0x1ULL)) != 0;
+    const bool writable =
+            (desiredAccess & (0x40000000ULL | 0x10000000ULL | 0x2ULL | 0x4ULL)) != 0;
+    if (wasSaf) {
+        if (writable) {
+            host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+            return static_cast<uint64_t>(-1);
+        }
+        const int safFd = rottr::saf_open(path);
+        if (safFd < 0) {
+            host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+            return static_cast<uint64_t>(-1);
+        }
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        const uint64_t handle = g_nextHandle += 4;
+        HandleEntry entry{};
+        entry.type = 1;
+        entry.readable = readable;
+        entry.safFd = safFd;
+        entry.safSize = safSize;
+        entry.path = path;
+        g_handles.emplace(handle, std::move(entry));
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return handle;
+    }
+
+    const int flags = writable
+            ? (readable ? O_RDWR : O_WRONLY)
+            : O_RDONLY;
+    const int fd = ::open(path.c_str(), flags | O_CLOEXEC);
+    if (fd < 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    const char* mode = writable ? (readable ? "r+b" : "wb") : "rb";
+    FILE* file = ::fdopen(fd, mode);
+    if (file == nullptr) {
+        const int error = errno;
+        ::close(fd);
+        host_SetLastError(win32FileError(error), 0, 0, 0, 0, 0, 0, 0);
+        return static_cast<uint64_t>(-1);
+    }
+    const uint64_t handle = allocOpenedFileHandle(file, path, readable, writable);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return handle;
+}
 extern "C" uint64_t host_DeleteFileA(uint64_t namePtr, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
@@ -6968,6 +7037,201 @@ extern "C" uint64_t host_GetFullPathNameW(uint64_t lpFileName, uint64_t nBufferL
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return static_cast<uint64_t>(fileNameLen);
 }
+namespace {
+std::vector<uint16_t> pathToUtf16(const std::string& path) {
+    std::vector<uint8_t> bytes(path.begin(), path.end());
+    std::vector<uint32_t> codePoints;
+    std::vector<uint16_t> result;
+    if (!decodeUtf8(bytes, codePoints, false)) return {};
+    for (uint32_t point : codePoints) appendUtf16(point, result);
+    return result;
+}
+
+bool writeWidePathResult(uint64_t output, uint64_t capacity,
+                         const std::string& path, uint64_t& copied) {
+    const std::vector<uint16_t> units = pathToUtf16(path);
+    if (units.empty() && !path.empty()) return false;
+    const uint64_t required = static_cast<uint64_t>(units.size()) + 1;
+    copied = static_cast<uint64_t>(units.size());
+    if (output == 0) return false;
+    if (capacity < required) return true;
+    std::vector<uint16_t> terminated = units;
+    terminated.push_back(0);
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(output, terminated.size() * sizeof(uint16_t),
+                             true, destination))
+        return false;
+    std::memcpy(destination, terminated.data(),
+                terminated.size() * sizeof(uint16_t));
+    return true;
+}
+
+std::string guestCurrentDirectory() {
+    std::lock_guard<std::mutex> lock(g_currentDirectoryMutex);
+    return g_currentDirectoryOverride.empty() ? kVirtualGameDirectory
+                                               : g_currentDirectoryOverride;
+}
+
+bool guestFileExists(const std::string& guestPath) {
+    const rottr::PathTranslation translated =
+            rottr::saf_translate_path(guestPath, false);
+    uint64_t size = 0;
+    bool isDirectory = false;
+    if (translated.safReadable && !translated.overlay &&
+        rottr::saf_available() &&
+        rottr::saf_stat(guestPath, size, isDirectory))
+        return !isDirectory;
+    struct stat status {};
+    return ::stat(translated.hostPath.c_str(), &status) == 0 &&
+           S_ISREG(status.st_mode);
+}
+}  // namespace
+
+extern "C" uint64_t host_GetSystemDirectoryW(uint64_t buffer,
+                                              uint64_t capacity, uint64_t,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t) {
+    if (buffer == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    constexpr char kSystemDirectory[] = "C:\\Windows\\System32";
+    const std::string path(kSystemDirectory);
+    uint64_t length = 0;
+    if (!writeWidePathResult(buffer, capacity, path, length)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t required = length + 1;
+    host_SetLastError(capacity < required ? 122 : 0, 0, 0, 0, 0, 0, 0, 0);
+    return capacity < required ? required : length;
+}
+
+extern "C" uint64_t host_SearchPathW(uint64_t searchPathPtr,
+                                      uint64_t fileNamePtr,
+                                      uint64_t extensionPtr,
+                                      uint64_t capacity, uint64_t output,
+                                      uint64_t filePart, uint64_t, uint64_t) {
+    if (output == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string fileName;
+    if (fileNamePtr == 0 || !copyGuestWideString(fileNamePtr, fileName) ||
+        fileName.empty()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string extension;
+    if (extensionPtr != 0 &&
+        !copyGuestWideString(extensionPtr, extension)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string searchPath;
+    if (searchPathPtr != 0 &&
+        !copyGuestWideString(searchPathPtr, searchPath)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    std::string nameWithExtension = fileName;
+    const size_t lastSeparator = fileName.find_last_of("/\\");
+    const size_t lastDot = fileName.find_last_of('.');
+    if (!extension.empty() &&
+        (lastDot == std::string::npos ||
+         (lastSeparator != std::string::npos && lastDot < lastSeparator))) {
+        if (extension.front() != '.') nameWithExtension.push_back('.');
+        nameWithExtension += extension;
+    }
+
+    std::string resolved;
+    const bool pathQualified =
+            fileName.find_first_of("/\\") != std::string::npos ||
+            (fileName.size() >= 2 && fileName[1] == ':');
+    std::vector<std::string> directories;
+    if (pathQualified) {
+        directories.emplace_back();
+    } else if (searchPathPtr != 0) {
+        size_t start = 0;
+        while (start <= searchPath.size()) {
+            const size_t separator = searchPath.find(';', start);
+            const size_t end = separator == std::string::npos
+                    ? searchPath.size() : separator;
+            if (end > start) directories.push_back(searchPath.substr(start, end - start));
+            if (separator == std::string::npos) break;
+            start = separator + 1;
+        }
+        if (directories.empty()) directories.push_back(guestCurrentDirectory());
+    } else {
+        directories = {guestCurrentDirectory(), "C:\\Windows\\System32"};
+        const char* hostPath = std::getenv("PATH");
+        if (hostPath != nullptr) {
+            std::string paths(hostPath);
+            size_t start = 0;
+            while (start <= paths.size()) {
+                const size_t separator = paths.find(':', start);
+                const size_t end = separator == std::string::npos
+                        ? paths.size() : separator;
+                if (end > start) directories.push_back(paths.substr(start, end - start));
+                if (separator == std::string::npos) break;
+                start = separator + 1;
+            }
+        }
+    }
+
+    for (const std::string& directory : directories) {
+        std::string candidate;
+        if (directory.empty()) {
+            candidate = nameWithExtension;
+        } else {
+            candidate = joinGuestPath(directory, nameWithExtension);
+        }
+        if (guestFileExists(candidate)) {
+            resolved = std::move(candidate);
+            break;
+        }
+    }
+    if (resolved.empty()) {
+        host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    const std::vector<uint16_t> units = pathToUtf16(resolved);
+    if (units.empty() && !resolved.empty()) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t required = static_cast<uint64_t>(units.size()) + 1;
+    uint64_t copied = 0;
+    if (!writeWidePathResult(output, capacity, resolved, copied)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (capacity >= required && filePart != 0) {
+        const size_t separator = resolved.find_last_of("/\\");
+        const size_t basename = separator == std::string::npos
+                ? 0 : separator + 1;
+        const std::vector<uint16_t> prefix =
+                pathToUtf16(resolved.substr(0, basename));
+        const uint64_t partAddress =
+                output + static_cast<uint64_t>(prefix.size()) * sizeof(uint16_t);
+        uint8_t* filePartOutput = nullptr;
+        if (!callbackMemoryRange(filePart, sizeof(partAddress), true,
+                                 filePartOutput)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        std::memcpy(filePartOutput, &partAddress, sizeof(partAddress));
+    }
+    if (capacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return static_cast<uint64_t>(units.size());
+}
+
 extern "C" uint64_t host_GetFullPathNameA(uint64_t lpFileName, uint64_t nBufferLength, uint64_t lpBuffer, uint64_t* lpFilePart) {
     const char* fileName = reinterpret_cast<const char*>(lpFileName);
     if (fileName == nullptr || fileName[0] == '\0') {
@@ -7638,64 +7902,269 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return matched ? 1 : 0;
 }
+namespace {
+uint64_t fileTimeFromUnix(int64_t seconds, uint32_t nanoseconds);
+
+bool statForHandle(const HandleEntry& entry, struct stat& status) {
+    std::memset(&status, 0, sizeof(status));
+    if (entry.safFd >= 0) {
+        uint64_t size = 0;
+        bool isDirectory = false;
+        if (!rottr::saf_stat(entry.path, size, isDirectory)) return false;
+        status.st_size = static_cast<off_t>(size);
+        status.st_mode = isDirectory ? S_IFDIR | 0555 : S_IFREG | 0444;
+        status.st_nlink = 1;
+        return true;
+    }
+    if (entry.file != nullptr)
+        return ::fstat(::fileno(entry.file), &status) == 0;
+    return !entry.path.empty() && ::stat(entry.path.c_str(), &status) == 0;
+}
+
+uint32_t fileAttributesForStat(const struct stat& status) {
+    uint32_t attributes = S_ISDIR(status.st_mode) ? 0x10U : 0x80U;
+    if ((status.st_mode & 0222) == 0) attributes |= 0x1U;
+    return attributes;
+}
+}  // namespace
+
 extern "C" uint64_t host_GetFileInformationByHandle(uint64_t hFile,
-                                                    uint64_t lpFileInformation,
+                                                    uint64_t output,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t,
                                                     uint64_t, uint64_t) {
-    if (lpFileInformation == 0) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+    if (output == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(output, 52, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
     std::lock_guard<std::mutex> lock(g_handlesMutex);
     auto it = g_handles.find(hFile);
     if (it == g_handles.end()) {
-        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    HandleEntry& he = it->second;
-    // BY_HANDLE_FILE_INFORMATION is 52 bytes
-    uint8_t buf[52];
-    std::memset(buf, 0, sizeof(buf));
-    // dwFileAttributes at offset 0
-    uint32_t attrs = 0x80;  // FILE_ATTRIBUTE_NORMAL
-    if (he.path.find('.') != std::string::npos) {
-        // check if directory
+    struct stat status {};
+    if (!statForHandle(it->second, status)) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
     }
-    struct stat st;
-    if (::stat(he.path.c_str(), &st) == 0) {
-        if (S_ISDIR(st.st_mode)) attrs = 0x10;  // FILE_ATTRIBUTE_DIRECTORY
-    }
-    std::memcpy(buf + 0, &attrs, 4);
-    // ftCreationTime at offset 4 (FILETIME = 8 bytes) - use st_ctime
-    // ftLastAccessTime at offset 12
-    // ftLastWriteTime at offset 20
-    uint64_t writeTime = 0;
-    if (::stat(he.path.c_str(), &st) == 0) {
-        writeTime = static_cast<uint64_t>(st.st_mtime) * 10000000ULL + 116444736000000000ULL;
-    }
-    std::memcpy(buf + 20, &writeTime, 8);
-    // dwVolumeSerialNumber at offset 28
-    uint32_t serial = 0;
-    std::memcpy(buf + 28, &serial, 4);
-    // nFileSizeHigh at offset 32, nFileSizeLow at offset 36
-    uint64_t size = he.safSize;
-    if (size == 0 && !he.path.empty()) {
-        struct stat st2;
-        if (::stat(he.path.c_str(), &st2) == 0) size = st2.st_size;
-    }
-    uint32_t sizeHigh = static_cast<uint32_t>(size >> 32);
-    uint32_t sizeLow = static_cast<uint32_t>(size & 0xFFFFFFFF);
-    std::memcpy(buf + 32, &sizeHigh, 4);
-    std::memcpy(buf + 36, &sizeLow, 4);
-    // nNumberOfLinks at offset 40
-    uint32_t links = 1;
-    std::memcpy(buf + 40, &links, 4);
-    // nFileIndexHigh at offset 44, nFileIndexLow at offset 48
-    uint32_t indexLow = static_cast<uint32_t>(hFile & 0xFFFFFFFF);
-    std::memcpy(buf + 48, &indexLow, 4);
+    uint8_t info[52] = {};
+    const uint32_t attributes = fileAttributesForStat(status);
+    const uint64_t accessTime = it->second.safFd >= 0 ? 0 : fileTimeFromUnix(
+            status.st_atim.tv_sec, static_cast<uint32_t>(status.st_atim.tv_nsec));
+    const uint64_t writeTime = it->second.safFd >= 0 ? 0 : fileTimeFromUnix(
+            status.st_mtim.tv_sec, static_cast<uint32_t>(status.st_mtim.tv_nsec));
+    const uint64_t size = static_cast<uint64_t>(status.st_size);
+    const uint32_t links = static_cast<uint32_t>(status.st_nlink);
+    std::memcpy(info, &attributes, sizeof(attributes));
+    std::memcpy(info + 12, &accessTime, sizeof(accessTime));
+    std::memcpy(info + 20, &writeTime, sizeof(writeTime));
+    const uint32_t sizeHigh = static_cast<uint32_t>(size >> 32U);
+    const uint32_t sizeLow = static_cast<uint32_t>(size);
+    std::memcpy(info + 32, &sizeHigh, sizeof(sizeHigh));
+    std::memcpy(info + 36, &sizeLow, sizeof(sizeLow));
+    std::memcpy(info + 40, &links, sizeof(links));
+    std::memcpy(destination, info, sizeof(info));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
 
-    std::memcpy(reinterpret_cast<void*>(lpFileInformation), buf, sizeof(buf));
+extern "C" uint64_t host_GetFileInformationByHandleEx(
+        uint64_t hFile, uint64_t infoClass, uint64_t output,
+        uint64_t bufferSize, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (output == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(hFile);
+    if (it == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct stat status {};
+    if (!statForHandle(it->second, status)) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    size_t required = 0;
+    uint8_t info[40] = {};
+    if (infoClass == 0) {
+        required = 40;
+        const uint64_t access = it->second.safFd >= 0 ? 0 : fileTimeFromUnix(
+                status.st_atim.tv_sec, static_cast<uint32_t>(status.st_atim.tv_nsec));
+        const uint64_t write = it->second.safFd >= 0 ? 0 : fileTimeFromUnix(
+                status.st_mtim.tv_sec, static_cast<uint32_t>(status.st_mtim.tv_nsec));
+        const uint32_t attributes = fileAttributesForStat(status);
+        std::memcpy(info + 8, &access, sizeof(access));
+        std::memcpy(info + 16, &write, sizeof(write));
+        std::memcpy(info + 32, &attributes, sizeof(attributes));
+    } else if (infoClass == 1) {
+        required = 24;
+        const int64_t allocation =
+                static_cast<int64_t>(status.st_blocks) * 512;
+        const int64_t endOfFile = static_cast<int64_t>(status.st_size);
+        const uint32_t links = static_cast<uint32_t>(status.st_nlink);
+        const uint8_t deletePending = 0;
+        const uint8_t isDirectory = S_ISDIR(status.st_mode) ? 1 : 0;
+        std::memcpy(info, &allocation, sizeof(allocation));
+        std::memcpy(info + 8, &endOfFile, sizeof(endOfFile));
+        std::memcpy(info + 16, &links, sizeof(links));
+        info[20] = deletePending;
+        info[21] = isDirectory;
+    } else if (infoClass == 2) {
+        std::string name = it->second.path;
+        const size_t separator = name.find_last_of("/\\");
+        if (separator != std::string::npos) name.erase(0, separator + 1);
+        const std::vector<uint16_t> units = pathToUtf16(name);
+        if (units.empty() && !name.empty()) {
+            host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        required = sizeof(uint32_t) + units.size() * sizeof(uint16_t);
+        if (bufferSize < required) {
+            host_SetLastError(234, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        std::vector<uint8_t> nameInfo(required, 0);
+        const uint32_t nameBytes =
+                static_cast<uint32_t>(units.size() * sizeof(uint16_t));
+        std::memcpy(nameInfo.data(), &nameBytes, sizeof(nameBytes));
+        if (!units.empty())
+            std::memcpy(nameInfo.data() + sizeof(nameBytes), units.data(),
+                        nameBytes);
+        uint8_t* destination = nullptr;
+        if (!callbackMemoryRange(output, required, true, destination)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        std::memcpy(destination, nameInfo.data(), required);
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 1;
+    } else if (infoClass == 9) {
+        required = 8;
+        const uint32_t attributes = fileAttributesForStat(status);
+        const uint32_t reparseTag = 0;
+        std::memcpy(info, &attributes, sizeof(attributes));
+        std::memcpy(info + 4, &reparseTag, sizeof(reparseTag));
+    } else {
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (bufferSize < required) {
+        host_SetLastError(234, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(output, required, true, destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(destination, info, required);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_SetFileInformationByHandle(
+        uint64_t hFile, uint64_t infoClass, uint64_t input,
+        uint64_t bufferSize, uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (input == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(hFile);
+    if (it == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    HandleEntry& entry = it->second;
+    if (entry.safFd >= 0 || !entry.writable || entry.file == nullptr) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* source = nullptr;
+    if (infoClass == 0) {
+        if (bufferSize < 40 ||
+            !callbackMemoryRange(input, 40, false, source)) {
+            host_SetLastError(bufferSize < 40 ? 87 : 998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        int64_t times[4] = {};
+        uint32_t attributes = 0;
+        std::memcpy(times, source, sizeof(times));
+        std::memcpy(&attributes, source + 32, sizeof(attributes));
+        if (times[0] != 0 || times[3] != 0) {
+            host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        if ((attributes & ~(0x1U | 0x80U)) != 0 ||
+            ((attributes & 0x80U) != 0 && attributes != 0x80U)) {
+            host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        struct stat status {};
+        if (::fstat(::fileno(entry.file), &status) != 0) {
+            host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        timespec changed[2] = {status.st_atim, status.st_mtim};
+        for (size_t i = 0; i < 2; ++i) {
+            if (times[i + 1] == 0) continue;
+            if (times[i + 1] == -1) {
+                changed[i] = {0, UTIME_NOW};
+                continue;
+            }
+            const int64_t ticks = times[i + 1];
+            int64_t seconds = ticks / 10000000LL - 11644473600LL;
+            int64_t remainder = ticks % 10000000LL;
+            if (remainder < 0) {
+                --seconds;
+                remainder += 10000000LL;
+            }
+            changed[i].tv_sec = static_cast<time_t>(seconds);
+            changed[i].tv_nsec = static_cast<long>(remainder * 100LL);
+        }
+        if ((times[1] != 0 || times[2] != 0) &&
+            ::futimens(::fileno(entry.file), changed) != 0) {
+            host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        if (attributes != 0) {
+            mode_t mode = status.st_mode;
+            if ((attributes & 0x1U) != 0)
+                mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
+            else
+                mode |= S_IWUSR;
+            if (::fchmod(::fileno(entry.file), mode) != 0) {
+                host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+        }
+    } else if (infoClass == 6) {
+        if (bufferSize < sizeof(int64_t) ||
+            !callbackMemoryRange(input, sizeof(int64_t), false, source)) {
+            host_SetLastError(bufferSize < sizeof(int64_t) ? 87 : 998,
+                              0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        int64_t endOfFile = 0;
+        std::memcpy(&endOfFile, source, sizeof(endOfFile));
+        if (endOfFile < 0 ||
+            ::ftruncate(::fileno(entry.file), static_cast<off_t>(endOfFile)) != 0) {
+            host_SetLastError(endOfFile < 0 ? 87 : win32FileError(errno),
+                              0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    } else {
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -8752,6 +9221,124 @@ extern "C" uint64_t host_GetFileTime(uint64_t handle, uint64_t creationPtr,
         (accessPtr != 0 && !crtWrite(accessPtr, &accessed, sizeof(accessed))) ||
         (writePtr != 0 && !crtWrite(writePtr, &written, sizeof(written))))
         return crtFail(kCrtErrorInvalidParameter);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+extern "C" uint64_t host_CompareFileTime(uint64_t firstPtr, uint64_t secondPtr,
+                                        uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t) {
+    uint8_t* firstBytes = nullptr;
+    uint8_t* secondBytes = nullptr;
+    if (!callbackMemoryRange(firstPtr, sizeof(uint64_t), false, firstBytes) ||
+        !callbackMemoryRange(secondPtr, sizeof(uint64_t), false, secondBytes)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t first = 0;
+    uint64_t second = 0;
+    std::memcpy(&first, firstBytes, sizeof(first));
+    std::memcpy(&second, secondBytes, sizeof(second));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    if (first < second) return static_cast<uint64_t>(-1);
+    if (first > second) return 1;
+    return 0;
+}
+
+extern "C" uint64_t host_FileTimeToLocalFileTime(
+        uint64_t inputPtr, uint64_t outputPtr, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t) {
+    uint8_t* inputBytes = nullptr;
+    uint8_t* outputBytes = nullptr;
+    if (!callbackMemoryRange(inputPtr, sizeof(uint64_t), false, inputBytes) ||
+        !callbackMemoryRange(outputPtr, sizeof(uint64_t), true, outputBytes)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint64_t fileTime = 0;
+    std::memcpy(&fileTime, inputBytes, sizeof(fileTime));
+    constexpr uint64_t kUnixEpochFileTime = 116444736000000000ULL;
+    constexpr uint64_t kTicksPerSecond = 10000000ULL;
+    int64_t unixSeconds = 0;
+    int64_t fraction = 0;
+    if (fileTime >= kUnixEpochFileTime) {
+        const uint64_t delta = fileTime - kUnixEpochFileTime;
+        unixSeconds = static_cast<int64_t>(delta / kTicksPerSecond);
+        fraction = static_cast<int64_t>(delta % kTicksPerSecond);
+    } else {
+        const uint64_t delta = kUnixEpochFileTime - fileTime;
+        const uint64_t wholeSeconds = delta / kTicksPerSecond;
+        const uint64_t remainingTicks = delta % kTicksPerSecond;
+        unixSeconds = -static_cast<int64_t>(wholeSeconds);
+        if (remainingTicks != 0) {
+            --unixSeconds;
+            fraction = static_cast<int64_t>(kTicksPerSecond - remainingTicks);
+        }
+    }
+    const time_t timestamp = static_cast<time_t>(unixSeconds);
+    if (static_cast<int64_t>(timestamp) != unixSeconds) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct tm local {};
+    if (::localtime_r(&timestamp, &local) == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const time_t localAsUtc = ::timegm(&local);
+    const int64_t convertedSeconds = static_cast<int64_t>(localAsUtc);
+    if (convertedSeconds < -11644473600LL) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t convertedFileTimeSeconds =
+            static_cast<uint64_t>(convertedSeconds + 11644473600LL);
+    if (convertedFileTimeSeconds >
+        (std::numeric_limits<uint64_t>::max() -
+         static_cast<uint64_t>(fraction)) / kTicksPerSecond) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t result = convertedFileTimeSeconds * kTicksPerSecond +
+                            static_cast<uint64_t>(fraction);
+    std::memcpy(outputBytes, &result, sizeof(result));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_CreateHardLinkW(uint64_t newPathPtr,
+                                         uint64_t existingPathPtr, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    std::string newPath;
+    std::string existingPath;
+    if (!copyWidePath(newPathPtr, newPath) ||
+        !copyWidePath(existingPathPtr, existingPath)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const rottr::PathTranslation source =
+            rottr::saf_translate_path(existingPath, false);
+    const rottr::PathTranslation destination =
+            rottr::saf_translate_path(newPath, true);
+    if ((source.virtualGame && !source.overlay) ||
+        (source.safReadable && !source.overlay && rottr::saf_available())) {
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    struct stat status {};
+    if (::stat(source.hostPath.c_str(), &status) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!S_ISREG(status.st_mode)) {
+        host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    rottr::saf_make_parent_directories(destination.hostPath);
+    if (::link(source.hostPath.c_str(), destination.hostPath.c_str()) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
@@ -10228,9 +10815,6 @@ extern "C" uint64_t host_CloseThreadpoolWait(uint64_t w, uint64_t, uint64_t, uin
 extern "C" uint64_t host_CloseThreadpoolWork(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolCloseWork(w);
 }
-extern "C" uint64_t host_CompareFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CompareFileTime"); return 0;
-}
 extern "C" uint64_t host_CompareStringEx(
         uint64_t, uint64_t compareFlags, uint64_t string1, uint64_t count1,
         uint64_t string2, uint64_t count2, uint64_t versionInfo,
@@ -10245,9 +10829,6 @@ extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t
 }
 extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "ConvertFiberToThread"); return 0;
-}
-extern "C" uint64_t host_CreateHardLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CreateHardLinkW"); return 0;
 }
 extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)sa;
@@ -10471,9 +11052,6 @@ extern "C" uint64_t host_ExpandEnvironmentStringsA(
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return required;
 }
-extern "C" uint64_t host_FileTimeToLocalFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FileTimeToLocalFileTime"); return 0;
-}
 extern "C" uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "FlushConsoleInputBuffer"); return 0;
 }
@@ -10562,9 +11140,6 @@ extern "C" uint64_t host_GetEnvironmentVariableW(
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return characters;
-}
-extern "C" uint64_t host_GetFileInformationByHandleEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetFileInformationByHandleEx"); return 0;
 }
 namespace {
 
@@ -10810,9 +11385,6 @@ extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t, uint64_t, 
 extern "C" uint64_t host_GetProcessTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetProcessTimes"); return 0;
 }
-extern "C" uint64_t host_GetSystemDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetSystemDirectoryW"); return 0;
-}
 extern "C" uint64_t host_GetThreadTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetThreadTimes"); return 0;
 }
@@ -11042,17 +11614,11 @@ extern "C" uint64_t host_Process32FirstW(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_Process32NextW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "Process32NextW"); return 0;
 }
-extern "C" uint64_t host_ReOpenFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ReOpenFile"); return 0;
-}
 extern "C" uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "ReadConsoleInputA"); return 0;
 }
 extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
     return poolRegisterWait(phNew, handle, cb, ctx, timeout, flags);
-}
-extern "C" uint64_t host_SearchPathW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SearchPathW"); return 0;
 }
 extern "C" uint64_t host_SetConsoleScreenBufferSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "SetConsoleScreenBufferSize"); return 0;
@@ -11090,9 +11656,6 @@ extern "C" uint64_t host_SetEnvironmentVariableA(
         return 0;
     }
     return setEnvironmentVariable(name, ansiToUtf8(value), valueAddress == 0);
-}
-extern "C" uint64_t host_SetFileInformationByHandle(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetFileInformationByHandle"); return 0;
 }
 extern "C" uint64_t host_SetHandleInformation(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "SetHandleInformation"); return 0;
