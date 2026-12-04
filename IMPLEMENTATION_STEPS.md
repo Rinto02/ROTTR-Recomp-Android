@@ -191,7 +191,7 @@ Where the game stops now: `steam_api64.dll` DllMain, during startup. Log: `BOOT_
 
 All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows error code via SetLastError.
 
-- [ ] 2.1 Memory: GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock (route to the existing heap).
+- [x] 2.1 Memory: GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock. Already implemented through the process heap; `test_win32_heap` verifies movable/fixed blocks, zero-init, lock counts, invalid handles, free semantics, and guest-bridge allocation.
 - [ ] 2.2 Strings and locale: CompareStringEx, LCMapStringEx (use the LCMapStringW code at line 5848), lstrcmpA, GetGeoInfoA, GetUserGeoID, ExpandEnvironmentStringsA.
 - [ ] 2.3 Environment: GetEnvironmentVariableW, SetEnvironmentVariableA (match the existing A/W variants).
 - [ ] 2.4 Paths and files: GetSystemDirectoryW, SearchPathW, ReOpenFile, SetFileInformationByHandle, GetFileInformationByHandleEx, CompareFileTime, FileTimeToLocalFileTime, CreateHardLinkW.
