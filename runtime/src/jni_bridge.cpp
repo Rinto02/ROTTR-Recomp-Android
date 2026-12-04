@@ -768,6 +768,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     if (!state.modules->callEntryPoints(cpu, guest)) {
         reportSession.endGuestExecution();
         reportData.stopReason = "dll_entry_point_failed";
+        rottr::captureFailedDllEntryApiCalls(reportData);
         const std::string failedModule = state.modules->failedModuleName();
         reportData.detail = failedModule.empty()
                 ? "A dependency TLS callback or DllMain could not complete."

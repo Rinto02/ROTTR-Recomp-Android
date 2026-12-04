@@ -263,6 +263,19 @@ std::string serializeReport(const BootReportData& report,
         }
         stream << "],\"return\":" << jsonString(hexValue(call.result)) << '}';
     }
+    stream << "],\n  \"failed_dll_entry_api_calls\": [";
+    for (size_t i = 0; i < report.failedDllEntryApiCalls.size(); ++i) {
+        const ApiCallRecord& call = report.failedDllEntryApiCalls[i];
+        if (i != 0) stream << ',';
+        stream << "{\"module\":" << jsonString(call.module)
+               << ",\"function\":" << jsonString(call.function)
+               << ",\"arguments\":[";
+        for (size_t argument = 0; argument < call.arguments.size(); ++argument) {
+            if (argument != 0) stream << ',';
+            stream << jsonString(hexValue(call.arguments[argument]));
+        }
+        stream << "],\"return\":" << jsonString(hexValue(call.result)) << '}';
+    }
     stream << "],\n  \"top_imports\": [";
     for (size_t i = 0; i < topImports.size(); ++i) {
         if (i != 0) stream << ',';
@@ -636,6 +649,10 @@ void captureBootReportGuestState(BootReportData& report,
 
 void updateBootReportInstructionCount(uint64_t executed) {
     gActiveInstructionCount.store(executed, std::memory_order_relaxed);
+}
+
+void captureFailedDllEntryApiCalls(BootReportData& report) {
+    report.failedDllEntryApiCalls = recentApiCalls(16);
 }
 
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames) {

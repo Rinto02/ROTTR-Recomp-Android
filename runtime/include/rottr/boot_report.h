@@ -2,6 +2,7 @@
 
 #include "rottr/dxvk_probe.h"
 #include "rottr/pe_loader.h"
+#include "rottr/x64_bridge.h"
 #include "rottr/x64_runtime.h"
 
 #include <array>
@@ -33,6 +34,7 @@ struct BootReportData {
     size_t opcodeByteCount = 0;
     std::vector<std::string> unresolvedImportsHit;
     std::vector<std::string> unimplementedCalled;
+    std::vector<ApiCallRecord> failedDllEntryApiCalls;
     std::vector<BootReportModule> modules;
     std::string vulkanState = "not sampled";
     // S16: HG-1 line when the Steam/EOS ownership check cannot run. Never
@@ -52,6 +54,7 @@ void captureBootReportGuestState(BootReportData& report,
                                  const rottr_cpu& cpu,
                                  const X64GuestMemory& memory,
                                  const PeModuleRegistry& modules);
+void captureFailedDllEntryApiCalls(BootReportData& report);
 void updateBootReportInstructionCount(uint64_t executed);
 void updateBootReportVulkanState(bool initialized, uint64_t presentedFrames);
 void logBootReport(const char* message);
