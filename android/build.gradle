@@ -32,7 +32,11 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17 -Wall -Wextra -Werror"
-                arguments "-DANDROID_STL=c++_shared"
+                def fexArgs = ""
+                if ((project.findProperty('rottrFexcore') ?: 'false').toString().toBoolean()) {
+                    fexArgs = " -DROTTR_CPU_BACKEND=fex -DROTTR_FEX_SOURCE_DIR=${System.getenv('ROTTR_FEX_SOURCE_DIR') ?: ''}"
+                }
+                arguments "-DANDROID_STL=c++_shared" + fexArgs
             }
         }
 
