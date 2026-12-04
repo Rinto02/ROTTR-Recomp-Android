@@ -15,12 +15,30 @@ uint64_t host_WSACleanup(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint6
                          uint64_t, uint64_t);
 uint64_t host_WSAGetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                               uint64_t, uint64_t, uint64_t);
+uint64_t host_WSASetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t);
 uint64_t host_socket(uint64_t family, uint64_t type, uint64_t protocol, uint64_t,
                      uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_closesocket(uint64_t socket, uint64_t, uint64_t, uint64_t, uint64_t,
                           uint64_t, uint64_t, uint64_t);
 uint64_t host_connect(uint64_t socket, uint64_t address, uint64_t length, uint64_t,
                       uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_WSAEventSelect(uint64_t socket, uint64_t event, uint64_t events,
+                             uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_WSAEnumNetworkEvents(uint64_t socket, uint64_t event,
+                                   uint64_t networkEvents, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t);
+uint64_t host_WSAWaitForMultipleEvents(uint64_t count, uint64_t events,
+                                       uint64_t waitAll, uint64_t timeout,
+                                       uint64_t alertable, uint64_t, uint64_t,
+                                       uint64_t);
+uint64_t host_WSASend(uint64_t socket, uint64_t buffers, uint64_t count,
+                      uint64_t sent, uint64_t flags, uint64_t overlapped,
+                      uint64_t completion, uint64_t);
+uint64_t host___WSAFDIsSet(uint64_t socket, uint64_t fdSet, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_select(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                     uint64_t, uint64_t);
 uint64_t host_recv(uint64_t socket, uint64_t buffer, uint64_t length, uint64_t flags,
                    uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_getaddrinfo(uint64_t node, uint64_t service, uint64_t hints,
@@ -47,6 +65,8 @@ uint64_t host_VerifyVersionInfoA(uint64_t versionInfo, uint64_t typeMask,
                                  uint64_t, uint64_t, uint64_t);
 uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t);
+uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t);
 uint64_t host_GetComputerNameA(uint64_t buffer, uint64_t size, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetSystemTime(uint64_t time, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -69,6 +89,7 @@ namespace {
 
 constexpr uint64_t kInvalidSocket = ~0ULL;
 constexpr uint32_t kWsaEnotconn = 10057;
+constexpr uint32_t kWsaEopnotsupp = 10045;
 constexpr uint32_t kWsaEconnrefused = 10061;
 constexpr uint32_t kWsaEtimeout = 10060;
 constexpr uint32_t kWsaEhostNotFound = 11001;
@@ -102,8 +123,75 @@ int main() {
                 "WSAStartup must report version 2.2"))
         return 1;
 
+    rottr::host_SetLastError(1234, 0, 0, 0, 0, 0, 0, 0);
+    rottr::host_WSASetLastError(kWsaEopnotsupp, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp &&
+                    rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 1234,
+                "WSASetLastError must not overwrite Win32 last error"))
+        return 1;
+
     const uint64_t socketHandle = rottr::host_socket(2, 1, 6, 0, 0, 0, 0, 0);
     if (!expect(socketHandle != kInvalidSocket, "socket(AF_INET, SOCK_STREAM) must succeed"))
+        return 1;
+
+    if (!expect(rottr::host_WSAEventSelect(socketHandle, 1, 1, 0, 0, 0, 0, 0) ==
+                        kInvalidSocket &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp,
+                "unsupported WSAEventSelect must fail through Winsock"))
+        return 1;
+
+    uint8_t networkEvents[32];
+    std::memset(networkEvents, 0xa5, sizeof(networkEvents));
+    if (!expect(rottr::host_WSAEnumNetworkEvents(
+                        socketHandle, 0, reinterpret_cast<uint64_t>(networkEvents),
+                        0, 0, 0, 0, 0) == kInvalidSocket &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp &&
+                    std::all_of(networkEvents, networkEvents + sizeof(networkEvents),
+                                [](uint8_t value) { return value == 0xa5; }),
+                "unsupported WSAEnumNetworkEvents must not report empty success"))
+        return 1;
+
+    const uint64_t eventArray[] = {1};
+    if (!expect(rottr::host_WSAWaitForMultipleEvents(
+                        1, reinterpret_cast<uint64_t>(eventArray), 0, 0, 0, 0, 0,
+                        0) == 0xffffffffULL &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp,
+                "unsupported WSAWaitForMultipleEvents must not report timeout"))
+        return 1;
+
+    struct WinFdSet {
+        uint32_t count;
+        uint64_t sockets[2];
+    } fdSet{2, {socketHandle, 0x1234}};
+    const uint64_t setContains =
+            rottr::host___WSAFDIsSet(0x1234, reinterpret_cast<uint64_t>(&fdSet),
+                                     0, 0, 0, 0, 0, 0);
+    const uint64_t setExcludes =
+            rottr::host___WSAFDIsSet(0x5678, reinterpret_cast<uint64_t>(&fdSet),
+                                     0, 0, 0, 0, 0, 0);
+    if (!expect(setContains == 1 && setExcludes == 0,
+                "__WSAFDIsSet must test actual set membership")) {
+        std::fprintf(stderr, "  membership results: %llu, %llu; count=%u\n",
+                     static_cast<unsigned long long>(setContains),
+                     static_cast<unsigned long long>(setExcludes), fdSet.count);
+        return 1;
+    }
+
+    if (!expect(rottr::host_WSASend(socketHandle, 0, 0, 0, 0, 0, 0, 0) ==
+                        kInvalidSocket &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp &&
+                    rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 1234,
+                "unsupported WSASend must set Winsock, not Win32, error"))
+        return 1;
+    if (!expect(rottr::host_select(0, 0, 0, 0, 0, 0, 0, 0) == kInvalidSocket &&
+                    rottr::host_WSAGetLastError(0, 0, 0, 0, 0, 0, 0, 0) ==
+                        kWsaEopnotsupp,
+                "unsupported select must set Winsock last error"))
         return 1;
 
     // ---- recv on an unconnected socket returns WSAENOTCONN, not fake data ----

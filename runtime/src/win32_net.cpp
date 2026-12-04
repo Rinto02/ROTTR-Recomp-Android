@@ -31,10 +31,32 @@ constexpr uint64_t kInvalidSocket = ~0ULL;
 constexpr uint64_t kSocketError = ~0ULL;
 
 constexpr uint32_t kWsaEwouldblock = 10035;
+constexpr uint32_t kWsaEintr = 10004;
+constexpr uint32_t kWsaEinprogress = 10036;
+constexpr uint32_t kWsaEacces = 10013;
+constexpr uint32_t kWsaEbadf = 10009;
+constexpr uint32_t kWsaEfile = 10023;
+constexpr uint32_t kWsaEmfile = 10024;
+constexpr uint32_t kWsaEfault = 10014;
+constexpr uint32_t kWsaEafnosupport = 10047;
+constexpr uint32_t kWsaEopnotsupp = 10045;
 constexpr uint32_t kWsaEnotsock = 10038;
 constexpr uint32_t kWsaEaddrInUse = 10048;
+constexpr uint32_t kWsaEaddrNotAvail = 10049;
+constexpr uint32_t kWsaEalready = 10037;
+constexpr uint32_t kWsaEisconn = 10056;
+constexpr uint32_t kWsaEmsgsize = 10040;
+constexpr uint32_t kWsaEnetdown = 10050;
+constexpr uint32_t kWsaEnetreset = 10052;
+constexpr uint32_t kWsaEnetunreach = 10051;
+constexpr uint32_t kWsaEhostunreach = 10065;
+constexpr uint32_t kWsaEnobufs = 10055;
+constexpr uint32_t kWsaEprotonosupport = 10043;
+constexpr uint32_t kWsaEprototype = 10041;
 constexpr uint32_t kWsaEconnreset = 10054;
+constexpr uint32_t kWsaEconnaborted = 10053;
 constexpr uint32_t kWsaEnotconn = 10057;
+constexpr uint32_t kWsaEshutdown = 10058;
 constexpr uint32_t kWsaEtimeout = 10060;
 constexpr uint32_t kWsaEconnrefused = 10061;
 constexpr uint32_t kWsaEhostNotFound = 11001;
@@ -43,13 +65,35 @@ constexpr uint32_t kWsaEinval = 10022;
 thread_local uint32_t g_wsaError = 0;
 
 uint32_t wsaFromErrno(int value) {
-    if (value == EINPROGRESS || value == EAGAIN) return kWsaEwouldblock;
+    if (value == EINPROGRESS) return kWsaEinprogress;
+    if (value == EAGAIN || value == EWOULDBLOCK) return kWsaEwouldblock;
+    if (value == EINTR) return kWsaEintr;
+    if (value == EACCES || value == EPERM) return kWsaEacces;
+    if (value == EBADF) return kWsaEbadf;
+    if (value == ENFILE) return kWsaEfile;
+    if (value == EMFILE) return kWsaEmfile;
+    if (value == EFAULT) return kWsaEfault;
+    if (value == EAFNOSUPPORT) return kWsaEafnosupport;
+    if (value == EOPNOTSUPP) return kWsaEopnotsupp;
+    if (value == EADDRNOTAVAIL) return kWsaEaddrNotAvail;
+    if (value == EALREADY) return kWsaEalready;
+    if (value == EISCONN) return kWsaEisconn;
+    if (value == EMSGSIZE) return kWsaEmsgsize;
+    if (value == ENETDOWN) return kWsaEnetdown;
+    if (value == ENETRESET) return kWsaEnetreset;
+    if (value == ENETUNREACH) return kWsaEnetunreach;
+    if (value == EHOSTUNREACH) return kWsaEhostunreach;
+    if (value == ENOBUFS) return kWsaEnobufs;
+    if (value == EPROTONOSUPPORT) return kWsaEprotonosupport;
+    if (value == EPROTOTYPE) return kWsaEprototype;
     if (value == ECONNREFUSED) return kWsaEconnrefused;
     if (value == ETIMEDOUT) return kWsaEtimeout;
+    if (value == ECONNABORTED) return kWsaEconnaborted;
     if (value == ENOTCONN) return kWsaEnotconn;
+    if (value == ESHUTDOWN) return kWsaEshutdown;
     if (value == ENOTSOCK) return kWsaEnotsock;
     if (value == EADDRINUSE) return kWsaEaddrInUse;
-    if (value == ECONNRESET) return kWsaEconnreset;
+    if (value == ECONNRESET || value == EPIPE) return kWsaEconnreset;
     return kWsaEinval;
 }
 
@@ -75,7 +119,19 @@ bool reservedInvalid(const char* name) {
     return length >= 8 && std::strcmp(name + length - 8, ".invalid") == 0;
 }
 
+void logUnsupportedWsa(const char* function) {
+    rottrUnimplemented("ws2_32.dll", function);
+}
+
 }  // namespace
+
+void setWsaLastError(uint32_t code) {
+    g_wsaError = code;
+}
+
+uint32_t wsaErrorFromErrno(int error) {
+    return wsaFromErrno(error);
+}
 
 extern "C" uint64_t host_WSAStartup(uint64_t version, uint64_t dataPtr, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t,
@@ -122,15 +178,18 @@ extern "C" uint64_t host_closesocket(uint64_t socketHandle, uint64_t, uint64_t,
         return kSocketError;
     }
     const int result = ::close(static_cast<int>(socketHandle));
-    if (result != 0) g_wsaError = wsaFromErrno(errno);
+    g_wsaError = result == 0 ? 0 : wsaFromErrno(errno);
     return result == 0 ? 0 : kSocketError;
 }
 
 extern "C" uint64_t host_connect(uint64_t socketHandle, uint64_t addressPtr,
                                  uint64_t addressLength, uint64_t, uint64_t,
                                  uint64_t, uint64_t, uint64_t) {
-    if (socketHandle == kInvalidSocket || addressPtr == 0 ||
-        addressLength < sizeof(sockaddr_in)) {
+    if (socketHandle == kInvalidSocket) {
+        g_wsaError = kWsaEnotsock;
+        return kSocketError;
+    }
+    if (addressPtr == 0 || addressLength < sizeof(sockaddr_in)) {
         g_wsaError = kWsaEinval;
         return kSocketError;
     }
@@ -142,7 +201,7 @@ extern "C" uint64_t host_connect(uint64_t socketHandle, uint64_t addressPtr,
     std::memcpy(&port, input + 2, 2);
     std::memcpy(&address, input + 4, 4);
     if (family != AF_INET) {
-        g_wsaError = kWsaEinval;
+        g_wsaError = kWsaEafnosupport;
         return kSocketError;
     }
     sockaddr_in target{};
@@ -155,7 +214,10 @@ extern "C" uint64_t host_connect(uint64_t socketHandle, uint64_t addressPtr,
         g_wsaError = wsaFromErrno(errno);
         return kSocketError;
     }
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        g_wsaError = wsaFromErrno(errno);
+        return kSocketError;
+    }
     int result = ::connect(fd, reinterpret_cast<const sockaddr*>(&target),
                            sizeof(target));
     uint32_t error = 0;
@@ -181,7 +243,9 @@ extern "C" uint64_t host_connect(uint64_t socketHandle, uint64_t addressPtr,
             error = wsaFromErrno(errno);
         }
     }
-    fcntl(fd, F_SETFL, flags);
+    const int connectError = error;
+    if (fcntl(fd, F_SETFL, flags) != 0 && connectError == 0)
+        error = wsaFromErrno(errno);
     g_wsaError = error;
     return error == 0 ? 0 : kSocketError;
 }
@@ -231,9 +295,10 @@ extern "C" uint64_t host_shutdown(uint64_t socketHandle, uint64_t how, uint64_t,
         g_wsaError = kWsaEnotsock;
         return kSocketError;
     }
-    return ::shutdown(static_cast<int>(socketHandle), static_cast<int>(how)) == 0
-               ? 0
-               : kSocketError;
+    const int result =
+            ::shutdown(static_cast<int>(socketHandle), static_cast<int>(how));
+    g_wsaError = result == 0 ? 0 : wsaFromErrno(errno);
+    return result == 0 ? 0 : kSocketError;
 }
 
 extern "C" uint64_t host_getaddrinfo(uint64_t nodePtr, uint64_t servicePtr,
@@ -394,25 +459,22 @@ extern "C" uint64_t host_WSAEventSelect(uint64_t socketHandle, uint64_t hEvent,
         g_wsaError = kWsaEnotsock;
         return kSocketError;
     }
-    // For now, just return success - full implementation would need epoll/kqueue integration
-    g_wsaError = 0;
-    return 0;
+    logUnsupportedWsa("WSAEventSelect");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 
 extern "C" uint64_t host_WSAEnumNetworkEvents(uint64_t socketHandle, uint64_t hEvent,
                                               uint64_t lpNetworkEvents, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t) {
-    (void)hEvent;
+    (void)hEvent; (void)lpNetworkEvents;
     if (socketHandle == kInvalidSocket) {
         g_wsaError = kWsaEnotsock;
         return kSocketError;
     }
-    // Return no events for now
-    if (lpNetworkEvents) {
-        std::memset(reinterpret_cast<void*>(lpNetworkEvents), 0, 32);  // WSANETWORKEVENTS size
-    }
-    g_wsaError = 0;
-    return 0;
+    logUnsupportedWsa("WSAEnumNetworkEvents");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
 }
 
 extern "C" uint64_t host_WSAResetEvent(uint64_t hEvent, uint64_t, uint64_t, uint64_t,
@@ -453,19 +515,14 @@ extern "C" uint64_t host_WSAWaitForMultipleEvents(uint64_t cEvents, uint64_t lph
                                                   uint64_t fWaitAll, uint64_t dwTimeout,
                                                   uint64_t fAlertable, uint64_t, uint64_t,
                                                   uint64_t) {
-    (void)fWaitAll; (void)fAlertable; (void)lphEvents;
+    (void)fWaitAll; (void)dwTimeout; (void)fAlertable; (void)lphEvents;
     if (cEvents == 0 || cEvents > 64) {
         g_wsaError = kWsaEinval;
         return 0xFFFFFFFF;  // WSA_WAIT_FAILED
     }
-    // For now, just return timeout
-    if (dwTimeout == 0xFFFFFFFF) {
-        // Infinite wait - not implemented
-        g_wsaError = kWsaEinval;
-        return 0xFFFFFFFF;
-    }
-    g_wsaError = kWsaEtimeout;
-    return 0xFFFFFFFF;  // WSA_WAIT_TIMEOUT
+    logUnsupportedWsa("WSAWaitForMultipleEvents");
+    g_wsaError = kWsaEopnotsupp;
+    return 0xFFFFFFFF;
 }
 
 extern "C" uint64_t host_WSAIoctl(uint64_t socketHandle, uint64_t dwIoControlCode,
@@ -476,7 +533,8 @@ extern "C" uint64_t host_WSAIoctl(uint64_t socketHandle, uint64_t dwIoControlCod
     (void)socketHandle; (void)dwIoControlCode; (void)lpvInBuffer; (void)cbInBuffer;
     (void)lpvOutBuffer; (void)cbOutBuffer; (void)lpcbBytesReturned;
     (void)lpOverlapped; (void)lpCompletionRoutine;
-    g_wsaError = kWsaEinval;
+    logUnsupportedWsa("WSAIoctl");
+    g_wsaError = kWsaEopnotsupp;
     return kSocketError;
 }
 
@@ -549,7 +607,8 @@ extern "C" uint64_t host_WSAAddressToStringW(uint64_t lpsaAddress, uint64_t dwAd
                                              uint64_t lpdwAddressStringLength,
                                              uint64_t, uint64_t, uint64_t) {
     (void)lpsaAddress; (void)dwAddressLength; (void)lpszAddressString; (void)lpdwAddressStringLength;
-    g_wsaError = kWsaEinval;
+    logUnsupportedWsa("WSAAddressToStringW");
+    g_wsaError = kWsaEopnotsupp;
     return kSocketError;
 }
 
@@ -558,7 +617,8 @@ extern "C" uint64_t host_WSAStringToAddressW(uint64_t AddressString, uint64_t Ad
                                              uint64_t lpAddressLength, uint64_t, uint64_t,
                                              uint64_t) {
     (void)AddressString; (void)AddressFamily; (void)lpAddress; (void)lpAddressLength;
-    g_wsaError = kWsaEinval;
+    logUnsupportedWsa("WSAStringToAddressW");
+    g_wsaError = kWsaEopnotsupp;
     return kSocketError;
 }
 
@@ -662,25 +722,123 @@ extern "C" uint64_t host_ws2_ordinal_151(uint64_t, uint64_t, uint64_t, uint64_t,
     rottrUnimplemented("ws2_32.dll", "#151"); return 0;
 }
 
-// S26: remaining WS2_32 calls. Networking beyond basic TCP/UDP is not
-// available on this Android host path; return documented failures.
-extern "C" uint64_t host_select(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { return (uint64_t)-1; }
-extern "C" uint64_t host_ioctlsocket(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_getsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_bind(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_listen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_accept(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_sendto(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_getsockname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_getpeername(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_gethostname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host___WSAFDIsSet(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { return 0; }
-extern "C" uint64_t host_WSASend(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_WSARecv(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
-extern "C" uint64_t host_WSASetLastError(uint64_t code, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError((uint32_t)code,0,0,0,0,0,0,0); return 0; }
-extern "C" uint64_t host_WSAPoll(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { host_SetLastError(10045,0,0,0,0,0,0,0); return (uint64_t)-1; }
+// Operations without a POSIX-compatible implementation fail through the
+// Winsock error channel rather than setting the unrelated Win32 last error.
+extern "C" uint64_t host_select(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("select");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_ioctlsocket(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("ioctlsocket");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("setsockopt");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_getsockopt(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("getsockopt");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_bind(uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("bind");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_listen(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("listen");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_accept(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("accept");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_sendto(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("sendto");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("recvfrom");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_getsockname(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("getsockname");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_getpeername(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("getpeername");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_gethostname(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("gethostname");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host___WSAFDIsSet(uint64_t socketHandle, uint64_t fdSetAddress,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t) {
+    if (fdSetAddress == 0) return 0;
+    const auto* fdSet = reinterpret_cast<const uint8_t*>(fdSetAddress);
+    uint32_t count = 0;
+    std::memcpy(&count, fdSet, sizeof(count));
+    if (count > 64) return 0;
+    constexpr size_t socketArrayOffset =
+            (sizeof(uint32_t) + alignof(uint64_t) - 1) & ~(alignof(uint64_t) - 1);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t entry = 0;
+        std::memcpy(&entry,
+                    fdSet + socketArrayOffset + static_cast<size_t>(i) * sizeof(entry),
+                    sizeof(entry));
+        if (entry == socketHandle) return 1;
+    }
+    return 0;
+}
+extern "C" uint64_t host_WSASend(uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("WSASend");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_WSARecv(uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("WSARecv");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
+extern "C" uint64_t host_WSASetLastError(uint64_t code, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    g_wsaError = static_cast<uint32_t>(code);
+    return 0;
+}
+extern "C" uint64_t host_WSAPoll(uint64_t, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t) {
+    logUnsupportedWsa("WSAPoll");
+    g_wsaError = kWsaEopnotsupp;
+    return kSocketError;
+}
 
 void registerNetHostModule() {
     HostModule module;

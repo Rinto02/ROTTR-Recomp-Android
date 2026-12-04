@@ -11,8 +11,11 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <cerrno>
+#include <algorithm>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <string>
 #include <vector>
 #include <mutex>
@@ -1325,7 +1328,6 @@ extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uin
 #pragma GCC diagnostic ignored "-Wunused-const-variable"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 namespace {
-constexpr uint32_t kErrorCallNotImplemented = 120u;   // ERROR_CALL_NOT_IMPLEMENTED
 constexpr uint32_t kErrorInvalidParameter = 87u;      // ERROR_INVALID_PARAMETER
 constexpr uint32_t kErrorInsufficientBuffer = 122u;   // ERROR_INSUFFICIENT_BUFFER
 constexpr uint32_t kErrorInternetInvalidUrl = 12005u; // ERROR_WINHTTP_INVALID_URL / ERROR_INTERNET_INVALID_URL
@@ -1399,20 +1401,70 @@ bool writeGuestDword(uint64_t address, uint32_t value) {
 }  // namespace
 
 extern "C" uint64_t host_WSARecvEx(uint64_t socketHandle, uint64_t buffer,
-                                   uint64_t length, uint64_t flags,
+                                   uint64_t length, uint64_t flagsAddress,
                                    uint64_t, uint64_t, uint64_t, uint64_t) {
-    const ssize_t received = ::recv(static_cast<int>(socketHandle),
-                                    reinterpret_cast<void*>(buffer),
-                                    static_cast<size_t>(length),
-                                    static_cast<int>(flags));
-    if (received < 0) return ~0ULL;
+    constexpr uint32_t kWsaEfault = 10014u;
+    constexpr uint32_t kWsaEinval = 10022u;
+    constexpr uint32_t kWsaEnotsock = 10038u;
+    constexpr uint32_t kMsgPartial = 0x8000u;
+    if (flagsAddress == 0 || (buffer == 0 && length != 0)) {
+        rottr::setWsaLastError(kWsaEfault);
+        return ~0ULL;
+    }
+    auto* outFlags = reinterpret_cast<uint32_t*>(flagsAddress);
+    *outFlags = 0;
+    if (socketHandle == ~0ULL) {
+        rottr::setWsaLastError(kWsaEnotsock);
+        return ~0ULL;
+    }
+    const int32_t receiveLength = static_cast<int32_t>(length);
+    if (receiveLength < 0) {
+        rottr::setWsaLastError(kWsaEinval);
+        return ~0ULL;
+    }
+
+    int socketType = 0;
+    socklen_t socketTypeLength = sizeof(socketType);
+    const int socketFd = static_cast<int>(socketHandle);
+    if (::getsockopt(socketFd, SOL_SOCKET, SO_TYPE, &socketType,
+                     &socketTypeLength) != 0) {
+        rottr::setWsaLastError(rottr::wsaErrorFromErrno(errno));
+        return ~0ULL;
+    }
+    if (socketType == SOCK_STREAM && receiveLength == 0) {
+        rottr::setWsaLastError(kWsaEinval);
+        return ~0ULL;
+    }
+
+    ssize_t received = 0;
+    if (socketType == SOCK_DGRAM) {
+        iovec vector{reinterpret_cast<void*>(buffer),
+                     static_cast<size_t>(receiveLength)};
+        msghdr message{};
+        message.msg_iov = &vector;
+        message.msg_iovlen = 1;
+        received = ::recvmsg(socketFd, &message, MSG_TRUNC);
+        if (received >= 0) {
+            if (received > receiveLength) *outFlags = kMsgPartial;
+            received = std::min<ssize_t>(received, receiveLength);
+        }
+    } else {
+        received = ::recv(socketFd, reinterpret_cast<void*>(buffer),
+                          static_cast<size_t>(receiveLength), 0);
+    }
+    if (received < 0) {
+        rottr::setWsaLastError(rottr::wsaErrorFromErrno(errno));
+        return ~0ULL;
+    }
+    rottr::setWsaLastError(0);
     return static_cast<uint64_t>(received);
 }
 
 extern "C" uint64_t host_TransmitFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("winsock.dll", "TransmitFile");
-    return fail(kErrorCallNotImplemented);
+    rottrUnimplemented("mswsock.dll", "TransmitFile");
+    rottr::setWsaLastError(10045);
+    return 0;
 }
 
 extern "C" uint64_t host_WinHttpOpen(uint64_t agent, uint64_t accessType,

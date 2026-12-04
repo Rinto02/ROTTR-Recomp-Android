@@ -46,6 +46,8 @@ bool initializeGuestPebOsVersion(uint64_t pebAddress);
 // thread's value and fall back to a process-wide one outside guest execution.
 void setGuestLastError(uint32_t code);
 uint32_t guestLastError();
+void setWsaLastError(uint32_t code);
+uint32_t wsaErrorFromErrno(int error);
 
 // C11: registers the USER32/GDI32/COMDLG32/SHELL32/SHLWAPI/UXTHEME host
 // modules. Defined in win32_user.cpp.
