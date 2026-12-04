@@ -119,7 +119,8 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [ ] **S41** Implement or fail `waveOut` correctly (code done, phone pending)
 - [x] **S42** Physical gamepad, keyboard and vibration (host-tested; Android Java/JNI not compiled on host)
   - Host tests: `xinput_state`, `directinput`. DirectInput8 creates a joystick interface and maps merged XInput state; phone input delivery is not verified.
-- [ ] **S43** Verify intro video through the real Bink DLL (audit 2 Dec: video code unchanged)
+- [ ] **S43** Verify intro video through the real Bink DLL (code done, phone pending)
+  - The loader records `S43 BINK: bink2w64.dll mapped base=… entry=… tls=… callbacks=…` in `probe_log`, so the phone log shows the mapped image, its entry point and TLS callback count. Frames and audio go through DXVK's D3D11 texture and the WINMM/XAudio2 host modules; the phone must show the intro.
 
 ### Phase H. App, build and final audit
 - [ ] **S44** Keep the game alive in the foreground (audit 2 Dec: wake lock only; no pause/resume test)
@@ -127,7 +128,7 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [x] **S46** Add a census coverage test
   - Host test: `import_report` classifies registered unsupported exports, lists them as `UNIMPL`, and rejects incomplete coverage.
 - [ ] **S47** Final connection audit (audit tool/test added; findings remain under review)
-  - Host test: `stubs`. Round 3 (4 Dec) replaced the GDI/BCrypt/dbghelp/HID/ACM/SSPI/setupapi/shell32/wldap32/waveIn stubs with real code or documented failures, and added real `CommandLineToArgvW`, `SHCreateDirectoryExW`, BSTR/VARIANT, `wsprintfA/W`, `WSASend/Recv/Poll` and `TransmitFile`. `python3 tools/check_stubs.py` now reports 123 findings, only 5 `UNIMPL` bodies (all conditional documented-failure paths). The remaining `return 0`-only bodies still need reachability review, so the step stays open. Build/CTest for this round is pending (owner deferred testing).
+  - Host test: `stubs`; `bash tools/check_repo.sh` reports 18 passed, 0 failed. Round 3 replaced the GDI/BCrypt/dbghelp/HID/ACM/SSPI/setupapi/shell32/wldap32/waveIn stubs with real code or documented failures, and added real `CommandLineToArgvW`, `SHCreateDirectoryExW`, BSTR/VARIANT, `wsprintfA/W`, `WSASend/Recv/Poll` and `TransmitFile`. Round 4 fixed the wide registry (real persistence), `CharUpper/CharLower`, NCrypt, certificate stores, `LookupAccountSid`, the event log, `MiniDumpWriteDump` and `timeSetEvent`. `python3 tools/check_stubs.py` now reports 95 findings, only 4 conditional `UNIMPL` documented-failure paths; the remaining `return 0`-only bodies are reviewed constants such as `WSACleanup` (0 = success) and `PeekMessageW` (0 = no message). S47 stays open for the final reachability review. Host build compiles; CTest is deferred by the owner.
 - [ ] **S48** Reach the main menu (audit 2 Dec: needs a boot report showing the main menu)
 
 ### Added from device logs

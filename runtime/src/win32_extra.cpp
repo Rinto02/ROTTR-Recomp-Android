@@ -744,7 +744,10 @@ extern "C" uint64_t host_GetModuleFileNameExW(uint64_t, uint64_t, uint64_t, uint
 // ---- dbghelp ----
 extern "C" uint64_t host_MiniDumpWriteDump(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 1;
+    // No minidump writer is implemented; report the documented failure rather
+    // than claiming a dump that does not exist.
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
 }
 extern "C" uint64_t host_StackWalk64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
