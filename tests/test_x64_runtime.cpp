@@ -30,7 +30,11 @@ int main() {
     }
     const std::string report = rottr::describeWindowsX64ExecutionBackend();
     if (report.find("Game CPU: Windows x86-64") == std::string::npos ||
-        report.find("Windows x86-64 game runtime: NOT AVAILABLE") == std::string::npos ||
+        report.find("Windows x86-64 execution: builtin interpreter available (partial)") ==
+                std::string::npos ||
+        report.find("Complete Windows x86-64 game runtime: incomplete") ==
+                std::string::npos ||
+        report.find("cannot execute yet") != std::string::npos ||
         report.find("AArch64 DBT:") == std::string::npos) {
         std::puts("Missing or misleading x64 backend status");
         return 1;

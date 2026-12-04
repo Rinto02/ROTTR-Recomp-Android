@@ -267,15 +267,14 @@ std::string describeWindowsX64ExecutionBackend() {
     std::string report = std::string("CPU host: ") + host +
             "\nGame CPU: Windows x86-64 (PE32+)\n";
     report += hasX64InstructionInterpreter()
-            ? "x86-64 interpreter: available (limited instruction subset)\n"
-            : "x86-64 interpreter: NOT LINKED\n";
+            ? "Windows x86-64 execution: builtin interpreter available (partial)\n"
+            : "Windows x86-64 execution: unavailable (interpreter not linked)\n";
     report += arm64::hasArm64TranslationBackend()
             ? "AArch64 DBT: available (partial; interpreter fallback)\n"
             : "AArch64 DBT: not active on this host\n";
-    report += "Windows x86-64 game runtime: NOT AVAILABLE\n"
-              "Missing: complete ISA coverage, process startup, Windows API coverage, "
-              "game DLLs and DirectX COM integration.\n"
-              "ROTTR.exe cannot execute yet.\n";
+    report += "Complete Windows x86-64 game runtime: incomplete\n"
+              "Remaining requirements include full ISA and Windows API coverage, "
+              "game DLLs and DirectX COM integration.\n";
     return report;
 }
 
