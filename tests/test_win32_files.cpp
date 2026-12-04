@@ -19,6 +19,10 @@ uint64_t host_CreateFileA(uint64_t namePtr, uint64_t access,
                           uint64_t share, uint64_t sa,
                           uint64_t disp, uint64_t flags,
                           uint64_t templateFile, uint64_t);
+uint64_t host_CopyFileExA(uint64_t source, uint64_t destination,
+                          uint64_t progress, uint64_t data,
+                          uint64_t cancel, uint64_t flags,
+                          uint64_t, uint64_t);
 uint64_t host_ReadFile(uint64_t handle, uint64_t buffer,
                        uint64_t bytesToRead, uint64_t bytesRead,
                        uint64_t overlapped, uint64_t, uint64_t, uint64_t);
@@ -125,6 +129,36 @@ int main() {
         std::fclose(f);
     }
 
+    const std::string copiedPath = testDirPath + "_copy-ex.txt";
+    std::filesystem::remove(testDirPath + "/copy-ex.txt", directoryError);
+    std::filesystem::remove(copiedPath, directoryError);
+    if (!expect(rottr::host_CopyFileExA(
+                        reinterpret_cast<uint64_t>(testFile),
+                        reinterpret_cast<uint64_t>(copiedPath.c_str()),
+                        0, 0, 0, 1, 0, 0) == 1,
+                "CopyFileExA must copy a file when fail-if-exists is set") ||
+        !expect(rottr::host_CopyFileExA(
+                        reinterpret_cast<uint64_t>(testFile),
+                        reinterpret_cast<uint64_t>(copiedPath.c_str()),
+                        0, 0, 0, 1, 0, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 80,
+                "CopyFileExA must preserve fail-if-exists semantics") ||
+        !expect(rottr::host_CopyFileExA(
+                        reinterpret_cast<uint64_t>(testFile),
+                        reinterpret_cast<uint64_t>(copiedPath.c_str()),
+                        1, 0, 0, 0, 0, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 50,
+                "CopyFileExA must reject unsupported progress callbacks") ||
+        !expect(rottr::host_CopyFileExA(
+                        reinterpret_cast<uint64_t>(testFile),
+                        reinterpret_cast<uint64_t>(copiedPath.c_str()),
+                        0, 0, 0, 2, 0, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 50,
+                "CopyFileExA must reject unsupported flags"))
+        return 1;
     // ---- Test 1: case-insensitive open ----
     const std::string wrongCaseStr = testDirPath + "/helloworld.TXT";
     const char* wrongCase = wrongCaseStr.c_str();
@@ -670,6 +704,76 @@ int main() {
                     0, 0, 0, 0, 0, 0, 0) == 1 &&
                     !std::filesystem::exists(deleteFile),
                 "DeleteFileA must remove an existing file"))
+        return 1;
+
+    constexpr size_t kOpenFilePathOffset = 0x100;
+    constexpr size_t kOpenFileInfoOffset = 0x300;
+    std::memcpy(guestData.data() + kOpenFilePathOffset,
+                copiedPath.c_str(), copiedPath.size() + 1);
+    uint64_t openFileInfoAddress = guestBase + kOpenFileInfoOffset;
+    const uint64_t openFileStack[4]{};
+    const uint64_t openedLegacy = invokeGuestApi(
+            "OpenFile", guestBase + kOpenFilePathOffset, openFileInfoAddress,
+            0, 0, openFileStack);
+    std::array<uint8_t, 136> openFileInfo{};
+    std::memcpy(openFileInfo.data(), guestData.data() + kOpenFileInfoOffset,
+                openFileInfo.size());
+    if (!expect(openedLegacy != UINT64_MAX &&
+                        openFileInfo[0] == openFileInfo.size() &&
+                        std::strcmp(reinterpret_cast<const char*>(
+                                            openFileInfo.data() + 8),
+                                    copiedPath.c_str()) == 0,
+                "OpenFile must return a readable handle and fill OFSTRUCT"))
+        return 1;
+    std::array<uint8_t, 64> copyReadBuffer{};
+    uint32_t copyBytesRead = 0;
+    if (!expect(rottr::host_ReadFile(
+                        openedLegacy,
+                        reinterpret_cast<uint64_t>(copyReadBuffer.data()), 16,
+                        reinterpret_cast<uint64_t>(&copyBytesRead),
+                        0, 0, 0, 0) == 1 &&
+                        copyBytesRead == 13 &&
+                        std::memcmp(copyReadBuffer.data(), "Hello, ROTTR!", 13) == 0,
+                "OpenFile handles must work with ReadFile"))
+        return 1;
+    rottr::host_CloseHandle(openedLegacy, 0, 0, 0, 0, 0, 0, 0);
+    const uint64_t reopenedLegacy = invokeGuestApi(
+            "OpenFile", 0, openFileInfoAddress, 0x8000, 0, openFileStack);
+    if (!expect(reopenedLegacy != UINT64_MAX,
+                "OpenFile OF_REOPEN must use the path in OFSTRUCT"))
+        return 1;
+    rottr::host_CloseHandle(reopenedLegacy, 0, 0, 0, 0, 0, 0, 0);
+    std::filesystem::remove(copiedPath, cleanupError);
+
+    const std::string copiedWidePath = testDirPath + "_copy-ex-wide.txt";
+    std::filesystem::remove(copiedWidePath, cleanupError);
+    const uint64_t copyWideStack[4]{};
+    const uint64_t copiedWide = invokeGuestApi(
+            "CopyFileExW", putWide(0x100, widen(testFileStr)),
+            putWide(0x200, widen(copiedWidePath)), 0, 0, copyWideStack);
+    if (!expect(copiedWide == 1 &&
+                        std::filesystem::file_size(copiedWidePath) == 13,
+                "CopyFileExW must copy a guest UTF-16 path"))
+        return 1;
+    std::filesystem::remove(copiedWidePath, cleanupError);
+
+    const std::string cancelledCopyPath = testDirPath + "_copy-cancel.txt";
+    std::filesystem::remove(cancelledCopyPath, cleanupError);
+    const std::string sourceGuestPath = testFileStr;
+    std::memcpy(guestData.data() + 0x100, sourceGuestPath.c_str(),
+                sourceGuestPath.size() + 1);
+    std::memcpy(guestData.data() + 0x200, cancelledCopyPath.c_str(),
+                cancelledCopyPath.size() + 1);
+    const uint32_t cancelCopy = 1;
+    std::memcpy(guestData.data() + 0x500, &cancelCopy, sizeof(cancelCopy));
+    const uint64_t cancelCopyStack[4] = {guestBase + 0x500, 0, 0, 0};
+    if (!expect(invokeGuestApi(
+                        "CopyFileExA", guestBase + 0x100, guestBase + 0x200,
+                        0, 0, cancelCopyStack) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 1235 &&
+                        !std::filesystem::exists(cancelledCopyPath),
+                "CopyFileExA must honor a pre-set cancellation flag"))
         return 1;
 
     std::puts("OK");

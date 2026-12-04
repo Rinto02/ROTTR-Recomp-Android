@@ -21,6 +21,15 @@ uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
 uint64_t host_K32EnumProcessModules(
         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
         uint64_t);
+uint64_t host_CreateIoCompletionPort(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_PostQueuedCompletionStatus(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GetQueuedCompletionStatusEx(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_InitializeCriticalSectionEx(
         uint64_t csPtr, uint64_t spinCount, uint64_t flags, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t);
@@ -63,6 +72,22 @@ uint64_t host_WaitForSingleObjectEx(uint64_t handle, uint64_t timeout,
                                     uint64_t, uint64_t, uint64_t);
 uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_FreeConsole(uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GetConsoleWindow(uint64_t, uint64_t, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_SetConsoleTitleA(uint64_t, uint64_t, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_SetConsoleScreenBufferSize(uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t);
+uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
 uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
@@ -186,6 +211,121 @@ bool moduleEnumerationWithoutRegistryFailsHonestly() {
             reinterpret_cast<uint64_t>(&needed), 0, 0, 0, 0);
     return result == 0 &&
            rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 299;
+}
+bool completionPortBatchWorks() {
+    const uint64_t port = rottr::host_CreateIoCompletionPort(
+            UINT64_MAX, 0, 0, 0, 0, 0, 0, 0);
+    if (port == 0) return false;
+    alignas(8) uint8_t entries[64]{};
+    uint32_t removed = 0;
+    if (rottr::host_GetQueuedCompletionStatusEx(
+                port, reinterpret_cast<uint64_t>(entries), 2,
+                reinterpret_cast<uint64_t>(&removed), 0, 1, 0, 0) != 0 ||
+        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 50 ||
+        rottr::host_GetQueuedCompletionStatusEx(
+                port, reinterpret_cast<uint64_t>(entries), 0,
+                reinterpret_cast<uint64_t>(&removed), 0, 0, 0, 0) != 0 ||
+        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 87)
+        return false;
+    if (rottr::host_PostQueuedCompletionStatus(
+                port, 17, 0x1122334455667788ULL, 0x12345000,
+                0, 0, 0, 0) == 0 ||
+        rottr::host_PostQueuedCompletionStatus(
+                port, 29, 0x8877665544332211ULL, 0x87654000,
+                0, 0, 0, 0) == 0)
+        return false;
+    if (rottr::host_GetQueuedCompletionStatusEx(
+                port, reinterpret_cast<uint64_t>(entries), 2,
+                reinterpret_cast<uint64_t>(&removed), 0, 0, 0, 0) == 0 ||
+        removed != 2)
+        return false;
+    uint64_t firstKey = 0, firstOverlapped = 0, firstStatus = 1;
+    uint32_t firstBytes = 0;
+    uint64_t secondKey = 0, secondOverlapped = 0;
+    uint32_t secondBytes = 0;
+    std::memcpy(&firstKey, entries, sizeof(firstKey));
+    std::memcpy(&firstOverlapped, entries + 8, sizeof(firstOverlapped));
+    std::memcpy(&firstStatus, entries + 16, sizeof(firstStatus));
+    std::memcpy(&firstBytes, entries + 24, sizeof(firstBytes));
+    std::memcpy(&secondKey, entries + 32, sizeof(secondKey));
+    std::memcpy(&secondOverlapped, entries + 40, sizeof(secondOverlapped));
+    std::memcpy(&secondBytes, entries + 56, sizeof(secondBytes));
+    if (firstKey != 0x1122334455667788ULL ||
+        firstOverlapped != 0x12345000 || firstStatus != 0 ||
+        firstBytes != 17 || secondKey != 0x8877665544332211ULL ||
+        secondOverlapped != 0x87654000 || secondBytes != 29)
+        return false;
+    if (rottr::host_PostQueuedCompletionStatus(
+                port, 41, 0xabcdef, 0x76543000,
+                0, 0, 0, 0) == 0)
+        return false;
+    removed = 0;
+    if (rottr::host_GetQueuedCompletionStatusEx(
+                port, reinterpret_cast<uint64_t>(entries), 2,
+                reinterpret_cast<uint64_t>(&removed), 0, 0, 0, 0) == 0 ||
+        removed != 1)
+        return false;
+    std::memcpy(&firstKey, entries, sizeof(firstKey));
+    std::memcpy(&firstOverlapped, entries + 8, sizeof(firstOverlapped));
+    std::memcpy(&firstBytes, entries + 24, sizeof(firstBytes));
+    if (firstKey != 0xabcdef || firstOverlapped != 0x76543000 ||
+        firstBytes != 41)
+        return false;
+    if (rottr::host_PostQueuedCompletionStatus(
+                port, 53, 0xdeadbeef, 0x1234abcd,
+                0, 0, 0, 0) == 0 ||
+        rottr::host_GetQueuedCompletionStatusEx(
+                port, 0, 2, reinterpret_cast<uint64_t>(&removed),
+                0, 0, 0, 0) != 0 ||
+        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 998)
+        return false;
+    if (rottr::host_GetQueuedCompletionStatusEx(
+                port, reinterpret_cast<uint64_t>(entries), 2,
+                reinterpret_cast<uint64_t>(&removed), 0, 0, 0, 0) == 0 ||
+        removed != 1)
+        return false;
+    std::memcpy(&firstKey, entries, sizeof(firstKey));
+    if (firstKey != 0xdeadbeef) return false;
+    removed = UINT32_MAX;
+    const bool timeout = rottr::host_GetQueuedCompletionStatusEx(
+                                 port, reinterpret_cast<uint64_t>(entries), 2,
+                                 reinterpret_cast<uint64_t>(&removed),
+                                 0, 0, 0, 0) == 0 &&
+                         removed == 0 &&
+                         rottr::host_GetLastError(
+                                 0, 0, 0, 0, 0, 0, 0, 0) == 258;
+    const bool invalidPort = rottr::host_GetQueuedCompletionStatusEx(
+                                     UINT64_MAX,
+                                     reinterpret_cast<uint64_t>(entries), 2,
+                                     reinterpret_cast<uint64_t>(&removed),
+                                     0, 0, 0, 0) == 0 &&
+                             rottr::host_GetLastError(
+                                     0, 0, 0, 0, 0, 0, 0, 0) == 6;
+    return timeout && invalidPort &&
+           rottr::host_CloseHandle(port, 0, 0, 0, 0, 0, 0, 0) == 1;
+}
+
+bool unsupportedConsoleApisReportErrors() {
+    const auto unsupported = [] { return rottr::host_GetLastError(
+            0, 0, 0, 0, 0, 0, 0, 0) == 50; };
+    if (rottr::host_AllocConsole(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported() ||
+        rottr::host_FreeConsole(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported() ||
+        rottr::host_SetConsoleTitleA(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported() ||
+        rottr::host_SetConsoleScreenBufferSize(
+                0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported() ||
+        rottr::host_ReadConsoleInputA(
+                0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported() ||
+        rottr::host_FlushConsoleInputBuffer(
+                0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        !unsupported())
+        return false;
+    return rottr::host_GetConsoleWindow(0, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+           rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 0;
 }
 }  // namespace
 
@@ -382,6 +522,11 @@ static void* waitOnNamedHandle(void* arg) {
 int main() {
     if (!expect(moduleEnumerationWithoutRegistryFailsHonestly(),
                 "module enumeration without a registry must report partial copy"))
+        return 1;
+    if (!expect(completionPortBatchWorks(),
+                "GetQueuedCompletionStatusEx must dequeue completion batches") ||
+        !expect(unsupportedConsoleApisReportErrors(),
+                "unsupported console operations must expose platform errors"))
         return 1;
     if (!expect(rottr::host_IsDebuggerPresent(0, 0, 0, 0, 0, 0, 0, 0) == 0,
                 "IsDebuggerPresent must report no Windows debugger") ||

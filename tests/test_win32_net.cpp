@@ -1,7 +1,8 @@
 // Roadmap step 44: Add the network and system APIs the game calls.
 // Pass: offline calls return documented errors without hanging.
-#include <chrono>
 #include <array>
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -57,6 +58,8 @@ uint64_t host_GetSystemDirectoryA(uint64_t buffer, uint64_t size, uint64_t, uint
                                   uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GlobalMemoryStatusEx(uint64_t status, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GlobalMemoryStatus(uint64_t status, uint64_t, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetSystemPowerStatus(uint64_t status, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
 }  // namespace rottr
@@ -312,6 +315,20 @@ int main() {
     uint64_t totalMemory = 0;
     std::memcpy(&totalMemory, memoryStatus + 8, 8);
     if (!expect(totalMemory > 0, "GlobalMemoryStatusEx must report total memory"))
+        return 1;
+    std::array<uint8_t, 64> legacyMemoryStatus{};
+    legacyMemoryStatus.fill(0xa5);
+    rottr::host_GlobalMemoryStatus(
+            reinterpret_cast<uint64_t>(legacyMemoryStatus.data()),
+            0, 0, 0, 0, 0, 0, 0);
+    uint32_t legacySize = 0;
+    std::memcpy(&legacySize, legacyMemoryStatus.data(), sizeof(legacySize));
+    std::memcpy(&totalMemory, legacyMemoryStatus.data() + 8, 8);
+    if (!expect(legacySize == 56 && totalMemory > 0 &&
+                    std::all_of(legacyMemoryStatus.begin() + 56,
+                                legacyMemoryStatus.end(),
+                                [](uint8_t byte) { return byte == 0xa5; }),
+                "GlobalMemoryStatus must fill only the legacy MEMORYSTATUS layout"))
         return 1;
 
     uint8_t powerStatus[12] = {};

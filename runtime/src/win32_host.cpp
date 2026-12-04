@@ -49,6 +49,9 @@
 namespace rottr {
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GlobalMemoryStatusEx(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_SetEvent(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_HeapAlloc(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -3308,6 +3311,88 @@ extern "C" uint64_t host_GetQueuedCompletionStatus(uint64_t portHandle,
         host_SetLastError(packet.status, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    return 1;
+}
+extern "C" uint64_t host_GetQueuedCompletionStatusEx(
+        uint64_t portHandle, uint64_t entriesAddress,
+        uint64_t maximumEntries, uint64_t removedAddress,
+        uint64_t timeoutMs, uint64_t alertable,
+        uint64_t, uint64_t) {
+    constexpr size_t kEntrySize = 32;
+    if (alertable != 0) {
+        rottrUnimplemented("kernel32.dll", "GetQueuedCompletionStatusEx(alertable)");
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (maximumEntries == 0 ||
+        maximumEntries > std::numeric_limits<size_t>::max() / kEntrySize) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t outputSize =
+            static_cast<size_t>(maximumEntries) * kEntrySize;
+    uint8_t* entries = nullptr;
+    uint8_t* removedOutput = nullptr;
+    if (!callbackMemoryRange(entriesAddress, outputSize, true, entries) ||
+        !callbackMemoryRange(removedAddress, sizeof(uint32_t), true,
+                             removedOutput)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::shared_ptr<IoCompletionPortEntry> port = findIoPort(portHandle);
+    if (!port) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint32_t removed = 0;
+    std::memcpy(removedOutput, &removed, sizeof(removed));
+    constexpr uint64_t kInfinite = 0xffffffffULL;
+    std::vector<IoCompletionPacket> packets;
+    {
+        std::unique_lock<std::mutex> lock(port->mutex);
+        const auto ready = [&] {
+            return !port->queue.empty() || port->closed ||
+                   x64ExecutionStopRequested();
+        };
+        if (timeoutMs == 0) {
+            if (!ready()) {
+                host_SetLastError(258, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+        } else if (timeoutMs == kInfinite) {
+            while (!ready())
+                port->cv.wait_for(lock, std::chrono::milliseconds(50));
+        } else if (!port->cv.wait_for(
+                           lock, std::chrono::milliseconds(timeoutMs), ready)) {
+            host_SetLastError(258, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        const size_t count = std::min(
+                static_cast<size_t>(maximumEntries), port->queue.size());
+        packets.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            packets.push_back(port->queue.front());
+            port->queue.pop_front();
+        }
+    }
+    if (packets.empty()) {
+        host_SetLastError(x64ExecutionStopRequested() ? 997 : 6,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    for (size_t i = 0; i < packets.size(); ++i) {
+        uint8_t* entry = entries + i * kEntrySize;
+        std::memcpy(entry, &packets[i].key, sizeof(packets[i].key));
+        std::memcpy(entry + 8, &packets[i].overlapped,
+                    sizeof(packets[i].overlapped));
+        std::memcpy(entry + 16, &packets[i].status,
+                    sizeof(packets[i].status));
+        const uint32_t bytes = static_cast<uint32_t>(packets[i].bytes);
+        std::memcpy(entry + 24, &bytes, sizeof(bytes));
+    }
+    removed = static_cast<uint32_t>(packets.size());
+    std::memcpy(removedOutput, &removed, sizeof(removed));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
 extern "C" uint64_t host_PostQueuedCompletionStatus(uint64_t portHandle,
@@ -10929,8 +11014,12 @@ struct ThreadPoolExitGuard {
 ThreadPoolExitGuard g_threadPoolExitGuard;
 }  // namespace
 
-extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "AllocConsole"); return 0;
+extern "C" uint64_t host_AllocConsole(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "AllocConsole");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "AreFileApisANSI"); return 0;
@@ -11341,16 +11430,24 @@ extern "C" uint64_t host_ExpandEnvironmentStringsA(
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return required;
 }
-extern "C" uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FlushConsoleInputBuffer"); return 0;
+extern "C" uint64_t host_FlushConsoleInputBuffer(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "FlushConsoleInputBuffer");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     std::atomic_thread_fence(std::memory_order_seq_cst);
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-extern "C" uint64_t host_FreeConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FreeConsole"); return 0;
+extern "C" uint64_t host_FreeConsole(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "FreeConsole");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_FreeLibraryWhenCallbackReturns(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "FreeLibraryWhenCallbackReturns"); return 0;
@@ -11397,8 +11494,11 @@ extern "C" uint64_t host_GetComputerNameW(uint64_t buffer,
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 1;
 }
-extern "C" uint64_t host_GetConsoleWindow(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetConsoleWindow"); return 0;
+extern "C" uint64_t host_GetConsoleWindow(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_GetCurrentProcessorNumber(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // The processor this thread last ran on, read from /proc/self/stat field 39.
@@ -12358,17 +12458,29 @@ extern "C" uint64_t host_Process32NextW(uint64_t snapshotHandle,
     host_SetLastError(18, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
-extern "C" uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ReadConsoleInputA"); return 0;
+extern "C" uint64_t host_ReadConsoleInputA(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "ReadConsoleInputA");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
     return poolRegisterWait(phNew, handle, cb, ctx, timeout, flags);
 }
-extern "C" uint64_t host_SetConsoleScreenBufferSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetConsoleScreenBufferSize"); return 0;
+extern "C" uint64_t host_SetConsoleScreenBufferSize(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "SetConsoleScreenBufferSize");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
-extern "C" uint64_t host_SetConsoleTitleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetConsoleTitleA"); return 0;
+extern "C" uint64_t host_SetConsoleTitleA(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "SetConsoleTitleA");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_SetCriticalSectionSpinCount(
         uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
@@ -12713,27 +12825,82 @@ extern "C" uint64_t host_lstrcmpA(uint64_t string1, uint64_t string2,
                           : comparison > 0 ? 1U : 0U;
 }
 
-extern "C" uint64_t host_CopyFileExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CopyFileExA");
-    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+namespace {
+uint64_t copyFileEx(uint64_t source, uint64_t destination,
+                    uint64_t progressRoutine, uint64_t cancelAddress,
+                    uint64_t flags, bool wide) {
+    constexpr uint64_t kCopyFileFailIfExists = 0x1;
+    if ((flags & ~kCopyFileFailIfExists) != 0) {
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (progressRoutine != 0) {
+        rottrUnimplemented("kernel32.dll", wide ? "CopyFileExW" : "CopyFileExA");
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (cancelAddress != 0) {
+        uint8_t* cancel = nullptr;
+        if (!callbackMemoryRange(cancelAddress, sizeof(uint32_t), false,
+                                 cancel)) {
+            host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        uint32_t cancelled = 0;
+        std::memcpy(&cancelled, cancel, sizeof(cancelled));
+        if (cancelled != 0) {
+            host_SetLastError(1235, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    const uint64_t copied = wide
+            ? host_CopyFileW(source, destination,
+                             (flags & kCopyFileFailIfExists) != 0,
+                             0, 0, 0, 0, 0)
+            : host_CopyFileA(source, destination,
+                             (flags & kCopyFileFailIfExists) != 0,
+                             0, 0, 0, 0, 0);
+    if (copied != 0) host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return copied;
 }
-extern "C" uint64_t host_CopyFileExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CopyFileExW");
-    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
-    return 0;
+}
+extern "C" uint64_t host_CopyFileExA(
+        uint64_t source, uint64_t destination, uint64_t progressRoutine,
+        uint64_t data, uint64_t cancel, uint64_t flags,
+        uint64_t, uint64_t) {
+    (void)data;
+    return copyFileEx(source, destination, progressRoutine, cancel, flags, false);
+}
+extern "C" uint64_t host_CopyFileExW(
+        uint64_t source, uint64_t destination, uint64_t progressRoutine,
+        uint64_t data, uint64_t cancel, uint64_t flags,
+        uint64_t, uint64_t) {
+    (void)data;
+    return copyFileEx(source, destination, progressRoutine, cancel, flags, true);
 }
 extern "C" uint64_t host_HasOverlappedIoCompleted(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return 0;  // macro-like; not a real import typically
 }
-extern "C" uint64_t host_GetQueuedCompletionStatusEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetQueuedCompletionStatusEx");
-    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+extern "C" uint64_t host_GlobalMemoryStatus(
+        uint64_t statusAddress, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    constexpr size_t kMemoryStatusSize = 56;
+    uint8_t* destination = nullptr;
+    if (statusAddress == 0 ||
+        !callbackMemoryRange(statusAddress, kMemoryStatusSize, true,
+                             destination)) {
+        host_SetLastError(statusAddress == 0 ? 87 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::array<uint8_t, 64> status{};
+    if (host_GlobalMemoryStatusEx(reinterpret_cast<uint64_t>(status.data()),
+                                  0, 0, 0, 0, 0, 0, 0) == 0)
+        return 0;
+    std::memcpy(destination, status.data(), kMemoryStatusSize);
+    const uint32_t size = kMemoryStatusSize;
+    std::memcpy(destination, &size, sizeof(size));
     return 0;
-}
-
-extern "C" uint64_t host_GlobalMemoryStatus(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GlobalMemoryStatus"); return 0;
 }
 extern "C" uint64_t host_OpenProcess(uint64_t desiredAccess,
                                        uint64_t inheritHandle,
@@ -12765,9 +12932,96 @@ extern "C" uint64_t host_GetVersion(uint64_t, uint64_t, uint64_t, uint64_t, uint
     // Windows 10.0.19045
     return (19045ULL << 16) | 10ULL;
 }
-extern "C" uint64_t host_OpenFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "OpenFile");
-    return static_cast<uint64_t>(-1);  // HFILE_ERROR
+extern "C" uint64_t host_OpenFile(
+        uint64_t fileNameAddress, uint64_t ofStructAddress, uint64_t style,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    constexpr uint64_t kOfShareMask = 0x70;
+    constexpr uint64_t kOfParse = 0x100;
+    constexpr uint64_t kOfDelete = 0x200;
+    constexpr uint64_t kOfCreate = 0x1000;
+    constexpr uint64_t kOfExist = 0x4000;
+    constexpr uint64_t kOfReopen = 0x8000;
+    constexpr uint64_t kKnownFlags = kOfShareMask | kOfParse | kOfDelete |
+                                     kOfCreate | kOfExist | kOfReopen;
+    constexpr size_t kOfStructSize = 136;
+    constexpr size_t kPathOffset = 8;
+    constexpr size_t kPathCapacity = 128;
+    uint8_t* ofStruct = nullptr;
+    if (ofStructAddress == 0 ||
+        !callbackMemoryRange(ofStructAddress, kOfStructSize, true, ofStruct)) {
+        host_SetLastError(ofStructAddress == 0 ? 87 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    std::string path;
+    if ((style & kOfReopen) != 0) {
+        const char* reopenedPath = reinterpret_cast<const char*>(
+                ofStruct + kPathOffset);
+        const size_t length = strnlen(reopenedPath, kPathCapacity);
+        if (length == kPathCapacity) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return UINT64_MAX;
+        }
+        path.assign(reopenedPath, length);
+    } else if (fileNameAddress == 0 ||
+               !copyGuestString(fileNameAddress, path)) {
+        host_SetLastError(fileNameAddress == 0 ? 87 : 123,
+                          0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    const auto writeOfStruct = [&](uint32_t error) {
+        std::memset(ofStruct, 0, kOfStructSize);
+        ofStruct[0] = static_cast<uint8_t>(kOfStructSize);
+        ofStruct[1] = 1;
+        const uint16_t code = static_cast<uint16_t>(
+                std::min<uint32_t>(error, UINT16_MAX));
+        std::memcpy(ofStruct + 2, &code, sizeof(code));
+        const size_t length = std::min(path.size(), kPathCapacity - 1);
+        if (length != 0)
+            std::memcpy(ofStruct + kPathOffset, path.data(), length);
+        ofStruct[kPathOffset + length] = '\0';
+    };
+    const uint64_t lowAccess = style & 0x3;
+    if (lowAccess > 2 || (style & ~(kKnownFlags | 0x3)) != 0 ||
+        (style & (0x800 | 0x2000 | 0x400 | 0x20000)) != 0) {
+        writeOfStruct(87);
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    if (path.size() >= kPathCapacity) {
+        writeOfStruct(206);
+        host_SetLastError(206, 0, 0, 0, 0, 0, 0, 0);
+        return UINT64_MAX;
+    }
+    writeOfStruct(0);
+    if ((style & kOfDelete) != 0) {
+        if (host_DeleteFileA(reinterpret_cast<uint64_t>(path.c_str()),
+                             0, 0, 0, 0, 0, 0, 0) == 0) {
+            writeOfStruct(g_lastError);
+            return UINT64_MAX;
+        }
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if ((style & kOfParse) != 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t access = (style & kOfCreate) != 0
+            ? 0x40000000ULL
+            : lowAccess == 0 ? 0x80000000ULL
+                             : lowAccess == 1 ? 0x40000000ULL
+                                              : 0xc0000000ULL;
+    const uint64_t disposition = (style & kOfCreate) != 0 ? 2 : 3;
+    const uint64_t handle = host_CreateFileA(
+            reinterpret_cast<uint64_t>(path.c_str()), access, 0, 0,
+            disposition, 0x80, 0, 0);
+    if (handle == UINT64_MAX) {
+        writeOfStruct(g_lastError);
+        return UINT64_MAX;
+    }
+    writeOfStruct(0);
+    return handle;
 }
 
 void registerHostModules() {
