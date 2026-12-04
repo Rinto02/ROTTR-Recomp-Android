@@ -211,7 +211,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 - [x] 3.2 S28 x87. `runtime/src/x64_exec.cpp` includes SoftFloat `platform.h` before `softfloat.h`, fixing the `extFloat80_t` endianness layout. `test_x87` executes FSQRT(4.0) and asserts the stored result is 2.0.
 - [x] 3.3 S29 AVX/VEX. `x64_vex_support.h` is the shared table of 153 implemented VEX mnemonics used by census; CPUID continues to hide incomplete AVX/AVX2/F16C support. `test_x64_vex_audit` checks the table against Zydis, verifies CPUID flags, and executes representative VMOVAPS/VADDPS/VSQRTPS/VPERMD instructions.
 - [x] 3.4 S30 unsupported-instruction diagnostics. `captureBootReportGuestState` records the module name/RVA and exact instruction bytes; `test_s16_ownership` now asserts the serialized `steam_api64.dll!0x1000` location and `ff 15 fa 12` opcode prefix. The S30 executor test also covers the device-observed byte-register instruction and UD2 stop reporting.
-- [ ] 3.5 Census: it reports `executor_supported=false` for movaps and adc, which the executor handles. Fix the census lookup so it asks the real decoder table.
+- [x] 3.5 Census executor support. `census.cpp` uses the shared executor support table; `test_census_support` builds synthetic code containing ADC and MOVAPS and asserts both are reported with `executor_supported: true`.
 
 ## 4. Memory (S49 follow-up)
 
