@@ -1,6 +1,7 @@
 // Roadmap step 44: Add the network and system APIs the game calls.
 // Pass: offline calls return documented errors without hanging.
 #include <chrono>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -35,6 +36,16 @@ uint64_t host_GetSystemInfo(uint64_t info, uint64_t, uint64_t, uint64_t, uint64_
                             uint64_t, uint64_t, uint64_t);
 uint64_t host_GetVersionExA(uint64_t version, uint64_t, uint64_t, uint64_t,
                             uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_VerSetConditionMask(uint64_t conditionMask, uint64_t typeMask,
+                                 uint64_t condition, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t);
+uint64_t host_VerifyVersionInfoW(uint64_t versionInfo, uint64_t typeMask,
+                                 uint64_t conditionMask, uint64_t);
+uint64_t host_VerifyVersionInfoA(uint64_t versionInfo, uint64_t typeMask,
+                                 uint64_t conditionMask, uint64_t, uint64_t,
+                                 uint64_t, uint64_t, uint64_t);
+uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t);
 uint64_t host_GetComputerNameA(uint64_t buffer, uint64_t size, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetSystemTime(uint64_t time, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -190,6 +201,73 @@ int main() {
     uint32_t major = 0;
     std::memcpy(&major, version + 4, 4);
     if (!expect(major >= 6, "GetVersionExA must report a modern version")) return 1;
+
+    constexpr uint64_t kVersionMajor = 0x2;
+    constexpr uint64_t kVersionMinor = 0x1;
+    constexpr uint64_t kVersionPlatform = 0x8;
+    constexpr uint64_t kGreaterEqual = 3;
+    uint64_t conditionMask = rottr::host_VerSetConditionMask(
+            0, kVersionMajor, kGreaterEqual, 0, 0, 0, 0, 0);
+    conditionMask = rottr::host_VerSetConditionMask(
+            conditionMask, kVersionMinor, kGreaterEqual, 0, 0, 0, 0, 0);
+    if (!expect(conditionMask == ((kGreaterEqual << 3) | kGreaterEqual),
+                "VerSetConditionMask must encode major and minor comparisons"))
+        return 1;
+
+    std::array<uint8_t, 284> versionInfoW{};
+    const uint32_t versionInfoWSize =
+            static_cast<uint32_t>(versionInfoW.size());
+    const uint32_t requestedMajor = 6;
+    const uint32_t requestedMinor = 1;
+    std::memcpy(versionInfoW.data(), &versionInfoWSize,
+                sizeof(versionInfoWSize));
+    std::memcpy(versionInfoW.data() + 4, &requestedMajor,
+                sizeof(requestedMajor));
+    std::memcpy(versionInfoW.data() + 8, &requestedMinor,
+                sizeof(requestedMinor));
+    if (!expect(rottr::host_VerifyVersionInfoW(
+                        reinterpret_cast<uint64_t>(versionInfoW.data()),
+                        kVersionMajor | kVersionMinor, conditionMask, 0) == 1,
+                "VerifyVersionInfoW must compare a major/minor version tuple"))
+        return 1;
+
+    const uint32_t futureMajor = 11;
+    std::memcpy(versionInfoW.data() + 4, &futureMajor, sizeof(futureMajor));
+    if (!expect(rottr::host_VerifyVersionInfoW(
+                        reinterpret_cast<uint64_t>(versionInfoW.data()),
+                        kVersionMajor, conditionMask, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 1150,
+                "VerifyVersionInfoW must report an unsatisfied version"))
+        return 1;
+
+    std::array<uint8_t, 156> versionInfoA{};
+    const uint32_t versionInfoASize =
+            static_cast<uint32_t>(versionInfoA.size());
+    std::memcpy(versionInfoA.data(), &versionInfoASize,
+                sizeof(versionInfoASize));
+    std::memcpy(versionInfoA.data() + 4, &requestedMajor,
+                sizeof(requestedMajor));
+    std::memcpy(versionInfoA.data() + 8, &requestedMinor,
+                sizeof(requestedMinor));
+    const uint64_t platformConditionMask = rottr::host_VerSetConditionMask(
+            0, kVersionPlatform, 1, 0, 0, 0, 0, 0);
+    const uint32_t windowsPlatform = 2;
+    std::memcpy(versionInfoA.data() + 16, &windowsPlatform,
+                sizeof(windowsPlatform));
+    if (!expect(rottr::host_VerifyVersionInfoA(
+                        reinterpret_cast<uint64_t>(versionInfoA.data()),
+                        kVersionMajor | kVersionMinor | kVersionPlatform,
+                        conditionMask | platformConditionMask,
+                        0, 0, 0, 0, 0) == 1,
+                "VerifyVersionInfoA must adapt the ANSI structure layout") ||
+        !expect(rottr::host_VerifyVersionInfoW(
+                        reinterpret_cast<uint64_t>(versionInfoW.data()), 0,
+                        conditionMask, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 160,
+                "VerifyVersionInfoW must reject an empty type mask"))
+        return 1;
 
     uint8_t systemTime[16] = {};
     rottr::host_GetSystemTime(reinterpret_cast<uint64_t>(systemTime), 0, 0, 0, 0, 0,

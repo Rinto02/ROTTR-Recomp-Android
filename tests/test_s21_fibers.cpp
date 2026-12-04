@@ -108,6 +108,13 @@ uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t, uint64_t,
 uint64_t host_CreateFiberEx(uint64_t commit, uint64_t reserve, uint64_t flags,
                             uint64_t start, uint64_t param, uint64_t, uint64_t,
                             uint64_t);
+uint64_t host_ConvertThreadToFiber(uint64_t param, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t);
+uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_IsThreadAFiber(uint64_t, uint64_t, uint64_t, uint64_t,
+                             uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_DeleteFiber(uint64_t fiber, uint64_t, uint64_t, uint64_t, uint64_t,
                           uint64_t, uint64_t, uint64_t);
 uint64_t host_SwitchToFiber(uint64_t fiber, uint64_t, uint64_t, uint64_t,
@@ -132,6 +139,8 @@ int main() {
             "kernel32.dll", "ConvertThreadToFiberEx", 0, false);
     const uint64_t switchToFiber =
             rottr::resolveHostExport("kernel32.dll", "SwitchToFiber", 0, false);
+    const uint64_t convertFiberToThread = rottr::resolveHostExport(
+            "kernel32.dll", "ConvertFiberToThread", 0, false);
     const uint64_t setThreadDescription = rottr::resolveHostExport(
             "kernel32.dll", "SetThreadDescription", 0, false);
     const uint64_t getThreadDescription = rottr::resolveHostExport(
@@ -142,11 +151,29 @@ int main() {
             "kernel32.dll", "GetCurrentProcessorNumber", 0, false);
     const uint64_t numaHighest = rottr::resolveHostExport(
             "kernel32.dll", "GetNumaHighestNodeNumber", 0, false);
-    if (!expect(convertThreadToFiber != 0 && switchToFiber != 0 &&
+    if (!expect(convertThreadToFiber != 0 && convertFiberToThread != 0 &&
+                        switchToFiber != 0 &&
                         setThreadDescription != 0 &&
                         getThreadDescription != 0 && logicalInfo != 0 &&
                         processorNumber != 0 && numaHighest != 0,
                 "S21 exports must resolve from kernel32.dll"))
+        return 1;
+
+    const uint64_t convertedThreadFiber = rottr::host_ConvertThreadToFiber(
+            0x1234, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(convertedThreadFiber != 0 &&
+                        rottr::host_IsThreadAFiber(0, 0, 0, 0, 0, 0, 0, 0) == 1,
+                "ConvertThreadToFiber must mark the test thread as a fiber") ||
+        !expect(rottr::host_ConvertFiberToThread(
+                        0, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                        rottr::host_IsThreadAFiber(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "ConvertFiberToThread must restore ordinary thread state") ||
+        !expect(rottr::host_ConvertFiberToThread(
+                        0, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        rottr::host_GetLastError(
+                                0, 0, 0, 0, 0, 0, 0, 0) == 87,
+                "ConvertFiberToThread must reject a non-fiber thread"))
         return 1;
 
     // ---- fiber round trip ----

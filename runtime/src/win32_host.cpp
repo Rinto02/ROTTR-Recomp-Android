@@ -7896,86 +7896,156 @@ extern "C" uint64_t host_VerifyVersionInfoW(uint64_t lpVersionInformation,
                                              uint64_t dwType,
                                              uint64_t conditions,
                                              uint64_t) {
-    // K4.1: verify OS version info against conditions.
-    constexpr uint64_t VER_MAJORVERSION = 0x00000002;
-    constexpr uint64_t VER_MINORVERSION = 0x00000001;
-    constexpr uint64_t VER_BUILDNUMBER = 0x00000004;
-    constexpr uint64_t VER_SERVICEPACKMAJOR = 0x00000020;
-    constexpr uint64_t VER_SERVICEPACKMINOR = 0x00000010;
-    constexpr uint64_t VER_PRODUCT_TYPE = 0x00000080;
+    constexpr uint64_t kVerifyMask = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 |
+                                     0x40 | 0x80;
+    constexpr uint64_t kVerMajor = 0x2;
+    constexpr uint64_t kVerMinor = 0x1;
+    constexpr uint64_t kVerBuild = 0x4;
+    constexpr uint64_t kVerPlatform = 0x8;
+    constexpr uint64_t kVerSpMinor = 0x10;
+    constexpr uint64_t kVerSpMajor = 0x20;
+    constexpr uint64_t kVerSuite = 0x40;
+    constexpr uint64_t kVerProductType = 0x80;
+    constexpr uint32_t kEqual = 1;
+    constexpr uint32_t kGreater = 2;
+    constexpr uint32_t kGreaterEqual = 3;
+    constexpr uint32_t kLess = 4;
+    constexpr uint32_t kLessEqual = 5;
+    constexpr uint32_t kAnd = 6;
+    constexpr uint32_t kOr = 7;
 
-    constexpr uint64_t VER_EQUAL = 1;
-    constexpr uint64_t VER_GREATER = 2;
-    constexpr uint64_t VER_GREATER_EQUAL = 3;
-    constexpr uint64_t VER_LESS = 4;
-    constexpr uint64_t VER_LESS_EQUAL = 5;
-    constexpr uint64_t VER_AND = 8;
-    constexpr uint64_t VER_OR = 16;
+    struct VersionInfo {
+        uint32_t major;
+        uint32_t minor;
+        uint32_t build;
+        uint32_t platform;
+        uint16_t servicePackMajor;
+        uint16_t servicePackMinor;
+        uint16_t suite;
+        uint8_t productType;
+    } expected{};
 
-    if (lpVersionInformation == 0) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    uint8_t* info = nullptr;
+    uint32_t size = 0;
+    if (lpVersionInformation == 0 ||
+        !callbackMemoryRange(lpVersionInformation, sizeof(size), false, info)) {
+        host_SetLastError(lpVersionInformation == 0 ? 160 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-
-    // Report Windows 10.0 build 19045.
-    constexpr uint32_t kMajor = 10, kMinor = 0, kBuild = 19045,
-                       kSPMajor = 0, kSPMinor = 0;
-    constexpr uint16_t kProductType = 1;  // VER_NT_WORKSTATION
-
-    rottr_guest_mem* mem = rottr_guest_default_mem();
-    if (mem == nullptr) {
-        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+    std::memcpy(&size, info, sizeof(size));
+    constexpr uint32_t kVersionInfoExWSize = 284;
+    if (size != kVersionInfoExWSize || dwType == 0 ||
+        (dwType & ~kVerifyMask) != 0 || conditions == 0) {
+        host_SetLastError(160, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    if (!callbackMemoryRange(lpVersionInformation, kVersionInfoExWSize,
+                             false, info)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(&expected.major, info + 4, sizeof(expected.major));
+    std::memcpy(&expected.minor, info + 8, sizeof(expected.minor));
+    std::memcpy(&expected.build, info + 12, sizeof(expected.build));
+    std::memcpy(&expected.platform, info + 16, sizeof(expected.platform));
+    std::memcpy(&expected.servicePackMajor, info + 276,
+                sizeof(expected.servicePackMajor));
+    std::memcpy(&expected.servicePackMinor, info + 278,
+                sizeof(expected.servicePackMinor));
+    std::memcpy(&expected.suite, info + 280, sizeof(expected.suite));
+    std::memcpy(&expected.productType, info + 282,
+                sizeof(expected.productType));
 
-    uint64_t typeMask = dwType;
+    const auto conditionFor = [conditions](uint64_t type) {
+        uint32_t shift = 0;
+        switch (type) {
+            case kVerProductType: shift = 21; break;
+            case kVerSuite: shift = 18; break;
+            case kVerSpMajor: shift = 15; break;
+            case kVerSpMinor: shift = 12; break;
+            case kVerPlatform: shift = 9; break;
+            case kVerBuild: shift = 6; break;
+            case kVerMajor: shift = 3; break;
+            case kVerMinor: shift = 0; break;
+            default: return 0U;
+        }
+        return static_cast<uint32_t>((conditions >> shift) & 7U);
+    };
+    const auto compare = [](uint32_t actual, uint32_t wanted,
+                            uint32_t condition) {
+        switch (condition) {
+            case kEqual: return actual == wanted;
+            case kGreater: return actual > wanted;
+            case kGreaterEqual: return actual >= wanted;
+            case kLess: return actual < wanted;
+            case kLessEqual: return actual <= wanted;
+            default: return false;
+        }
+    };
+
+    constexpr uint32_t kMajor = 10;
+    constexpr uint32_t kMinor = 0;
+    constexpr uint32_t kBuild = 19045;
+    constexpr uint16_t kServicePackMajor = 0;
+    constexpr uint16_t kServicePackMinor = 0;
+    constexpr uint16_t kSuite = 0;
+    constexpr uint32_t kPlatform = 2;
+    constexpr uint32_t kProductType = 1;
     bool matched = true;
-    uint64_t condCursor = conditions;
+    const auto compareField = [&](uint64_t type, uint32_t actual,
+                                  uint32_t wanted) {
+        const uint32_t condition = conditionFor(type);
+        return condition >= kEqual && condition <= kLessEqual &&
+               compare(actual, wanted, condition);
+    };
 
-    while (typeMask != 0 && matched) {
-        uint64_t typeBit = typeMask & (~typeMask + 1);
-        uint32_t expectedValue = 0;
-        uint32_t comparison = 0;
-        uint8_t raw[8] = {};
-        if (rottr_guest_read(mem, condCursor, raw, 8) != 0) {
-            matched = false;
-            break;
-        }
-        std::memcpy(&expectedValue, raw, 4);
-        std::memcpy(&comparison, raw + 4, 4);
-        condCursor += 8;
-        typeMask &= ~typeBit;
-
-        uint32_t actualValue = 0;
-        switch (typeBit) {
-            case VER_MAJORVERSION: actualValue = kMajor; break;
-            case VER_MINORVERSION: actualValue = kMinor; break;
-            case VER_BUILDNUMBER: actualValue = kBuild; break;
-            case VER_SERVICEPACKMAJOR: actualValue = kSPMajor; break;
-            case VER_SERVICEPACKMINOR: actualValue = kSPMinor; break;
-            case VER_PRODUCT_TYPE: actualValue = kProductType; break;
-            default:
-                matched = false;
-                break;
-        }
-        if (!matched) break;
-
-        bool condMatch = false;
-        switch (comparison) {
-            case VER_EQUAL: condMatch = (actualValue == expectedValue); break;
-            case VER_GREATER: condMatch = (actualValue > expectedValue); break;
-            case VER_GREATER_EQUAL: condMatch = (actualValue >= expectedValue); break;
-            case VER_LESS: condMatch = (actualValue < expectedValue); break;
-            case VER_LESS_EQUAL: condMatch = (actualValue <= expectedValue); break;
-            case VER_AND: condMatch = ((actualValue & expectedValue) == expectedValue); break;
-            case VER_OR: condMatch = ((actualValue & expectedValue) != 0); break;
-            default: condMatch = false; break;
-        }
-        if (!condMatch) matched = false;
+    if ((dwType & kVerProductType) != 0)
+        matched = compareField(kVerProductType, kProductType,
+                               expected.productType);
+    if (matched && (dwType & kVerSuite) != 0) {
+        const uint32_t condition = conditionFor(kVerSuite);
+        matched = condition == kAnd
+                ? (expected.suite & kSuite) == expected.suite
+                : condition == kOr
+                        ? expected.suite == 0 ||
+                                  (expected.suite & kSuite) != 0
+                        : false;
     }
+    if (matched && (dwType & kVerPlatform) != 0)
+        matched = compareField(kVerPlatform, kPlatform, expected.platform);
+    if (matched && (dwType & kVerBuild) != 0)
+        matched = compareField(kVerBuild, kBuild, expected.build);
 
+    bool continueVersionCheck = true;
+    uint32_t inheritedCondition = kEqual;
+    const auto compareVersionPart = [&](uint64_t type, uint32_t actual,
+                                        uint32_t wanted) {
+        if ((dwType & type) == 0) return true;
+        if (inheritedCondition == kEqual)
+            inheritedCondition = conditionFor(type);
+        const bool equal = actual == wanted;
+        const bool result = compare(actual, wanted, inheritedCondition);
+        continueVersionCheck = equal;
+        return result || equal;
+    };
+    if (matched && continueVersionCheck)
+        matched = compareVersionPart(kVerMajor, kMajor, expected.major);
+    if (matched && continueVersionCheck)
+        matched = compareVersionPart(kVerMinor, kMinor, expected.minor);
+    if (matched && continueVersionCheck)
+        matched = compareVersionPart(kVerSpMajor, kServicePackMajor,
+                                     expected.servicePackMajor);
+    if (matched && continueVersionCheck)
+        matched = compareVersionPart(kVerSpMinor, kServicePackMinor,
+                                     expected.servicePackMinor);
+
+    if (!matched) {
+        host_SetLastError(1150, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return matched ? 1 : 0;
+    return 1;
 }
 namespace {
 uint64_t fileTimeFromUnix(int64_t seconds, uint32_t nanoseconds);
@@ -10909,8 +10979,26 @@ extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t
     host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
-extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ConvertFiberToThread"); return 0;
+extern "C" uint64_t host_ConvertFiberToThread(
+        uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (!g_isThreadAFiber || g_currentFiber == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_fibersMutex);
+        const auto it = g_fibers.find(g_currentFiber);
+        if (it == g_fibers.end() || !it->second->threadFiber) {
+            host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        g_fibers.erase(it);
+    }
+    g_currentFiber = 0;
+    g_isThreadAFiber = false;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)sa;
@@ -12539,11 +12627,50 @@ extern "C" uint64_t host_UnregisterWait(uint64_t w, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_UnregisterWaitEx(uint64_t w, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolUnregisterWait(w, event, event != 0xffffffffffffffffULL);
 }
-extern "C" uint64_t host_VerSetConditionMask(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "VerSetConditionMask"); return 0;
+extern "C" uint64_t host_VerSetConditionMask(
+        uint64_t conditionMask, uint64_t typeMask, uint64_t condition,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    uint32_t shift = 0;
+    if ((typeMask & 0x80) != 0) shift = 21;
+    else if ((typeMask & 0x40) != 0) shift = 18;
+    else if ((typeMask & 0x20) != 0) shift = 15;
+    else if ((typeMask & 0x10) != 0) shift = 12;
+    else if ((typeMask & 0x8) != 0) shift = 9;
+    else if ((typeMask & 0x4) != 0) shift = 6;
+    else if ((typeMask & 0x2) != 0) shift = 3;
+    else if ((typeMask & 0x1) != 0) shift = 0;
+    else return conditionMask;
+    const uint64_t encoded = (condition & 7U) << shift;
+    return conditionMask | encoded;
 }
-extern "C" uint64_t host_VerifyVersionInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "VerifyVersionInfoA"); return 0;
+extern "C" uint64_t host_VerifyVersionInfoA(
+        uint64_t versionInfo, uint64_t typeMask, uint64_t conditionMask,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    uint8_t* source = nullptr;
+    uint32_t size = 0;
+    constexpr uint32_t kVersionInfoExASize = 156;
+    if (versionInfo == 0 ||
+        !callbackMemoryRange(versionInfo, sizeof(size), false, source)) {
+        host_SetLastError(versionInfo == 0 ? 160 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(&size, source, sizeof(size));
+    if (size != kVersionInfoExASize ||
+        !callbackMemoryRange(versionInfo, kVersionInfoExASize,
+                             false, source)) {
+        host_SetLastError(size != kVersionInfoExASize ? 160 : 998,
+                          0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::array<uint8_t, 284> wideInfo{};
+    const uint32_t wideSize = static_cast<uint32_t>(wideInfo.size());
+    std::memcpy(wideInfo.data(), &wideSize, sizeof(wideSize));
+    std::memcpy(wideInfo.data() + 4, source + 4, 16);
+    std::memcpy(wideInfo.data() + 276, source + 148, 8);
+    return host_VerifyVersionInfoW(
+            reinterpret_cast<uint64_t>(wideInfo.data()), typeMask,
+            conditionMask, 0);
 }
 extern "C" uint64_t host_WaitForThreadpoolTimerCallbacks(uint64_t t, uint64_t cancel, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolWaitTimerCallbacks(t, cancel);
