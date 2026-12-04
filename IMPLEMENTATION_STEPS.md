@@ -217,7 +217,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 - [x] 4.1 Growable guest region table. `guest_mem.c` doubles the region-array capacity as needed instead of enforcing the old fixed cap; `test_guest_mem` reserves and queries 66,000 regions, including first, middle and last entries.
 - [ ] 4.2 Release the process-heap arenas when guest memory is destroyed (they can outlive it).
-- [ ] 4.3 Thread safety: guard the arena allocator with a lock or use per-thread arenas.
+- [x] 4.3 Heap arena thread safety. Each `HeapEntry` has a mutex guarding its allocation/arena/free-block state; `test_win32_heap` performs 100,000 simultaneous live 64-byte allocations from four threads, checks data isolation and unique addresses, frees them, then verifies freed-block reuse.
 
 ## 5. Graphics: DXVK device and first frame (S33–S38)
 
