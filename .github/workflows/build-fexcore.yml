@@ -1,0 +1,70 @@
+name: Build FEXCore for Android (experimental, S32)
+
+# S32 spike: proves FEXCore compiles for Android arm64 with the NDK and the
+# host patch in cmake/fexcore-android.patch. The artifact is a static library;
+# the rottr CPU backend still refuses to run guest code because FEXCore needs
+# the guest memory identity-mapped, and nothing here packages it into the APK.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - cmake/fexcore-android.patch
+      - .github/workflows/build-fexcore.yml
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_NDK_HOME: /opt/android-sdk/ndk/27.2.12479018
+  FEX_REPO: https://github.com/FEX-Emu/FEX.git
+  FEX_COMMIT: fee25a8b2e584dabc1dc2baebfe511d50252e7b6
+
+jobs:
+  fexcore-android:
+    name: FEXCore arm64-v8a
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone FEX at the pinned commit
+        run: |
+          git clone --recurse-submodules --shallow-submodules "$FEX_REPO" "$RUNNER_TEMP/fex"
+          cd "$RUNNER_TEMP/fex"
+          git checkout "$FEX_COMMIT"
+          git submodule update --init --recursive --depth 1
+
+      - name: Apply the Android host patch
+        run: |
+          cd "$RUNNER_TEMP/fex"
+          git apply --verbose "$GITHUB_WORKSPACE/cmake/fexcore-android.patch"
+
+      - name: Configure for Android arm64
+        run: |
+          cmake -S "$RUNNER_TEMP/fex" -B "$RUNNER_TEMP/fex-build" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-27 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DBUILD_FEXCONFIG=OFF \
+            -DENABLE_GDB_SYMBOLS=OFF \
+            -DENABLE_JEMALLOC_GLIBC_ALLOC=OFF \
+            -DENABLE_FEX_ALLOCATOR=OFF
+
+      - name: Build FEXCore
+        run: cmake --build "$RUNNER_TEMP/fex-build" --target FEXCore --parallel 4
+
+      - name: Report the artifact
+        run: |
+          ls -l "$RUNNER_TEMP/fex-build/FEXCore/Source/libFEXCore.a"
+          echo "FEXCore built for arm64-v8a; guest-memory registration is still unimplemented" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload libFEXCore.a
+        uses: actions/upload-artifact@v4
+        with:
+          name: libFEXCore-arm64-v8a
+          path: ${{ runner.temp }}/fex-build/FEXCore/Source/libFEXCore.a
+          if-no-files-found: error

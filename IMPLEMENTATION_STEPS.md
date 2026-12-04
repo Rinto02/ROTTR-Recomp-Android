@@ -65,6 +65,13 @@ What is left to implement in the code, in working order. The checklist and progr
   - `tools/arm64_bench` measures throughput through the production backend with a counted loop and prints `throughput=… = N MIPS (<backend>)`. On this phone's Termux host: **3,000,000 instructions in 376 ms = 7.96 MIPS on the x64_exec executor** (the older 2-instruction-per-call number, 3.39 MIPS, measured call overhead).
 - **Still open:** FEXCore itself is not vendored or built (it needs a C++20 Linux/aarch64 build with its submodules); linking it alone does not help until the adapter registers the guest mapping and maps FEXCore's exit reasons onto `X64StopReason`. The ≥300 MIPS target is therefore not met or claimed. Host test: `s32_cpu_backend`.
 
+#### Round 6b: FEXCore really builds for Android
+- FEX refuses Android hosts in `CMakeLists.txt` (`Unsupported system type Android`). With `cmake/fexcore-android.patch` (three files: the platform check, a `getdents64` shim for bionic, and `valloc`/`aligned_alloc` via `memalign`) **`libFEXCore.a` builds on this aarch64 Android device with clang 21**: `cmake --build ~/fex-build --target FEXCore` finished with zero errors after patching only those three files.
+- `CMakeLists.txt` now treats `ROTTR_FEX_SOURCE_DIR` as the FEX repo root (it was pointing at `FEXCore/`), applies the patch automatically, forces FEX's unittests/NASM, JS config UI, GDB reader and glibc-jemalloc shim off, and links `FEXCore FEXCore_Base JemallocDummy` (the old `FEXCore::FEXCore` target never existed). Configure + link succeed on device.
+- `tools/fex_spike.cpp` measures the real core but is **off by default** (`ROTTR_FEX_SPIKE=OFF`): with `Common` linked and `FetchHostFeatures` supplied it still dies in `CreateNewContext` / host-feature detection on bionic libc++ (`fextl/functional.h` `move_only_function` static assert). That is a real blocker, not a measurement.
+- CI: `.github/workflows/build-fexcore.yml` clones FEX at the pinned commit, applies the patch, cross-compiles `libFEXCore.a` for `arm64-v8a` with the NDK and uploads it.
+- **Not in the APK:** the backend refuses to execute until the guest mapping is identity-mapped, so packaging the core now would only make the game stop with `UnsupportedInstruction`.
+
 ## Phase F. Graphics
 
 ### S33. Prove DXVK loads and a device is created

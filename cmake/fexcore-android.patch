@@ -1,0 +1,88 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 138d7ff..6762436 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -90,7 +90,7 @@ if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+   message(FATAL_ERROR "Unsupported pointer size ${CMAKE_SIZEOF_VOID_P}."
+     " FEX only supports 64-bit (8-byte pointer) systems."
+     " If you believe this is in error, file an issue.")
+-elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
++elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Android"))
+   message(FATAL_ERROR "Unsupported system type ${CMAKE_SYSTEM_NAME}."
+     " FEX only supports Linux and Windows."
+     " If you believe this is in error, file an issue.")
+@@ -400,7 +400,7 @@ string(APPEND CMAKE_CXX_FLAGS_RELEASE " -fomit-frame-pointer")
+ string(APPEND CMAKE_LINKER_FLAGS_RELEASE " -fomit-frame-pointer")
+ 
+ ## Modules ##
+-list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/Data/CMake/)
++list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/Data/CMake/)
+ 
+ include(LinkerGC)
+ 
+@@ -620,7 +620,7 @@ if (OVERRIDE_VERSION STREQUAL "detect")
+   if (GIT_FOUND)
+     execute_process(
+       COMMAND ${GIT_EXECUTABLE} describe --abbrev=7
+-      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
++      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+       OUTPUT_VARIABLE GIT_DESCRIBE_STRING
+       ERROR_QUIET
+       OUTPUT_STRIP_TRAILING_WHITESPACE)
+@@ -637,7 +637,7 @@ if (OVERRIDE_HASH STREQUAL "detect")
+   if (GIT_FOUND)
+     execute_process(
+       COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+-      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
++      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+       OUTPUT_VARIABLE GIT_HASH
+       ERROR_QUIET
+       OUTPUT_STRIP_TRAILING_WHITESPACE)
+diff --git a/FEXCore/Source/Utils/AllocatorHooks.cpp b/FEXCore/Source/Utils/AllocatorHooks.cpp
+index 63f84a8..e92f0cb 100644
+--- a/FEXCore/Source/Utils/AllocatorHooks.cpp
++++ b/FEXCore/Source/Utils/AllocatorHooks.cpp
+@@ -230,7 +230,12 @@ void* memalign(size_t align, size_t s) {
+   return ::memalign(align, s);
+ }
+ void* valloc(size_t size) {
++#if defined(__ANDROID__)
++  // bionic does not expose ::valloc; memalign with the page size is identical.
++  return ::memalign(static_cast<size_t>(::sysconf(_SC_PAGESIZE)), size);
++#else
+   return ::valloc(size);
++#endif
+ }
+ int posix_memalign(void** r, size_t a, size_t s) {
+   return ::posix_memalign(r, a, s);
+@@ -245,7 +250,12 @@ size_t malloc_usable_size(void* ptr) {
+   return ::malloc_usable_size(ptr);
+ }
+ void* aligned_alloc(size_t a, size_t s) {
++#if defined(__ANDROID__)
++  // bionic lacks ::aligned_alloc; memalign has the same contract.
++  return ::memalign(a, s);
++#else
+   return ::aligned_alloc(a, s);
++#endif
+ }
+ void aligned_free(void* ptr) {
+   return ::free(ptr);
+diff --git a/FEXCore/Source/Utils/FileUtils.cpp b/FEXCore/Source/Utils/FileUtils.cpp
+index d3e62ca..f47b96d 100644
+--- a/FEXCore/Source/Utils/FileUtils.cpp
++++ b/FEXCore/Source/Utils/FileUtils.cpp
+@@ -25,6 +25,13 @@ extern "C" NTSTATUS RtlUnicodeToUTF8N(OUT PCHAR UTF8StringDestination, IN ULONG
+ 
+ namespace FEXCore::FileUtils {
+ #ifndef _WIN32
++#if defined(__ANDROID__)
++// bionic does not declare getdents64(); the kernel syscall is available.
++#include <sys/syscall.h>
++static inline long getdents64(unsigned int fd, void* dirp, unsigned int count) {
++  return ::syscall(__NR_getdents64, fd, dirp, count);
++}
++#endif
+ static inline bool unlinkat(int fd, const char* path, bool dir) {
+   if (::unlinkat(fd, path, dir ? AT_REMOVEDIR : 0) == -1) {
+     return errno == ENOENT;

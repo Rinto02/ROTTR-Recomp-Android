@@ -234,19 +234,70 @@ if(ROTTR_CPU_BACKEND STREQUAL "fex")
     list(APPEND ROTTR_FEX_SOURCES
         ${CMAKE_CURRENT_LIST_DIR}/runtime/src/fex_backend.cpp)
 
-    # FEXCore is a large third-party C++20 project. It only supports Linux and
-    # Windows hosts in its own CMake platform check; Android cross-compilation
-    # is not supported by FEXCore's build system. Building here requires a
-    # native aarch64 Linux toolchain (or a host where CMAKE_SYSTEM_NAME is
-    # "Linux"). The FEXCore source is NOT committed to this repo; point
-    # ROTTR_FEX_SOURCE_DIR at a checked-out copy.
+    # FEXCore is a large third-party C++20 project. Its CMake refuses Android
+    # hosts outright, but the core itself builds with the Android NDK (proven
+    # on this device): cmake/fexcore-android.patch relaxes that one platform
+    # check. The FEX source is NOT committed here; point ROTTR_FEX_SOURCE_DIR
+    # at a checked-out copy (FEX repo root, with submodules).
+    if(NOT EXISTS "${ROTTR_FEX_SOURCE_DIR}/FEXCore/CMakeLists.txt")
+        message(FATAL_ERROR "ROTTR_FEX_SOURCE_DIR must be the FEX repo root "
+            "(it contains FEXCore/)")
+    endif()
+    find_package(Git QUIET)
+    execute_process(
+        COMMAND git apply --reverse --check
+            ${CMAKE_CURRENT_LIST_DIR}/cmake/fexcore-android.patch
+        WORKING_DIRECTORY ${ROTTR_FEX_SOURCE_DIR}
+        RESULT_VARIABLE FEX_PATCH_PRESENT
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT FEX_PATCH_PRESENT EQUAL 0)
+        execute_process(
+            COMMAND git apply ${CMAKE_CURRENT_LIST_DIR}/cmake/fexcore-android.patch
+            WORKING_DIRECTORY ${ROTTR_FEX_SOURCE_DIR}
+            RESULT_VARIABLE FEX_PATCH_RESULT
+            ERROR_VARIABLE FEX_PATCH_ERROR)
+        if(NOT FEX_PATCH_RESULT EQUAL 0)
+            message(FATAL_ERROR "Could not apply the Android host patch to "
+                "FEXCore: ${FEX_PATCH_ERROR}")
+        endif()
+        message(STATUS "FEXCore: applied the Android host patch")
+    endif()
     message(WARNING "ROTTR_CPU_BACKEND=fex: the FEXCore adapter cannot register "
         "guest memory yet, so runOnActiveCpuBackend reports UnsupportedInstruction "
-        "for every guest block. The spike's remaining work is that bridge.")
+        "for every guest block. tools/fex_spike measures the core itself.")
+    set(BUILD_FEXCONFIG OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GDB_SYMBOLS OFF CACHE BOOL "" FORCE)
+    # FEX's glibc jemalloc shim does not build against bionic; the dummy
+    # allocator target provides the same symbols.
+    set(ENABLE_JEMALLOC_GLIBC_ALLOC OFF CACHE BOOL "" FORCE)
+    set(ENABLE_FEX_ALLOCATOR OFF CACHE BOOL "" FORCE)
+    # FEX's unittests need NASM; we only want the core library.
+    set(_rottr_build_testing ${BUILD_TESTING})
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
     add_subdirectory(${ROTTR_FEX_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fex-core)
-    target_link_libraries(rottr_core PUBLIC FEXCore::FEXCore)
+    set(BUILD_TESTING ${_rottr_build_testing} CACHE BOOL "" FORCE)
+    # FEXCore is a static archive whose own dependencies live in FEXCore_Base
+    # (allocator, config, logging) plus fmt/unordered_dense; link both.
+    target_link_libraries(rottr_core PUBLIC FEXCore FEXCore_Base JemallocDummy)
     target_include_directories(rottr_core PUBLIC
         ${ROTTR_FEX_SOURCE_DIR}/FEXCore/include)
+
+    # S32: throughput spike. Runs an identity-mapped loop on the real core.
+    # Off by default: it still crashes inside FEXCore's host-feature detection
+    # on bionic's libc++ (fextl/functional.h move_only_function static assert),
+    # so enabling it must be a deliberate debugging step, not the default build.
+    option(ROTTR_FEX_SPIKE "Build the crashing FEXCore throughput spike" OFF)
+    if(ROTTR_FEX_SPIKE)
+    add_executable(fex_spike tools/fex_spike.cpp)
+    target_link_libraries(fex_spike PRIVATE FEXCore FEXCore_Base Common JemallocDummy)
+    target_include_directories(fex_spike PRIVATE
+        ${ROTTR_FEX_SOURCE_DIR}/FEXCore/include)
+    set_target_properties(fex_spike PROPERTIES CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(fex_spike PRIVATE -Wall -Wextra)
+    endif()
+    endif()
 endif()
 set_target_properties(rottr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
