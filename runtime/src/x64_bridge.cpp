@@ -1,5 +1,6 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_runtime.h"
+#include "rottr/win32_host.h"
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,8 @@ struct ApiCallSlot {
     std::array<std::atomic<uint64_t>, 8> arguments{};
     std::atomic<uint64_t> result{0};
     std::atomic<uint64_t> threadId{0};
+    std::atomic<uint32_t> lastErrorBefore{0};
+    std::atomic<uint32_t> lastErrorAfter{0};
 };
 
 struct TraceSymbol {
@@ -118,7 +121,8 @@ uint64_t currentThreadId() {
 
 void recordApiCall(const HostCallEntry& entry,
                    const std::array<uint64_t, 8>& arguments,
-                   uint64_t result) {
+                   uint64_t result, uint32_t lastErrorBefore,
+                   uint32_t lastErrorAfter) {
     const uint64_t ticket =
             g_apiCallWriteIndex.fetch_add(1, std::memory_order_relaxed);
     ApiCallSlot& slot = g_apiCallRing[ticket % kApiCallRingSize];
@@ -140,7 +144,13 @@ void recordApiCall(const HostCallEntry& entry,
         slot.arguments[i].store(arguments[i], std::memory_order_relaxed);
     slot.result.store(result, std::memory_order_relaxed);
     slot.threadId.store(currentThreadId(), std::memory_order_relaxed);
+    slot.lastErrorBefore.store(lastErrorBefore, std::memory_order_relaxed);
+    slot.lastErrorAfter.store(lastErrorAfter, std::memory_order_relaxed);
     slot.sequence.store(ticket * 2U + 2U, std::memory_order_release);
+}
+
+uint32_t guestLastErrorValue() {
+    return currentHostLastError();
 }
 
 bool writeSignalBytes(int fd, const char* data, size_t size) {
@@ -367,6 +377,10 @@ std::vector<ApiCallRecord> recentApiCalls(size_t maximum) {
         ApiCallRecord record;
         record.sequence = ticket + 1U;
         record.threadId = slot.threadId.load(std::memory_order_relaxed);
+        record.lastErrorBefore =
+                slot.lastErrorBefore.load(std::memory_order_relaxed);
+        record.lastErrorAfter =
+                slot.lastErrorAfter.load(std::memory_order_relaxed);
         for (size_t i = 0; i < record.arguments.size(); ++i)
             record.arguments[i] =
                     slot.arguments[i].load(std::memory_order_relaxed);
@@ -542,6 +556,7 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
     }
 
     GuestMemoryScope memoryScope(memory, cpu);
+    const uint32_t lastErrorBefore = guestLastErrorValue();
     entry->calls.fetch_add(1, std::memory_order_relaxed);
     if (entry->symbolId < kMaxTraceSymbols)
         g_traceCallCounts[entry->symbolId].fetch_add(
@@ -564,7 +579,7 @@ bool callHostProc(uint64_t guestProcAddr, rottr_cpu& cpu,
     recordApiCall(*entry,
                   {arg1, arg2, arg3, arg4, stackArgs[0], stackArgs[1],
                    stackArgs[2], stackArgs[3]},
-                  result);
+                  result, lastErrorBefore, guestLastErrorValue());
     return true;
 }
 

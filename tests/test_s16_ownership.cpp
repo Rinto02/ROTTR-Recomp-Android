@@ -17,6 +17,12 @@
 
 using namespace pe_fixture;
 
+namespace rottr {
+extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t);
+}
+
 namespace {
 bool expect(bool condition, const char* message) {
     if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
@@ -28,13 +34,36 @@ std::vector<uint8_t> ownershipDll() {
     builder.dll(true);
     builder.entry(0x1000);
     builder.section(".text", 0x1000, 0x400, 0x200, 0x400, 0x60000020U);
-    builder.raw(0x200, {0x31, 0xc0, 0xc3});
+    builder.section(".idata", 0x2000, 0x800, 0x400, 0x800, 0xc0000040U);
+    builder.raw(0x200, {0xff, 0x15, 0xfa, 0x12, 0x00, 0x00,
+                        0x31, 0xc0, 0xc3});
+    put<uint32_t>(builder.file, 0x400, 0x2100U);
+    put<uint32_t>(builder.file, 0x40c, 0x2200U);
+    put<uint32_t>(builder.file, 0x410, 0x2300U);
+    text(builder.file, 0x600, "kernel32.dll");
+    put<uint64_t>(builder.file, 0x500, 0x2400U);
+    put<uint64_t>(builder.file, 0x508, 0ULL);
+    put<uint16_t>(builder.file, 0x800, 0U);
+    text(builder.file, 0x802, "FailProbe");
+    put<uint64_t>(builder.file, 0x700, 0ULL);
+    builder.directory(1, 0x2000, 20);
     return builder.build();
+}
+
+uint64_t failingApi(uint64_t, uint64_t, uint64_t, uint64_t,
+                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottr::host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 
 }  // namespace
 
 int main() {
+    rottr::HostModule testKernel;
+    testKernel.name = "kernel32.dll";
+    testKernel.exportsByName["FailProbe"] =
+            reinterpret_cast<uint64_t>(&failingApi);
+    rottr::registerHostModule(testKernel);
     rottr_guest_mem* memory = rottr_guest_reserve(32ULL << 20U);
     if (!expect(memory != nullptr, "guest reserve")) return 1;
 
@@ -70,6 +99,7 @@ int main() {
 
     rottr_cpu cpu{};
     rottr_cpu_reset(&cpu, 0, guestBase + 0xff800U);
+    cpu.gsBase = guestBase + 0xff000U;
 
     if (!expect(registry.callEntryPoints(cpu, guest),
                 "DllMain failure in an ownership module must not stop boot"))
@@ -78,8 +108,9 @@ int main() {
     const std::string line = rottr::ownershipGateLine();
     if (!expect(line.find("HG-1: ownership check could not be satisfied "
                           "legitimately (steam_api64.dll: DllMain returned FALSE "
-                          "for DLL_PROCESS_ATTACH)") != std::string::npos,
-                "the gate line must name the module and its actual DllMain result")) {
+                          "for DLL_PROCESS_ATTACH after kernel32.dll!FailProbe "
+                          "returned 0x0 (GetLastError=0x5)") != std::string::npos,
+                "the gate line must name the API error preceding the real DllMain result")) {
         std::fprintf(stderr, "  gate=\"%s\"\n", line.c_str());
         return 1;
     }
@@ -107,8 +138,10 @@ int main() {
     const std::string text((std::istreambuf_iterator<char>(stream)),
                            std::istreambuf_iterator<char>());
     if (!expect(text.find("\"ownership_gate\":") != std::string::npos &&
-                        text.find("HG-1: ownership check") != std::string::npos,
-                "the boot report must carry the HG-1 gate line")) {
+                        text.find("HG-1: ownership check") != std::string::npos &&
+                        text.find("kernel32.dll!FailProbe returned 0x0 "
+                                  "(GetLastError=0x5)") != std::string::npos,
+                "the boot report must carry the failing API and error code")) {
         std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
         return 1;
     }

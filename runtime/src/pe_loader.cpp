@@ -11,6 +11,7 @@
 #include <limits>
 #include <mutex>
 #include <new>
+#include <sstream>
 
 namespace rottr {
 namespace {
@@ -28,6 +29,33 @@ constexpr uint16_t kRelocDir64 = 10;
 constexpr size_t kTrapRegionSize = 1U << 20;
 constexpr uint32_t kScnMemExecute = 0x20000000U;
 constexpr uint32_t kScnMemWrite = 0x80000000U;
+
+std::string failedApiDescription(const std::vector<ApiCallRecord>& calls,
+                                 uint64_t afterSequence) {
+    for (auto it = calls.rbegin(); it != calls.rend(); ++it) {
+        if (it->sequence <= afterSequence) continue;
+        const uint32_t status = static_cast<uint32_t>(it->result);
+        const bool failedHresult = (status & 0x80000000U) != 0;
+        const bool changedLastError =
+                it->lastErrorAfter != 0 &&
+                it->lastErrorAfter != it->lastErrorBefore;
+        const bool failedWin32Call =
+                it->result == 0 && changedLastError &&
+                it->function != "SetLastError";
+        const bool invalidHandle =
+                it->result == UINT64_MAX && changedLastError;
+        if (!failedHresult && !failedWin32Call && !invalidHandle) continue;
+
+        std::ostringstream description;
+        description << it->module << '!' << it->function
+                    << " returned 0x" << std::hex << it->result;
+        if (changedLastError)
+            description << " (GetLastError=0x" << std::hex
+                        << it->lastErrorAfter << ')';
+        return description.str();
+    }
+    return {};
+}
 
 struct View {
     const uint8_t* data = nullptr;
@@ -1338,10 +1366,14 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
         return false;
     }
 
+    const std::vector<ApiCallRecord> previousApiCall = recentApiCalls(1);
+    const uint64_t apiSequenceBefore =
+            previousApiCall.empty() ? 0 : previousApiCall.back().sequence;
     uint64_t result = 0;
     const bool tlsOk = !image->hasTls() || image->runTlsCallbacks(cpu, memory);
     const bool dllMainOk =
             tlsOk && image->callDllMain(cpu, memory, 1U, result);
+    const std::vector<ApiCallRecord> entryApiCalls = recentApiCalls(256);
     if (!tlsOk || !dllMainOk) {
         for (Module& module : modules_) {
             if (module.image.get() != image) continue;
@@ -1356,10 +1388,16 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
     const bool initialized = result != 0;
     const bool ownershipGateRejected = !initialized && isOwnershipModule;
 
-    if (ownershipGateRejected)
+    if (ownershipGateRejected) {
+        std::string reason =
+                "DllMain returned FALSE for DLL_PROCESS_ATTACH";
+        const std::string failedApi =
+                failedApiDescription(entryApiCalls, apiSequenceBefore);
+        if (!failedApi.empty())
+            reason += " after " + failedApi;
         noteOwnershipGateUnavailable(
-                entryName,
-                "DllMain returned FALSE for DLL_PROCESS_ATTACH");
+                entryName, reason);
+    }
 
     for (Module& module : modules_) {
         if (module.image.get() != image) continue;

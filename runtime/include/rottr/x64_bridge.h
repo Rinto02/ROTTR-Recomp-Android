@@ -47,6 +47,8 @@ struct ApiCallRecord {
     std::string function;
     std::array<uint64_t, 8> arguments{};
     uint64_t result = 0;
+    uint32_t lastErrorBefore = 0;
+    uint32_t lastErrorAfter = 0;
 };
 
 struct ApiImportCount {

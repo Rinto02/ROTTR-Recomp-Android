@@ -46,6 +46,7 @@ bool initializeGuestPebOsVersion(uint64_t pebAddress);
 // thread's value and fall back to a process-wide one outside guest execution.
 void setGuestLastError(uint32_t code);
 uint32_t guestLastError();
+uint32_t currentHostLastError();
 void setWsaLastError(uint32_t code);
 uint32_t wsaErrorFromErrno(int error);
 

@@ -1205,6 +1205,7 @@ static void* threadTrampoline(void* arg) {
 }
 // ---- Thread-local last error ----
 thread_local uint32_t g_lastError = 0;
+uint32_t currentHostLastError() { return g_lastError; }
 std::atomic<uint32_t> g_errorMode{0};
 std::atomic<bool> g_heapTerminationOnCorruption{false};
 std::map<uint64_t, std::string> g_loadedHostModuleHandles;
