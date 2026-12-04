@@ -713,6 +713,21 @@ int main() {
                         lastError == 126,
                 "missing LoadLibraryExW module must report ERROR_MOD_NOT_FOUND"))
         return 1;
+    // The C runtime calls LoadLibraryExW(name, 0, LOAD_LIBRARY_SEARCH_SYSTEM32).
+    // Search-only flags must not be rejected as unsupported (error 50).
+    apiCpu.gpr[1] = missingName;
+    apiCpu.gpr[2] = 0;
+    apiCpu.gpr[8] = 0x800;
+    uint64_t searchFlagResult = 1;
+    if (!expect(rottr::callHostProc(loadLibraryExW, apiCpu, guest,
+                                    searchFlagResult) &&
+                        searchFlagResult == 0,
+                "search-flag LoadLibraryExW of a missing module must fail") ||
+        !expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 126,
+                "LOAD_LIBRARY_SEARCH_SYSTEM32 must reach the normal lookup (126), not ERROR_NOT_SUPPORTED"))
+        return 1;
+    apiCpu.gpr[8] = 0;
 
     apiCpu.gpr[1] = wideName;
     uint64_t wideLoadedBase = 0;

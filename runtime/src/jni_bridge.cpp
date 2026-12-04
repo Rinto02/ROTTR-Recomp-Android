@@ -511,7 +511,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     const size_t tlsVectorSize = tlsSlotCount * sizeof(uint64_t);
 
     void* stack = allocate_guest_region(state, kStackSize);
-    void* teb = allocate_guest_region(state, kPageSize);
+    void* teb = allocate_guest_region(state, ROTTR_GUEST_TEB_SIZE);
     void* peb = allocate_guest_region(state, kPageSize);
     void* tlsVector = allocate_guest_region(state, tlsVectorSize);
     void* processParameters = allocate_guest_region(state, kPageSize);

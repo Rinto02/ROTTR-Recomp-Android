@@ -1119,7 +1119,7 @@ static void* threadTrampoline(void* arg) {
     void* stack = rottr_VirtualAlloc(nullptr, kThreadStackSize,
                                      ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
                                      ROTTR_PAGE_READWRITE);
-    void* teb = rottr_VirtualAlloc(nullptr, ROTTR_GUEST_PAGE_SIZE,
+    void* teb = rottr_VirtualAlloc(nullptr, ROTTR_GUEST_TEB_SIZE,
                                    ROTTR_MEM_COMMIT | ROTTR_MEM_RESERVE,
                                    ROTTR_PAGE_READWRITE);
     const size_t slotCount =
@@ -2241,7 +2241,12 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
         g_lastError = 87;
         return 0;
     }
-    if (flags != 0) {
+    // LOAD_LIBRARY_SEARCH_* (0x100..0x1000) and SAFE_CURRENT_DIRS (0x2000) only
+    // change where Windows searches; guest modules resolve by name here, so
+    // they are accepted. Other flags change how the module is mapped and stay
+    // unsupported (reported, never faked).
+    constexpr uint64_t kSearchOnlyFlags = 0x3f00;
+    if ((flags & ~kSearchOnlyFlags) != 0) {
         rottrUnimplemented("kernel32.dll", "LoadLibraryExW(flags)");
         g_lastError = 50;
         return 0;
@@ -5758,6 +5763,8 @@ namespace {
 constexpr uint64_t kTebTlsSlotsOffset = 0x1480;     // 64 * 8 bytes
 constexpr uint64_t kTebTlsExpansionOffset = 0x1800;  // TlsExpansionSlots
 constexpr uint64_t kTebTlsBaseSlotCount = 64;
+static_assert(ROTTR_GUEST_TEB_SIZE >= kTebTlsExpansionOffset + sizeof(uint64_t),
+              "the guest TEB must be large enough for the TLS slots");
 
 // Native threads that call host APIs outside guest execution (no active guest
 // CPU) get their own TEB-sized block, so TLS stays per-thread for them too.

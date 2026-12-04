@@ -10,6 +10,8 @@ extern "C" {
 
 /* x86-64 guest page size managed by this module. */
 #define ROTTR_GUEST_PAGE_SIZE 4096u
+/* TEB: must cover the TLS slots (0x1480..0x1680) and TlsExpansionSlots (0x1800). */
+#define ROTTR_GUEST_TEB_SIZE 0x2000u
 /* Windows allocation granularity. All reserved/committed regions are aligned
  * to this size. */
 #define ROTTR_ALLOC_GRANULARITY 65536u
