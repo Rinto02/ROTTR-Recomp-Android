@@ -133,6 +133,19 @@ int main() {
     rottr::BootReportData report;
     report.stopReason = "test";
     report.ownershipGate = line;
+    rottr_cpu reportCpu = cpu;
+    reportCpu.rip = image->base() + 0x1000U;
+    rottr::captureBootReportGuestState(report, reportCpu, guest, registry);
+    if (!expect(report.hasGuestState &&
+                        report.ripModuleRva ==
+                                "steam_api64.dll!0x0000000000001000" &&
+                        report.opcodeByteCount >= 6 &&
+                        report.opcodeBytes[0] == 0xff &&
+                        report.opcodeBytes[1] == 0x15 &&
+                        report.opcodeBytes[2] == 0xfa &&
+                        report.opcodeBytes[3] == 0x12,
+                "unsupported-instruction diagnostics must capture module RVA and exact opcode bytes"))
+        return 1;
     rottr::captureFailedDllEntryApiCalls(report);
     bool capturedFailProbe = false;
     for (const rottr::ApiCallRecord& call : report.failedDllEntryApiCalls) {
@@ -160,7 +173,10 @@ int main() {
         !expect(text.find("\"failed_dll_entry_api_calls\": [") != std::string::npos &&
                         text.find("\"module\":\"kernel32.dll\",\"function\":\"FailProbe\"") != std::string::npos &&
                         text.find("\"return\":\"0x0000000000000000\"") != std::string::npos,
-                "the boot report must serialize the failed DllMain API name and return value")) {
+                "the boot report must serialize the failed DllMain API name and return value") ||
+        !expect(text.find("\"rip_module_rva\":\"steam_api64.dll!0x0000000000001000\"") != std::string::npos &&
+                        text.find("\"opcode_bytes\": [\"ff\",\"15\",\"fa\",\"12\"") != std::string::npos,
+                "the boot report must serialize the exact unsupported-instruction module RVA and bytes")) {
         std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
         return 1;
     }

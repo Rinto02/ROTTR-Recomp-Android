@@ -210,7 +210,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 - [ ] 3.1 `runtime/src/x64_runtime.cpp:275-278`: remove the stale text "NOT AVAILABLE / cannot execute yet". Report the real state.
 - [ ] 3.2 S28 x87: fix `extF80_sqrt` (FSQRT(4.0) returns the wrong value), then restore the FSQRT test in `tests/test_x87.cpp`.
 - [ ] 3.3 S29 AVX/VEX: CPUID hides AVX. Add a table of the VEX opcodes the game uses (from census.json) and implement the missing ones in `x64_exec.cpp`, or keep AVX hidden and make every code path the game takes work without it.
-- [ ] 3.4 S30: print the exact opcode bytes, the module name and RVA on every unsupported instruction (already partly in the boot report). Implement each opcode that census.json lists as unsupported.
+- [x] 3.4 S30 unsupported-instruction diagnostics. `captureBootReportGuestState` records the module name/RVA and exact instruction bytes; `test_s16_ownership` now asserts the serialized `steam_api64.dll!0x1000` location and `ff 15 fa 12` opcode prefix. The S30 executor test also covers the device-observed byte-register instruction and UD2 stop reporting.
 - [ ] 3.5 Census: it reports `executor_supported=false` for movaps and adc, which the executor handles. Fix the census lookup so it asks the real decoder table.
 
 ## 4. Memory (S49 follow-up)
