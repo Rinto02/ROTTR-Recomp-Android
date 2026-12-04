@@ -46,7 +46,7 @@ std::vector<uint8_t> importFixture() {
     text(builder.file, 0x1422, "DefinitelyMissing");
     put<uint16_t>(builder.file, 0x1450, 0);
     text(builder.file, 0x1452, "SleepConditionVariableCS");
-    // Second descriptor: DebugBreak is registered but not available on the
+    // Second descriptor: ReadConsoleW is registered but not available on the
     // host, so it must be reported as an explicit unsupported export.
     put<uint32_t>(builder.file, 0x1014, 0x2500U);
     put<uint32_t>(builder.file, 0x1020, 0x2260U);
@@ -55,7 +55,7 @@ std::vector<uint8_t> importFixture() {
     put<uint64_t>(builder.file, 0x1500, 0x2480U);
     put<uint64_t>(builder.file, 0x1508, 0);
     put<uint16_t>(builder.file, 0x1480, 0);
-    text(builder.file, 0x1482, "DebugBreak");
+    text(builder.file, 0x1482, "ReadConsoleW");
     builder.directory(1, 0x2000, 40);
     return builder.build();
 }
@@ -98,7 +98,7 @@ int main() {
         return 1;
     const rottr::ImportEntry& unimplemented = report.entries[5];
     if (!expect(unimplemented.function.module == "kernel32.dll" &&
-                    unimplemented.function.name == "DebugBreak" &&
+                    unimplemented.function.name == "ReadConsoleW" &&
                     unimplemented.status == rottr::ImportStatus::Unimplemented,
                 "registered unsupported export must be classified unimplemented"))
         return 1;
@@ -112,14 +112,14 @@ int main() {
     if (!expect(text.find("2 missing") != std::string::npos &&
                     text.find("KERNEL32.dll!DefinitelyMissing") != std::string::npos &&
                     text.find("KERNEL32.dll!#23") != std::string::npos &&
-                    text.find("UNIMPL kernel32.dll!DebugBreak") != std::string::npos,
+                    text.find("UNIMPL kernel32.dll!ReadConsoleW") != std::string::npos,
                 "formatted report must list both missing and unimplemented imports"))
         return 1;
     rottr::ImportReport unsupportedOnly;
     unsupportedOnly.entries.push_back(unimplemented);
     unsupportedOnly.unimplemented = 1;
     if (!expect(rottr::formatImportReport(unsupportedOnly).find(
-                    "UNIMPL kernel32.dll!DebugBreak") != std::string::npos,
+                    "UNIMPL kernel32.dll!ReadConsoleW") != std::string::npos,
                 "formatted report must list unimplemented imports without missing imports"))
         return 1;
 
@@ -137,7 +137,7 @@ int main() {
                 "unknown export must resolve to no address"))
         return 1;
     if (!expect(rottr::isHostExportUnimplemented("KERNEL32.DLL",
-                                                  "DebugBreak", 0, false),
+                                                  "ReadConsoleW", 0, false),
                 "unimplemented export classification is case insensitive"))
         return 1;
 

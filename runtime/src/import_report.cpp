@@ -239,7 +239,7 @@ bool isHostExportUnimplemented(const std::string& module, const std::string& nam
     (void)ordinal;
     if (byOrdinal) return false;
     static const std::set<std::string> unimplemented = {
-        "kernel32.dll!debugbreak",
+        "kernel32.dll!readconsolew",
     };
     return unimplemented.find(lower(module) + "!" + lower(name)) !=
            unimplemented.end();

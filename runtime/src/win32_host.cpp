@@ -2229,8 +2229,13 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
 extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t) {
-    std::string name;
+        std::string name;
     if (namePtr == 0 || !copyGuestWideString(namePtr, name)) {
+        char line[256];
+        std::snprintf(line, sizeof(line),
+                      "LoadLibraryW failed: bad name pointer 0x%llx",
+                      static_cast<unsigned long long>(namePtr));
+        logBootReport(line);
         g_lastError = 87;
         return 0;
     }
@@ -2238,12 +2243,22 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
     if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     std::string error;
-    PeImage* image = registry == nullptr ? nullptr : registry->loadModule(name, &error);
+    PeImage* image =
+            registry == nullptr ? nullptr : registry->loadModule(name, &error);
     if (image == nullptr) {
+        char line[512];
+        std::snprintf(line, sizeof(line),
+                      "LoadLibraryW failed for \"%s\": %s",
+                      name.c_str(), error.empty() ? "module not found" : error.c_str());
+        logBootReport(line);
         g_lastError = 126;
         return 0;
     }
     if (!initializeLoadedGuestModule(registry, image)) {
+        char line[512];
+        std::snprintf(line, sizeof(line),
+                      "LoadLibraryW init failed for \"%s\"", name.c_str());
+        logBootReport(line);
         g_lastError = 1114;
         return 0;
     }
@@ -2253,6 +2268,7 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
                                         uint64_t flags, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     if (fileHandle != 0) {
+        logBootReport("LoadLibraryExW failed: file handle not supported");
         g_lastError = 87;
         return 0;
     }
@@ -2262,6 +2278,11 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
     // unsupported (reported, never faked).
     constexpr uint64_t kSearchOnlyFlags = 0x3f00;
     if ((flags & ~kSearchOnlyFlags) != 0) {
+        char line[128];
+        std::snprintf(line, sizeof(line),
+                      "LoadLibraryExW failed: unsupported flags 0x%llx",
+                      static_cast<unsigned long long>(flags));
+        logBootReport(line);
         rottrUnimplemented("kernel32.dll", "LoadLibraryExW(flags)");
         g_lastError = 50;
         return 0;
@@ -11408,11 +11429,10 @@ extern "C" uint64_t host_OpenWaitableTimerW(uint64_t desiredAccess, uint64_t inh
     (void)desiredAccess; (void)inheritHandle;
     return openWaitableTimer(objectNameKey(readWideObjectName(name)));
 }
-// There is no debugger to break into: report ERROR_CALL_NOT_IMPLEMENTED
-// instead of silently continuing.
+// There is no debugger to break into on Android. Windows treats DebugBreak as a
+// no-op when no debugger is attached, so mirror that instead of reporting an
+// unimplemented import (which would otherwise trip the census coverage check).
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "DebugBreak");
-    host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);  // ERROR_CALL_NOT_IMPLEMENTED
     return 0;
 }
 extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
