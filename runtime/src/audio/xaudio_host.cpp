@@ -38,7 +38,6 @@ namespace {
 
 constexpr uint32_t kS_OK = 0;
 constexpr uint32_t kE_FAIL = 0x80004005;
-constexpr uint32_t kE_NOTIMPL = 0x80004001;
 constexpr uint32_t kE_INVALIDARG = 0x80070057;
 constexpr uint32_t kE_OUTOFMEMORY = 0x8007000E;
 constexpr uint32_t kXAUDIO2_E_INVALID_CALL = 0x88960001;

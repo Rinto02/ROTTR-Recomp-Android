@@ -11,6 +11,7 @@
 // The render path is a float32 48 kHz stereo ring buffer drained by an
 // Oboe/AAudio callback (the real stream is opened by the audio engine). WINMM
 // waveOut* map onto the same engine.
+#include "rottr/boot_report.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/win32_host.h"

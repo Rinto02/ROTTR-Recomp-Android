@@ -9109,7 +9109,13 @@ extern "C" uint64_t host_LocalFree(uint64_t block, uint64_t, uint64_t,
 extern "C" uint64_t host_LocalReAlloc(uint64_t block, uint64_t bytes, uint64_t flags,
                                      uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t) {
-    return host_HeapReAlloc(processHeapHandle(), flags, block, bytes, 0, 0, 0, 0);
+    constexpr uint64_t kLmemZeroInit = 0x0040;
+    // LMEM_ZEROINIT and HEAP_ZERO_MEMORY are different bits; HeapOnly flags
+    // like LMEM_MOVEABLE have no meaning for a heap block, so translate.
+    const uint64_t heapFlags =
+            (flags & kLmemZeroInit) != 0 ? 0x8ULL : 0ULL;  // HEAP_ZERO_MEMORY
+    return host_HeapReAlloc(processHeapHandle(), heapFlags, block, bytes, 0, 0, 0,
+                            0);
 }
 
 // ---- Startup / environment / character typing ----
