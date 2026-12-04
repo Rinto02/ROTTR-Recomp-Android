@@ -51,6 +51,10 @@ bool lastX64StopReason(X64StopReason& reason, uint64_t& rip,
 using X64HeartbeatCallback =
         std::function<void(const rottr_cpu& cpu, uint64_t instructionsExecuted)>;
 void setX64HeartbeatCallback(X64HeartbeatCallback callback);
+// Code (ECX) of the most recent unhandled `int 29h` fast-fail, 0xffffffff when
+// none has happened. Lets a failed DLL entry say why the CRT gave up.
+uint32_t lastGuestFastFailCode();
+void recordGuestFastFailCode(uint32_t code);
 void resetX64ExecutionStop();
 void requestX64ExecutionStop();
 bool x64ExecutionStopRequested();

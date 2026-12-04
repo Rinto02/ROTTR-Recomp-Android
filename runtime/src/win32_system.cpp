@@ -335,10 +335,14 @@ extern "C" uint64_t host_GlobalMemoryStatusEx(uint64_t statusPtr, uint64_t,
     return 1;
 }
 
-extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_IsProcessorFeaturePresent(uint64_t feature, uint64_t,
                                                    uint64_t, uint64_t, uint64_t,
-                                                   uint64_t, uint64_t) {
-    return 0;  // no CPU feature is advertised before it is implemented
+                                                   uint64_t, uint64_t, uint64_t) {
+    // PF_FASTFAIL_AVAILABLE (23): the executor implements `int 29h`, and the
+    // C runtime uses it for its fatal errors. Reporting it lets the guest raise
+    // a fast-fail whose code (ECX) is recorded instead of walking the unwinder.
+    // No other CPU feature is advertised before it is implemented.
+    return static_cast<uint32_t>(feature) == 23U ? 1 : 0;
 }
 
 extern "C" uint64_t host_GetActiveProcessorCount(uint64_t, uint64_t, uint64_t,

@@ -179,6 +179,12 @@ void setX64HeartbeatCallback(X64HeartbeatCallback callback) {
     g_heartbeatCallback = std::move(callback);
 }
 
+namespace {
+std::atomic<uint32_t> g_lastFastFailCode{0xffffffffU};
+}  // namespace
+uint32_t lastGuestFastFailCode() { return g_lastFastFailCode.load(); }
+void recordGuestFastFailCode(uint32_t code) { g_lastFastFailCode.store(code); }
+
 void resetX64ExecutionStop() {
     g_executionStopRequested.store(false);
 }

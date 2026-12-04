@@ -284,5 +284,44 @@ int main() {
     }
 
     std::puts("OK");
+    // int 29h is the Windows fast-fail (ECX = FAST_FAIL_* code). With no guest
+    // handler it must stop the executor and record the code, so a failed DLL
+    // entry can say why the C runtime gave up.
+    {
+        constexpr uint8_t code[] = {
+            0xb9, 0x07, 0, 0, 0,  // mov ecx, 7 (FAST_FAIL_FATAL_APP_EXIT)
+            0xcd, 0x29,           // int 29h
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        rottr::recordGuestFastFailCode(0xffffffffU);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason != rottr::X64StopReason::Halted,
+                    "int 29h must not fall through to HLT") ||
+            !expect(rottr::lastGuestFastFailCode() == 7,
+                    "int 29h must record ECX as the fast-fail code"))
+            return 1;
+        rottr::recordGuestFastFailCode(0xffffffffU);
+        rottr::resetX64ExecutionStop();  // an unhandled fast-fail requests a stop
+        rottr::resetExitRequest();
+    }
+
+    // Any other software interrupt stays an unsupported instruction.
+    {
+        constexpr uint8_t code[] = {0xcd, 0x2e, 0xf4};
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason ==
+                            rottr::X64StopReason::UnsupportedInstruction,
+                    "int 2eh must be reported as an unsupported instruction")) {
+            std::fprintf(stderr, "  got reason=%s\n", rottr::describeX64StopReason(result.reason));
+            return 1;
+        }
+    }
+
     return 0;
 }

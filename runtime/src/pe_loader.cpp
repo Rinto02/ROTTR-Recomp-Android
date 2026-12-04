@@ -1408,8 +1408,23 @@ bool PeModuleRegistry::initializeModule(PeImage* image, rottr_cpu& cpu,
                     module.ownershipGateRejected = true;
                     break;
                 }
+                // The guest may have asked to stop (abort() -> ExitProcess(3)
+                // inside this DllMain). That request ended only this module's
+                // entry point; it must not stop the next DLL's DllMain.
                 std::string reason =
                         "DllMain or TLS callback hit int3 (invalid CPU state)";
+                if (isExitRequested()) {
+                    reason = "DllMain called ExitProcess(" +
+                             std::to_string(getExitCode()) + ")";
+                }
+                if (lastGuestFastFailCode() != 0xffffffffU) {
+                    reason = "DllMain raised fast-fail code " +
+                             std::to_string(lastGuestFastFailCode()) +
+                             " (int 29h)";
+                }
+                resetExitRequest();
+                resetX64ExecutionStop();
+                recordGuestFastFailCode(0xffffffffU);
                 const std::string failedApi =
                         failedApiDescription(entryApiCalls, apiSequenceBefore);
                 if (!failedApi.empty())

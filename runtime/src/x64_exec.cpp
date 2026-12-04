@@ -2262,6 +2262,25 @@ Executor::Flow Executor::execute() {
         case ZYDIS_MNEMONIC_HLT:
             cpu_.rip = next_;
             return Flow::Halt;
+        case ZYDIS_MNEMONIC_INT:
+            // int 29h is the Windows fast-fail: ECX holds the FAST_FAIL_* code.
+            // It raises a non-continuable STATUS_STACK_BUFFER_OVERRUN.
+            if (in.operand_count > 0 &&
+                cur_.operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                cur_.operands[0].imm.value.u == 0x29) {
+                const uint32_t failFastCode =
+                        static_cast<uint32_t>(cpu_.gpr[1]);
+                recordGuestFastFailCode(failFastCode);
+                if (raiseGuestException(cpu_, mem_, 0xC0000409U, 1, start_,
+                                        failFastCode, 0, 1))
+                    return Flow::Jumped;
+                stop_ = X64StopReason::InvalidCpuState;
+                faultAddress_ = start_;
+                return Flow::Fail;
+            }
+            stop_ = X64StopReason::UnsupportedInstruction;
+            faultAddress_ = start_;
+            return Flow::Fail;
         case ZYDIS_MNEMONIC_INT3:
             if (raiseGuestException(cpu_, mem_, 0x80000003U, 0, start_,
                                     0, 0, 0))
