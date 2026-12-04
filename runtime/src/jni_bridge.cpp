@@ -213,6 +213,15 @@ void render_loop(rottr::VulkanRenderer* renderer) {
             // proves the host can present, so it is never reported as BOOT_OK.
             LOGI("HOST_RENDER_OK first diagnostic frame presented (frames=%llu)",
                  static_cast<unsigned long long>(renderer->presentedFrames()));
+            // R2.2: an explicit, self-contained present probe line. The frame
+            // is the one drawFrame() just cleared and handed to the surface;
+            // presented_frames in vulkan_state counts it, and this line makes
+            // the swapchain path visible in probe_log even when the game has
+            // not started yet. It deliberately does not print BOOT_OK.
+            const std::string presentProbe =
+                    "S33 PRESENT: surface swapchain presented one cleared frame, presented_frames=" +
+                    std::to_string(renderer->presentedFrames());
+            rottr::logBootReport(presentProbe.c_str());
         }
         if (now - lastReport >= std::chrono::seconds(5)) {
             const uint64_t presented = renderer->presentedFrames();

@@ -1208,6 +1208,22 @@ PeImage* PeModuleRegistry::loadModule(const std::string& name, std::string* erro
             noteOwnershipGateUnavailable(key, "module failed to load");
         return nullptr;
     }
+    // S43: Bink is loaded by the game and renders into a D3D11 texture that
+    // DXVK presents; its audio goes through the WINMM/XAudio2 host modules.
+    // Record the mapped image and TLS state so a phone log shows whether the
+    // intro can reach those paths instead of only "module loaded".
+    if (key == "bink2w64.dll") {
+        char line[256];
+        std::snprintf(line, sizeof(line),
+                      "S43 BINK: bink2w64.dll mapped base=0x%llx entry=0x%llx "
+                      "tls=%s callbacks=%llu",
+                      static_cast<unsigned long long>(result->base()),
+                      static_cast<unsigned long long>(result->entryPoint()),
+                      result->hasTls() ? "yes" : "no",
+                      static_cast<unsigned long long>(
+                              result->tlsCallbackAddresses().size()));
+        logBootReport(line);
+    }
     // S15: a DLL loaded after startup must appear in PEB->Ldr too.
     if (pebLoaderStorage_ != 0 && !refreshPebLoaderData()) {
         fprintf(stderr,
