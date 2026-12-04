@@ -722,6 +722,7 @@ extern "C" uint64_t host_ldap_unbind(uint64_t, uint64_t, uint64_t, uint64_t,
 // ---- normaliz ----
 extern "C" uint64_t host_NormalizeString(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
     return 0;
 }
 
@@ -738,6 +739,7 @@ extern "C" uint64_t host_EnumProcessModules(uint64_t, uint64_t, uint64_t, uint64
 extern "C" uint64_t host_GetModuleFileNameExW(uint64_t, uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t) {
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 
@@ -776,11 +778,14 @@ extern "C" uint64_t host_D3D12SerializeRootSignature(uint64_t, uint64_t, uint64_
 // ---- x3daudio / xact / dinput / dwin7 / mono ----
 extern "C" uint64_t host_X3DAudioInitialize(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+    // 0 is S_OK; no 3D audio engine state exists to hand back.
+    rottr::rottrUnimplemented("x3daudio1_7.dll", "X3DAudioInitialize");
+    return 0x80004001u;  // E_NOTIMPL
 }
 extern "C" uint64_t host_X3DAudioCalculate(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
-    return 0;
+    rottr::rottrUnimplemented("x3daudio1_7.dll", "X3DAudioCalculate");
+    return 0x80004001u;  // E_NOTIMPL
 }
 extern "C" uint64_t host_IXACTEngineCreateImpl(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
@@ -805,16 +810,19 @@ extern "C" uint64_t host_mono_thread_attach(uint64_t, uint64_t, uint64_t, uint64
 extern "C" uint64_t host_SetupDiGetClassDevsW(uint64_t, uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t) {
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_SetupDiEnumDeviceInterfaces(uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t, uint64_t,
                                                      uint64_t, uint64_t) {
+    host_SetLastError(259, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NO_MORE_ITEMS
     return 0;
 }
 extern "C" uint64_t host_SetupDiGetDeviceInterfaceDetailW(uint64_t, uint64_t, uint64_t,
                                                           uint64_t, uint64_t, uint64_t,
                                                           uint64_t, uint64_t) {
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
     return 0;
 }
 extern "C" uint64_t host_SetupDiDestroyDeviceInfoList(uint64_t, uint64_t, uint64_t,
@@ -827,7 +835,9 @@ extern "C" uint64_t host_SetupDiDestroyDeviceInfoList(uint64_t, uint64_t, uint64
 extern "C" uint64_t host_CallNtPowerInformation(uint64_t, uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t) {
-    return 0;
+    // 0 is STATUS_SUCCESS; power schemes are not modelled here.
+    rottr::rottrUnimplemented("powrprof.dll", "CallNtPowerInformation");
+    return 0xC0000002u;  // STATUS_NOT_IMPLEMENTED
 }
 extern "C" uint64_t host_ReportFault(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t) {
@@ -836,14 +846,19 @@ extern "C" uint64_t host_ReportFault(uint64_t, uint64_t, uint64_t, uint64_t, uin
 extern "C" uint64_t host_GetFileVersionInfoSizeW(uint64_t, uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
                                                  uint64_t) {
+    // No PE resource reader exists for VERSIONINFO yet.
+    host_SetLastError(1812, 0, 0, 0, 0, 0, 0, 0);  // RESOURCE_TYPE_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_GetFileVersionInfoW(uint64_t, uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t, uint64_t) {
+    host_SetLastError(1812, 0, 0, 0, 0, 0, 0, 0);  // RESOURCE_TYPE_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_VerQueryValueW(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
+    // Nothing was loaded, so no value block exists to return.
+    host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
     return 0;
 }
 
@@ -1202,8 +1217,9 @@ extern "C" uint64_t host_timeSetEvent(uint64_t uDelay, uint64_t uResolution,
 }
 extern "C" uint64_t host_timeKillEvent(uint64_t uTimerID, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
+    // No timer can exist: timeSetEvent never issues an id.
     (void)uTimerID;
-    return 0;
+    return 11;  // MMSYSERR_INVALPARAM
 }
 // No mixer device exists on this host. Every mixer entry point reports the
 // documented MMSYSERR_NODRIVER failure instead of a zeroed success.
@@ -1332,7 +1348,8 @@ extern "C" uint64_t host_ImmSetOpenStatus(uint64_t, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_DwmIsCompositionEnabled(uint64_t, uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t,
                                                  uint64_t) {
-    return 0;
+    // S_OK would promise *pfEnabled was written, which it is not.
+    return 0x80004001u;  // E_NOTIMPL
 }
 extern "C" uint64_t host_DwmSetWindowAttribute(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
@@ -1342,7 +1359,8 @@ extern "C" uint64_t host_DwmSetWindowAttribute(uint64_t, uint64_t, uint64_t, uin
 extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t) {
-    return 0;
+    // 0 is S_OK; no attribute can be produced without a compositor.
+    return 0x80004001u;  // E_NOTIMPL
 }
 
 // ---- mswsock / winhttp / wininet ----
@@ -2260,8 +2278,9 @@ extern "C" uint64_t host_SHRegGetUSValueA(uint64_t, uint64_t, uint64_t, uint64_t
     return symFail(2 /* ERROR_FILE_NOT_FOUND */);
 }
 extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    // No theme engine is loaded; the dialog keeps its default background.
-    return 0;
+    // No theme engine is loaded; the dialog keeps its default background and
+    // the call reports that instead of pretending the texture was enabled.
+    return 0x80004001u;  // E_NOTIMPL
 }
 
 // ===================== wldap32 =====================

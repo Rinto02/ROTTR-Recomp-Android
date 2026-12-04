@@ -594,11 +594,14 @@ extern "C" uint64_t host_MonitorFromPoint(uint64_t, uint64_t, uint64_t, uint64_t
 extern "C" uint64_t host_EnumDisplaySettingsW(uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    // No GDI display modes exist; the renderer owns the surface size.
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_EnumDisplaySettingsA(uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t, uint64_t,
                                               uint64_t, uint64_t) {
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_EnumDisplayDevicesW(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -755,7 +758,9 @@ extern "C" uint64_t host_GetUserObjectInformationW(uint64_t hObj, uint64_t nInde
                                                    uint64_t pvInfo, uint64_t nLength,
                                                    uint64_t pnLengthNeeded, uint64_t,
                                                    uint64_t, uint64_t) {
+    // Window-station and desktop objects are not modelled.
     (void)hObj; (void)nIndex; (void)pvInfo; (void)nLength; (void)pnLengthNeeded;
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_GetProcessWindowStation(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -872,7 +877,16 @@ extern "C" uint64_t host_GetRawInputDeviceList(uint64_t pRawInputDeviceList,
                                                uint64_t puiNumDevices, uint64_t cbSize,
                                                uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t) {
-    (void)pRawInputDeviceList; (void)puiNumDevices; (void)cbSize;
+    if (puiNumDevices == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_PARAMETER
+        return static_cast<uint64_t>(-1);
+    }
+    // No raw-input devices are exposed: XInput and DirectInput own input, so
+    // the honest answer is a count of zero rather than a fabricated device.
+    uint32_t devices = 0;
+    gWrite(puiNumDevices, &devices, sizeof(devices));
+    (void)pRawInputDeviceList; (void)cbSize;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 extern "C" uint64_t host_SetPhysicalCursorPos(uint64_t X, uint64_t Y,

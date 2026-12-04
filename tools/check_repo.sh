@@ -16,5 +16,12 @@ chk "no files >50MB"   '[ -z "$(git ls-files -z | xargs -0 -r du -k 2>/dev/null 
 chk "no keystore/token" '! git ls-files | grep -Eiq "\.(jks|keystore)$|token|secret"'
 chk "no game files"    '! git ls-files | grep -Eiq "\.(exe|tiger|drm|pak)$"'
 for s in tools/*.sh android/*.sh; do [ -f "$s" ] && chk "syntax: $s" "bash -n '$s'"; done
+# R2.4/S47: every D3D11/DXGI entry point either has a body or is a reviewed
+# documented failure.
+if command -v python3 >/dev/null 2>&1; then
+  chk "d3d11 coverage" "python3 tools/d3d11_coverage.py"
+else
+  echo "SKIP  d3d11 coverage (python3 missing: D3D11/DXGI E_NOTIMPL review not run)"
+fi
 echo "== repo: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

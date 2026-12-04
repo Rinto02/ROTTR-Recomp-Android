@@ -765,6 +765,12 @@ target_include_directories(test_s38_render_config PRIVATE runtime/include runtim
 target_compile_options(test_s38_render_config PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s38_render_config COMMAND test_s38_render_config)
 
+# S47: the documented-failure review of the audit's fake-success findings.
+add_executable(test_s47_audit_failures tests/test_s47_audit_failures.cpp)
+target_link_libraries(test_s47_audit_failures PRIVATE rottr_core)
+target_compile_options(test_s47_audit_failures PRIVATE -Wall -Wextra -Werror)
+add_test(NAME s47_audit_failures COMMAND test_s47_audit_failures)
+
 add_executable(test_s36_swapchain tests/test_s36_swapchain.cpp
     runtime/src/graphics/graphics.cpp)
 target_link_libraries(test_s36_swapchain PRIVATE rottr_core)

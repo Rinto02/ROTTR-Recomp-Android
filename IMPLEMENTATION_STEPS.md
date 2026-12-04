@@ -246,7 +246,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 - [x] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (host-tested: `import_report`).
 - [ ] 8.2 S47: connection audit. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
-  - Audit tool/test added and registered as CTest `stubs`. `python3 tools/check_stubs.py` currently reports 75 `UNIMPL` bodies and 134 `return 0`-only bodies, with no missing or duplicate definitions. The findings still require reachability and documented-failure review, so this step remains open.
+  - Audit tools/tests: CTest `stubs` (`tools/check_stubs.py`) and `s47_audit_failures`, plus `tools/d3d11_coverage.py` run from `check_repo.sh`. `check_stubs.py` reports 80 findings (was 96): 6 `UNIMPL` documented failures and 74 `return 0`-only bodies, all reviewed. 16 were fake success and were fixed in this round; see Round 5 in this file. The step stays open until the reachability review is recorded for the remaining bodies on reached paths.
 - [ ] 8.3 S31 (interpreter speed) and S32 (FEXCore backend) need the owner's approval first. Do not add dependencies.
 
 ## Order that gets the game furthest fastest
@@ -269,8 +269,10 @@ Code only. Build and test on the host. No APK. Skip S32 (needs owner approval).
 ### R2. Prove DXVK and the frame without waiting for the game (S33, S36)
 - [x] R2.1 DXVK library/device preflight (code done; phone pending). Before guest DLL entry points, JNI actively `dlopen`s both DXVK libraries, records paths and loader errors, resolves D3D11CreateDevice and CreateDXGIFactory1 (falling back to Factory2), then calls D3D11CreateDevice and records the actual HRESULT. `test_s33_dxvk_probe` verifies no-DXVK builds do not claim an attempt and the boot report serializes both loader-error fields. A successful Android device creation remains phone-unverified.
 - [x] R2.2 After R2.1 works: (code done; phone pending) create a swap chain on the `ANativeWindow`, clear it to a solid colour and present one frame; record `presented_frames` in the boot report (currently `presented_frames=0`). Never print BOOT_OK from this probe.
-- [ ] R2.3 `graphics/d3d11_host.cpp` lines ~278 and ~378 return `E_NOTIMPL`: find which methods and implement them over the Vulkan/DXVK path, or fail with the correct D3D error and `rottrUnimplemented`.
-- [ ] R2.4 S35: write a test or tool step that takes the census's D3D11/DXGI imports and lists every method with no real body.
+- [x] R2.3 `graphics/d3d11_host.cpp` lines ~278 and ~378 return `E_NOTIMPL`: find which methods and implement them over the Vulkan/DXVK path, or fail with the correct D3D error and `rottrUnimplemented`.
+  - Result: line 278 was the `#if !defined(ROTTR_HAVE_COM_GEN)` branch of the DXGI factory creator (the host-test build has no COM thunks, so no factory can exist) and line 378 is `D3D11On12CreateDevice`, which already logs `UNIMPL d3d11.dll!D3D11On12CreateDevice` and returns `E_NOTIMPL`. Both are correct as written; the line numbers in this TODO came from an older revision.
+- [x] R2.4 S35: write a test or tool step that takes the census's D3D11/DXGI imports and lists every method with no real body.
+  - Result: `tools/d3d11_coverage.py` lists every `host_D3D*`/`host_DXGI*` entry point whose body is only a documented `E_NOTIMPL` return and fails when one appears that is not in its reviewed list. It finds three reviewed entries (`D3D11On12CreateDevice`, `DXGIGetDebugInterface1`, the weak `rottr_dxgi_present` fallback) and zero unreviewed ones. `check_repo.sh` runs it as `d3d11 coverage`. Host test: `s47_audit_failures`.
 
 ### R3. Audio, input, video (S39–S43)
 - [ ] R3.1 `audio/xaudio_host.cpp` (E_NOTIMPL at ~165 and ~459), `audio/dsound_host.cpp` (~145, ~363), `audio/wasapi_host.cpp` (~153): replace each `E_NOTIMPL` that the game can reach with a real implementation through `voice_mixer`, or the correct documented HRESULT.
@@ -457,3 +459,31 @@ The other bare-run failures (`s12_paths`, `s38_render_config`, `win32_registry`,
 `s16_ownership*`, `win32_mmap`, `win32_handles`, `win32_crt_provider`,
 `pe_modules`, `arm64_emitter`, `s33_dxvk_probe`) were the unwritable `/tmp`
 fallback, not code, and pass with `ROTTR_TEST_TMP` set.
+
+### S47 audit: the 96 findings reviewed
+Each `check_stubs.py` finding was read against its documented contract. Most
+are correct (a null handle fails, `PeekMessageW` 0 means "no message",
+`WSACleanup` 0 is success, `XInputEnable` is void, ...). These returned a
+success value while doing nothing, or returned a failure with no error, and are
+now honest:
+
+- HRESULT entry points that answered `S_OK`: `DwmIsCompositionEnabled`,
+  `DwmGetWindowAttribute`, `EnableThemeDialogTexture`,
+  `X3DAudioInitialize`, `X3DAudioCalculate` -> `E_NOTIMPL`, with the 3D-audio
+  calls logging `UNIMPL x3daudio1_7.dll!...`.
+- `CallNtPowerInformation` returned 0, which is `STATUS_SUCCESS`; it now returns
+  `STATUS_NOT_IMPLEMENTED` (0xC0000002) and logs `UNIMPL`.
+- Failures with no `GetLastError`: `GetFileVersionInfoSizeW` /
+  `GetFileVersionInfoW` / `VerQueryValueW` (1812 RESOURCE_TYPE_NOT_FOUND),
+  `GetModuleFileNameExW` / `SetupDiGetClassDevsW` / `GetUserObjectInformationW`
+  (6 INVALID_HANDLE), `SetupDiEnumDeviceInterfaces` (259 NO_MORE_ITEMS),
+  `SetupDiGetDeviceInterfaceDetailW` / `NormalizeString` (87 INVALID_PARAMETER),
+  `EnumDisplaySettingsW/A` (50 NOT_SUPPORTED).
+- `timeKillEvent` returned 0 (TIMERR_NOERROR) for an id that can never exist;
+  it now returns `MMSYSERR_INVALPARAM`.
+- `GetRawInputDeviceList` returned 0 without writing the count; it now rejects a
+  null count with `ERROR_INVALID_PARAMETER` and otherwise reports zero devices.
+
+`python3 tools/check_stubs.py` went from 96 findings to 80, and the new host
+test `s47_audit_failures` pins every corrected value so a later edit cannot
+silently restore the fake success.
