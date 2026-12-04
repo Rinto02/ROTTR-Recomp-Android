@@ -193,7 +193,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 - [x] 2.1 Memory: GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock. Already implemented through the process heap; `test_win32_heap` verifies movable/fixed blocks, zero-init, lock counts, invalid handles, free semantics, and guest-bridge allocation.
 - [x] 2.2 Strings and locale. Already implemented; `test_win32_encoding` verifies CompareStringEx, LCMapStringEx, lstrcmpA, GetGeoInfoA, GetUserGeoID and ExpandEnvironmentStringsA, including comparison/mapping results and country-code output.
-- [ ] 2.3 Environment: GetEnvironmentVariableW, SetEnvironmentVariableA (match the existing A/W variants).
+- [x] 2.3 Environment. Already implemented; `test_win32_encoding` verifies GetEnvironmentVariableW size-query/buffer behavior and SetEnvironmentVariableA updates the guest environment.
 - [ ] 2.4 Paths and files: GetSystemDirectoryW, SearchPathW, ReOpenFile, SetFileInformationByHandle, GetFileInformationByHandleEx, CompareFileTime, FileTimeToLocalFileTime, CreateHardLinkW.
 - [ ] 2.5 Threads and process: GetProcessTimes, GetThreadTimes, SetPriorityClass, SetThreadErrorMode, TerminateThread, SetHandleInformation, OpenEventA/W, OpenProcess, FlushProcessWriteBuffers, GetComputerNameW, DebugBreak.
 - [ ] 2.6 Module and process info: K32EnumProcessModules, K32GetModuleBaseNameA, K32GetModuleFileNameExA, K32GetModuleInformation, K32GetProcessMemoryInfo, CreateToolhelp32Snapshot, Process32FirstW/NextW (read from the module registry).
