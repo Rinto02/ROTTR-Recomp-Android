@@ -215,6 +215,85 @@ int main() {
                 "unsupported geographic measurements must return a real error"))
         return 1;
 
+    const char ansiVariableName[] = "ROTTR_CP1252_VALUE";
+    const uint8_t ansiVariableValue[] = {'c', 'a', 'f', 0xe9, 0};
+    std::memcpy(data.data() + 0x6a0, ansiVariableName,
+                sizeof(ansiVariableName));
+    std::memcpy(data.data() + 0x6d0, ansiVariableValue,
+                sizeof(ansiVariableValue));
+    if (!expect(invoke("SetEnvironmentVariableA",
+                       {base + 0x6a0, base + 0x6d0, 0, 0, 0, 0, 0, 0},
+                       result) && result == 1,
+                "SetEnvironmentVariableA must accept CP1252 values"))
+        return 1;
+    uint16_t wideVariableName[sizeof(ansiVariableName)]{};
+    for (size_t i = 0; i < sizeof(ansiVariableName); ++i) {
+        char character = ansiVariableName[i];
+        if (character >= 'A' && character <= 'Z')
+            character = static_cast<char>(character + ('a' - 'A'));
+        wideVariableName[i] = static_cast<uint8_t>(character);
+    }
+    std::memcpy(data.data() + 0x700, wideVariableName,
+                sizeof(wideVariableName));
+    if (!expect(invoke("GetEnvironmentVariableW",
+                       {base + 0x700, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 5,
+                "GetEnvironmentVariableW size queries must include the NUL"))
+        return 1;
+    if (!expect(invoke("GetEnvironmentVariableW",
+                       {base + 0x700, base + 0x740, 4, 0, 0, 0, 0, 0},
+                       result) && result == 5,
+                "small environment buffers must report the required size"))
+        return 1;
+    if (!expect(invoke("GetEnvironmentVariableW",
+                       {base + 0x700, base + 0x740, 8, 0, 0, 0, 0, 0},
+                       result) && result == 4,
+                "GetEnvironmentVariableW must return characters excluding NUL"))
+        return 1;
+    uint16_t wideVariableValue[5]{};
+    std::memcpy(wideVariableValue, data.data() + 0x740,
+                sizeof(wideVariableValue));
+    if (!expect(wideVariableValue[0] == 'c' &&
+                        wideVariableValue[1] == 'a' &&
+                        wideVariableValue[2] == 'f' &&
+                        wideVariableValue[3] == 0x00e9 &&
+                        wideVariableValue[4] == 0,
+                "ANSI environment values must convert to UTF-16"))
+        return 1;
+
+    const char emptyVariableName[] = "ROTTR_EMPTY_VALUE";
+    const char emptyVariable[] = "";
+    std::memcpy(data.data() + 0x780, emptyVariableName,
+                sizeof(emptyVariableName));
+    std::memcpy(data.data() + 0x7a0, emptyVariable,
+                sizeof(emptyVariable));
+    uint16_t wideEmptyName[sizeof(emptyVariableName)]{};
+    for (size_t i = 0; i < sizeof(emptyVariableName); ++i)
+        wideEmptyName[i] = static_cast<uint8_t>(emptyVariableName[i]);
+    std::memcpy(data.data() + 0x7c0, wideEmptyName, sizeof(wideEmptyName));
+    if (!expect(invoke("SetEnvironmentVariableA",
+                       {base + 0x780, base + 0x7a0, 0, 0, 0, 0, 0, 0},
+                       result) && result == 1 &&
+                        invoke("GetEnvironmentVariableW",
+                               {base + 0x7c0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 0 &&
+                        invoke("GetLastError",
+                               {0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 0,
+                "empty environment values must be distinct from missing names"))
+        return 1;
+    if (!expect(invoke("SetEnvironmentVariableA",
+                       {base + 0x780, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 1 &&
+                        invoke("GetEnvironmentVariableW",
+                               {base + 0x7c0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 0 &&
+                        invoke("GetLastError",
+                               {0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 203,
+                "a missing environment variable must report ERROR_ENVVAR_NOT_FOUND"))
+        return 1;
+
     // Boot step 1: bink2w64.dll imports EncodePointer/DecodePointer before any
     // ROTTR.exe code runs. Both must exist and must round-trip a pointer.
     const uint64_t encodedInput = 0x1a2b3c4d5e6f7081ULL;

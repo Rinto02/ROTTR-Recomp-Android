@@ -6528,6 +6528,69 @@ std::vector<uint16_t> buildEnvBlockWide() {
     block.push_back(0);  // extra terminator
     return block;
 }
+
+bool findEnvironmentVariable(const std::string& name, std::string& value) {
+    {
+        std::lock_guard<std::mutex> lock(g_envBlockMutex);
+        for (const auto& entry : g_envBlock) {
+            if (lowerAscii(entry.first) == lowerAscii(name)) {
+                value = entry.second;
+                return true;
+            }
+        }
+    }
+    const char* hostValue = std::getenv(name.c_str());
+    if (hostValue == nullptr) return false;
+    value = hostValue;
+    return true;
+}
+
+bool setEnvironmentVariable(const std::string& name, const std::string& value,
+                            bool remove) {
+    if (name.empty() || name.find('=') != std::string::npos) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    const int result = remove ? unsetenv(name.c_str())
+                              : setenv(name.c_str(), value.c_str(), 1);
+    if (result != 0) {
+        host_SetLastError(errno == ENOMEM ? 8 : 87, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    try {
+        std::lock_guard<std::mutex> lock(g_envBlockMutex);
+        if (remove) {
+            for (auto it = g_envBlock.begin(); it != g_envBlock.end();) {
+                if (lowerAscii(it->first) == lowerAscii(name))
+                    it = g_envBlock.erase(it);
+                else
+                    ++it;
+            }
+        } else {
+            for (auto it = g_envBlock.begin(); it != g_envBlock.end();) {
+                if (lowerAscii(it->first) == lowerAscii(name))
+                    it = g_envBlock.erase(it);
+                else
+                    ++it;
+            }
+            g_envBlock.emplace(name, value);
+        }
+    } catch (const std::bad_alloc&) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return false;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return true;
+}
+
+std::string ansiToUtf8(const std::string& value) {
+    std::vector<uint8_t> bytes(value.begin(), value.end());
+    std::vector<uint32_t> codePoints;
+    decode1252(bytes, codePoints);
+    std::vector<uint8_t> utf8;
+    for (uint32_t codePoint : codePoints) appendUtf8(codePoint, utf8);
+    return std::string(utf8.begin(), utf8.end());
+}
 }  // namespace
 
 extern "C" uint64_t host_GetEnvironmentStringsW(uint64_t, uint64_t, uint64_t,
@@ -6576,7 +6639,7 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
                                                   uint64_t, uint64_t,
                                                   uint64_t, uint64_t) {
     std::string name;
-    if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
+    if (namePtr == 0 || !copyGuestWideString(namePtr, name)) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -6585,24 +6648,7 @@ extern "C" uint64_t host_SetEnvironmentVariableW(uint64_t namePtr, uint64_t valu
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    {
-        std::lock_guard<std::mutex> lock(g_envBlockMutex);
-        if (value.empty()) {
-            g_envBlock.erase(name);
-        } else {
-            g_envBlock[name] = value;
-        }
-    }
-    // Also set in the C library environment for consistency.
-    std::string nameA(name.begin(), name.end());
-    std::string valueA(value.begin(), value.end());
-    if (value.empty()) {
-        unsetenv(nameA.c_str());
-    } else {
-        setenv(nameA.c_str(), valueA.c_str(), 1);
-    }
-    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
-    return 1;
+    return setEnvironmentVariable(name, value, valuePtr == 0);
 }
 namespace {
 
@@ -10388,24 +10434,7 @@ extern "C" uint64_t host_ExpandEnvironmentStringsA(
         const std::string name = source.substr(cursor + 1U,
                                                closing - cursor - 1U);
         std::string value;
-        bool found = false;
-        {
-            std::lock_guard<std::mutex> lock(g_envBlockMutex);
-            for (const auto& entry : g_envBlock) {
-                if (lowerAscii(entry.first) == lowerAscii(name)) {
-                    value = entry.second;
-                    found = true;
-                    break;
-                }
-            }
-        }
-        if (!found) {
-            const char* hostValue = std::getenv(name.c_str());
-            if (hostValue != nullptr) {
-                value = hostValue;
-                found = true;
-            }
-        }
+        const bool found = findEnvironmentVariable(name, value);
         if (found)
             expanded += value;
         else
@@ -10485,8 +10514,54 @@ extern "C" uint64_t host_GetCurrentProcessorNumber(uint64_t, uint64_t, uint64_t,
     while (*cursor == ' ') ++cursor;
     return std::strtoul(cursor, nullptr, 10);
 }
-extern "C" uint64_t host_GetEnvironmentVariableW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetEnvironmentVariableW"); return 0;
+extern "C" uint64_t host_GetEnvironmentVariableW(
+        uint64_t nameAddress, uint64_t outputAddress, uint64_t outputCapacity,
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::string name;
+    if (nameAddress == 0 || !copyGuestWideString(nameAddress, name) ||
+        name.empty()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string value;
+    if (!findEnvironmentVariable(name, value)) {
+        host_SetLastError(203, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (value.empty()) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint8_t> utf8(value.begin(), value.end());
+    std::vector<uint32_t> codePoints;
+    if (!decodeUtf8(utf8, codePoints, false)) {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::vector<uint16_t> output;
+    for (uint32_t codePoint : codePoints) appendUtf16(codePoint, output);
+    const uint64_t characters = output.size();
+    output.push_back(0);
+    const uint64_t required = output.size();
+    if (outputCapacity == 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    if (outputAddress == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (outputCapacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    if (!writeActiveGuestBuffer(outputAddress, output.data(),
+                                output.size() * sizeof(uint16_t))) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return characters;
 }
 extern "C" uint64_t host_GetFileInformationByHandleEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetFileInformationByHandleEx"); return 0;
@@ -11000,8 +11075,21 @@ extern "C" uint64_t host_SetCriticalSectionSpinCount(
     entry->spinCount = static_cast<uint32_t>(spinCount);
     return previous;
 }
-extern "C" uint64_t host_SetEnvironmentVariableA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetEnvironmentVariableA"); return 0;
+extern "C" uint64_t host_SetEnvironmentVariableA(
+        uint64_t nameAddress, uint64_t valueAddress, uint64_t, uint64_t,
+        uint64_t, uint64_t, uint64_t, uint64_t) {
+    std::string name;
+    if (nameAddress == 0 || !copyGuestString(nameAddress, name) ||
+        name.empty()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::string value;
+    if (valueAddress != 0 && !copyGuestString(valueAddress, value)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return setEnvironmentVariable(name, ansiToUtf8(value), valueAddress == 0);
 }
 extern "C" uint64_t host_SetFileInformationByHandle(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "SetFileInformationByHandle"); return 0;
