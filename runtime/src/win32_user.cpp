@@ -480,21 +480,84 @@ extern "C" uint64_t host_wsprintfA(uint64_t destination, uint64_t format,
     if (destination != 0) { uint8_t terminator = 0; gWrite(destination + written, &terminator, 1); }
     return written;
 }
-extern "C" uint64_t host_CharUpperW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t) {
-    return 0;
+// CharUpper/CharLower convert in place and return the same pointer. An argument
+// below 0x10000 is a single character, not a string (documented Windows
+// behaviour), so it is converted in the low 16 bits and returned.
+extern "C" uint64_t host_CharUpperW(uint64_t value, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (value == 0) return 0;
+    if (value < 0x10000) {
+        uint16_t c = static_cast<uint16_t>(value);
+        if (c >= 'a' && c <= 'z') c = static_cast<uint16_t>(c - 'a' + 'A');
+        return c;
+    }
+    for (size_t i = 0; i < 0x10000; ++i) {
+        uint16_t c = 0;
+        if (!gReadU16(value + i * 2, &c)) break;
+        if (c == 0) break;
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<uint16_t>(c - 'a' + 'A');
+            gWrite(value + i * 2, &c, 2);
+        }
+    }
+    return value;
 }
-extern "C" uint64_t host_CharLowerW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_CharLowerW(uint64_t value, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (value == 0) return 0;
+    if (value < 0x10000) {
+        uint16_t c = static_cast<uint16_t>(value);
+        if (c >= 'A' && c <= 'Z') c = static_cast<uint16_t>(c - 'A' + 'a');
+        return c;
+    }
+    for (size_t i = 0; i < 0x10000; ++i) {
+        uint16_t c = 0;
+        if (!gReadU16(value + i * 2, &c)) break;
+        if (c == 0) break;
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<uint16_t>(c - 'A' + 'a');
+            gWrite(value + i * 2, &c, 2);
+        }
+    }
+    return value;
 }
-extern "C" uint64_t host_CharUpperA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_CharUpperA(uint64_t value, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (value == 0) return 0;
+    if (value < 0x10000) {
+        uint8_t c = static_cast<uint8_t>(value);
+        if (c >= 'a' && c <= 'z') c = static_cast<uint8_t>(c - 'a' + 'A');
+        return c;
+    }
+    for (size_t i = 0; i < 0x10000; ++i) {
+        uint8_t c = 0;
+        if (!gReadU8(value + i, &c)) break;
+        if (c == 0) break;
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<uint8_t>(c - 'a' + 'A');
+            gWrite(value + i, &c, 1);
+        }
+    }
+    return value;
 }
-extern "C" uint64_t host_CharLowerA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                    uint64_t, uint64_t, uint64_t) {
-    return 0;
+extern "C" uint64_t host_CharLowerA(uint64_t value, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t) {
+    if (value == 0) return 0;
+    if (value < 0x10000) {
+        uint8_t c = static_cast<uint8_t>(value);
+        if (c >= 'A' && c <= 'Z') c = static_cast<uint8_t>(c - 'A' + 'a');
+        return c;
+    }
+    for (size_t i = 0; i < 0x10000; ++i) {
+        uint8_t c = 0;
+        if (!gReadU8(value + i, &c)) break;
+        if (c == 0) break;
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<uint8_t>(c - 'A' + 'a');
+            gWrite(value + i, &c, 1);
+        }
+    }
+    return value;
 }
 extern "C" uint64_t host_EnumDisplayMonitors(uint64_t, uint64_t, uint64_t, uint64_t,
                                              uint64_t, uint64_t, uint64_t,

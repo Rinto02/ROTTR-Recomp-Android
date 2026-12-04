@@ -30,6 +30,7 @@ constexpr uint32_t kErrorInvalidHandle = 6;
 constexpr uint32_t kErrorMoreData = 234;
 constexpr uint32_t kErrorNoMoreItems = 259;
 constexpr uint32_t kErrorInsufficientBuffer = 122;
+constexpr uint32_t kErrorInvalidParameter = 87;
 
 constexpr uint64_t kHkeyClassesRoot = 0x80000000ULL;
 constexpr uint64_t kHkeyCurrentUser = 0x80000001ULL;
@@ -378,7 +379,112 @@ uint32_t environmentValue(const char* name, uint64_t buffer, uint64_t size) {
     return static_cast<uint32_t>(value.size());
 }
 
+// Wide registry entry points convert their names to UTF-8 for the internal
+// store and then run the same code as the A variants, so a Unicode game gets
+// real persistence instead of a success with nothing stored. Value data is
+// copied byte-for-byte (REG_SZ stays UTF-16), so a wide value read back matches
+// what was written.
+extern "C" uint64_t host_RegOpenKeyExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RegCreateKeyExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t);
+extern "C" uint64_t host_RegSetValueExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RegQueryValueExA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RegDeleteValueA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_RegDeleteKeyA(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+
+std::string wideToUtf8(uint64_t address) {
+    std::string value;
+    if (address == 0) return value;
+    if (!copyGuestWideString(address, value)) value.clear();
+    return value;
+}
+
 }  // namespace
+
+extern "C" uint64_t host_RegOpenKeyExW(uint64_t hkey, uint64_t subKeyPtr,
+                                       uint64_t options, uint64_t sam,
+                                       uint64_t resultPtr, uint64_t, uint64_t,
+                                       uint64_t) {
+    std::string subKey;
+    if (subKeyPtr != 0) {
+        subKey = wideToUtf8(subKeyPtr);
+        if (subKey.empty() && subKeyPtr != 0) return kErrorInvalidParameter;
+    }
+    return host_RegOpenKeyExA(hkey, reinterpret_cast<uint64_t>(subKey.c_str()),
+                              options, sam, resultPtr, 0, 0, 0);
+}
+
+extern "C" uint64_t host_RegCreateKeyExW(uint64_t hkey, uint64_t subKeyPtr,
+                                         uint64_t reserved, uint64_t classPtr,
+                                         uint64_t options, uint64_t sam,
+                                         uint64_t sa, uint64_t resultPtr,
+                                         uint64_t dispositionPtr) {
+    (void)classPtr;
+    std::string subKey;
+    if (subKeyPtr != 0) {
+        subKey = wideToUtf8(subKeyPtr);
+        if (subKey.empty()) return kErrorInvalidParameter;
+    }
+    return host_RegCreateKeyExA(hkey, reinterpret_cast<uint64_t>(subKey.c_str()),
+                                reserved, 0, options, sam, sa, resultPtr,
+                                dispositionPtr);
+}
+
+extern "C" uint64_t host_RegSetValueExW(uint64_t hkey, uint64_t valueNamePtr,
+                                        uint64_t reserved, uint64_t type,
+                                        uint64_t dataPtr, uint64_t dataSize,
+                                        uint64_t, uint64_t) {
+    std::string name;
+    if (valueNamePtr != 0) {
+        name = wideToUtf8(valueNamePtr);
+        if (name.empty()) return kErrorInvalidParameter;
+    }
+    return host_RegSetValueExA(hkey, reinterpret_cast<uint64_t>(name.c_str()),
+                               reserved, type, dataPtr, dataSize, 0, 0);
+}
+
+extern "C" uint64_t host_RegQueryValueExW(uint64_t hkey, uint64_t valueNamePtr,
+                                          uint64_t reservedPtr, uint64_t typePtr,
+                                          uint64_t dataPtr, uint64_t sizePtr,
+                                          uint64_t, uint64_t) {
+    std::string name;
+    if (valueNamePtr != 0) {
+        name = wideToUtf8(valueNamePtr);
+        if (name.empty()) return kErrorInvalidParameter;
+    }
+    return host_RegQueryValueExA(hkey, reinterpret_cast<uint64_t>(name.c_str()),
+                                 reservedPtr, typePtr, dataPtr, sizePtr, 0, 0);
+}
+
+extern "C" uint64_t host_RegDeleteValueW(uint64_t hkey, uint64_t valueNamePtr,
+                                         uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t) {
+    std::string name;
+    if (valueNamePtr != 0) {
+        name = wideToUtf8(valueNamePtr);
+        if (name.empty()) return kErrorInvalidParameter;
+    }
+    return host_RegDeleteValueA(hkey, reinterpret_cast<uint64_t>(name.c_str()),
+                                0, 0, 0, 0, 0, 0);
+}
+
+extern "C" uint64_t host_RegDeleteKeyW(uint64_t hkey, uint64_t subKeyPtr,
+                                       uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t) {
+    std::string subKey;
+    if (subKeyPtr != 0) {
+        subKey = wideToUtf8(subKeyPtr);
+        if (subKey.empty()) return kErrorInvalidParameter;
+    }
+    return host_RegDeleteKeyA(hkey, reinterpret_cast<uint64_t>(subKey.c_str()),
+                              0, 0, 0, 0, 0, 0);
+}
 
 extern "C" uint64_t host_RegOpenKeyExA(uint64_t hkey, uint64_t subKeyPtr,
                                        uint64_t options, uint64_t sam,
@@ -640,6 +746,12 @@ void registerRegistryHostModule() {
         {"RegEnumKeyExA", reinterpret_cast<uint64_t>(&host_RegEnumKeyExA)},
         {"RegEnumValueA", reinterpret_cast<uint64_t>(&host_RegEnumValueA)},
         {"RegFlushKey", reinterpret_cast<uint64_t>(&host_RegFlushKey)},
+        {"RegOpenKeyExW", reinterpret_cast<uint64_t>(&host_RegOpenKeyExW)},
+        {"RegCreateKeyExW", reinterpret_cast<uint64_t>(&host_RegCreateKeyExW)},
+        {"RegSetValueExW", reinterpret_cast<uint64_t>(&host_RegSetValueExW)},
+        {"RegQueryValueExW", reinterpret_cast<uint64_t>(&host_RegQueryValueExW)},
+        {"RegDeleteValueW", reinterpret_cast<uint64_t>(&host_RegDeleteValueW)},
+        {"RegDeleteKeyW", reinterpret_cast<uint64_t>(&host_RegDeleteKeyW)},
     };
     {
         std::lock_guard<std::mutex> lock(hostModulesMutex());

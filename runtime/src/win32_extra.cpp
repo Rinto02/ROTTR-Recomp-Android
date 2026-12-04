@@ -445,15 +445,6 @@ extern "C" uint64_t host_OpenProcessToken(uint64_t ProcessHandle, uint64_t Desir
     }
     return 1;
 }
-extern "C" uint64_t host_RegQueryValueExW(uint64_t hKey, uint64_t lpValueName,
-                                          uint64_t lpReserved, uint64_t lpType,
-                                          uint64_t lpData, uint64_t lpcbData,
-                                          uint64_t, uint64_t) {
-    (void)hKey; (void)lpValueName; (void)lpReserved; (void)lpData;
-    if (lpType) *reinterpret_cast<uint32_t*>(lpType) = 1;  // REG_SZ
-    if (lpcbData) *reinterpret_cast<uint32_t*>(lpcbData) = 0;
-    return 2;  // ERROR_FILE_NOT_FOUND
-}
 extern "C" uint64_t host_AdjustTokenPrivileges(uint64_t TokenHandle, uint64_t DisableAllPrivileges,
                                                uint64_t NewState, uint64_t BufferLength,
                                                uint64_t PreviousState, uint64_t ReturnLength,
@@ -519,29 +510,6 @@ extern "C" uint64_t host_ReportEventA(uint64_t hEventLog, uint64_t wType, uint64
     (void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID; (void)lpUserSid;
     (void)wNumStrings; (void)dwDataSize; (void)lpStrings; (void)lpRawData;
     return 1;
-}
-extern "C" uint64_t host_RegOpenKeyExW(uint64_t hKey, uint64_t lpSubKey, uint64_t ulOptions,
-                                       uint64_t samDesired, uint64_t phkResult,
-                                       uint64_t, uint64_t, uint64_t) {
-    (void)hKey; (void)lpSubKey; (void)ulOptions; (void)samDesired;
-    if (phkResult) *reinterpret_cast<uint64_t*>(phkResult) = 1;
-    return 2;  // ERROR_FILE_NOT_FOUND
-}
-extern "C" uint64_t host_RegSetValueExW(uint64_t hKey, uint64_t lpValueName, uint64_t Reserved,
-                                        uint64_t dwType, uint64_t lpData, uint64_t cbData,
-                                        uint64_t, uint64_t) {
-    (void)hKey; (void)lpValueName; (void)Reserved; (void)dwType; (void)lpData; (void)cbData;
-    return 0;
-}
-extern "C" uint64_t host_RegCreateKeyExW(uint64_t hKey, uint64_t lpSubKey, uint64_t Reserved,
-                                         uint64_t lpClass, uint64_t dwOptions, uint64_t samDesired,
-                                         uint64_t lpSecurityAttributes, uint64_t phkResult,
-                                         uint64_t lpdwDisposition, uint64_t, uint64_t) {
-    (void)hKey; (void)lpSubKey; (void)Reserved; (void)lpClass; (void)dwOptions;
-    (void)samDesired; (void)lpSecurityAttributes;
-    if (phkResult) *reinterpret_cast<uint64_t*>(phkResult) = 1;
-    if (lpdwDisposition) *reinterpret_cast<uint32_t*>(lpdwDisposition) = 1;  // REG_CREATED_NEW_KEY
-    return 0;
 }
 extern "C" uint64_t host_CryptEnumProvidersW(uint64_t dwIndex, uint64_t pdwReserved,
                                              uint64_t dwFlags, uint64_t pdwProvType,
@@ -2420,7 +2388,6 @@ void registerExtraHostModules() {
         {"GetUserNameW", reinterpret_cast<uint64_t>(&host_GetUserNameW)},
         {"GetUserNameA", reinterpret_cast<uint64_t>(&host_GetUserNameA)},
         {"OpenProcessToken", reinterpret_cast<uint64_t>(&host_OpenProcessToken)},
-        {"RegQueryValueExW", reinterpret_cast<uint64_t>(&host_RegQueryValueExW)},
         {"AdjustTokenPrivileges", reinterpret_cast<uint64_t>(&host_AdjustTokenPrivileges)},
         {"RegisterEventSourceW", reinterpret_cast<uint64_t>(&host_RegisterEventSourceW)},
         {"ReportEventW", reinterpret_cast<uint64_t>(&host_ReportEventW)},
@@ -2430,9 +2397,6 @@ void registerExtraHostModules() {
         {"LookupAccountSidW", reinterpret_cast<uint64_t>(&host_LookupAccountSidW)},
         {"RegisterEventSourceA", reinterpret_cast<uint64_t>(&host_RegisterEventSourceA)},
         {"ReportEventA", reinterpret_cast<uint64_t>(&host_ReportEventA)},
-        {"RegOpenKeyExW", reinterpret_cast<uint64_t>(&host_RegOpenKeyExW)},
-        {"RegSetValueExW", reinterpret_cast<uint64_t>(&host_RegSetValueExW)},
-        {"RegCreateKeyExW", reinterpret_cast<uint64_t>(&host_RegCreateKeyExW)},
         {"CryptEnumProvidersW", reinterpret_cast<uint64_t>(&host_CryptEnumProvidersW)},
         {"CryptSignHashW", reinterpret_cast<uint64_t>(&host_CryptSignHashW)},
         {"CryptDestroyHash", reinterpret_cast<uint64_t>(&host_CryptDestroyHash)},
