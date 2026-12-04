@@ -10935,24 +10935,21 @@ extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, ui
 extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "AreFileApisANSI"); return 0;
 }
-// ---- S22: named pipes ----
-// Named pipes are cross-process IPC and are not available on Android, so
-// CreateNamedPipe always fails. Every call below therefore reports the failure
-// Windows documents for a pipe that does not exist or an invalid handle, and
-// logs UNIMPL: it never pretends a pipe was opened.
+// Named pipes are not backed by a supported in-process or cross-process
+// transport. Return ERROR_NOT_SUPPORTED rather than implying the operation ran.
 extern "C" uint64_t host_CallNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "CallNamedPipeA");
-    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_CallNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "CallNamedPipeW");
-    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_DisconnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "DisconnectNamedPipe");
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_ChangeTimerQueueTimer(uint64_t q, uint64_t t, uint64_t due, uint64_t period, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -10976,7 +10973,7 @@ extern "C" uint64_t host_CompareStringEx(
 }
 extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "ConnectNamedPipe");
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_ConvertFiberToThread(
@@ -12432,7 +12429,9 @@ extern "C" uint64_t host_SetHandleInformation(uint64_t handle,
     return 1;
 }
 extern "C" uint64_t host_SetNamedPipeHandleState(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetNamedPipeHandleState"); return 0;
+    rottrUnimplemented("kernel32.dll", "SetNamedPipeHandleState");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
 }
 extern "C" uint64_t host_SetPriorityClass(uint64_t processHandle,
                                            uint64_t priorityClass, uint64_t,
@@ -12618,7 +12617,7 @@ extern "C" uint64_t host_TerminateThread(uint64_t threadHandle,
 }
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "TransactNamedPipe");
-    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_UnregisterWait(uint64_t w, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -12689,12 +12688,12 @@ extern "C" uint64_t host_DeleteTimerQueue(uint64_t queue, uint64_t completionEve
 }
 extern "C" uint64_t host_WaitNamedPipeA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "WaitNamedPipeA");
-    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_WaitNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "WaitNamedPipeW");
-    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
     return 0;
 }
 extern "C" uint64_t host_lstrcmpA(uint64_t string1, uint64_t string2,
