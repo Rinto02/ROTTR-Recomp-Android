@@ -175,7 +175,8 @@ Where the game stops now: `steam_api64.dll` DllMain, during startup. Log: `BOOT_
 
 ## 1. Current blocker (do first, in order)
 
-- [ ] 1.1 `runtime/src/win32_host.cpp:10594` `host_InitializeCriticalSectionEx` only logs UNIMPL and returns 0. Windows returns nonzero (TRUE) on success. The MSVC runtime inside steam_api64 calls it in DllMain, sees FALSE and fails. Implement it with the same body as `host_InitializeCriticalSection` (line 4539), honouring the flags and spin count. Return 1.
+- [x] 1.1 `runtime/src/win32_host.cpp:10594` `host_InitializeCriticalSectionEx` only logs UNIMPL and returns 0. Windows returns nonzero (TRUE) on success. The MSVC runtime inside steam_api64 calls it in DllMain, sees FALSE and fails. Implement it with the same body as `host_InitializeCriticalSection` (line 4539), honouring the flags and spin count. Return 1.
+  - Verified: `host_InitializeCriticalSectionEx` delegates to `initializeCriticalSection`, which validates flags, stores spin count and creates a recursive mutex; `win32_sync` passes supported/unsupported flag, enter/leave, and delete assertions.
 - [ ] 1.2 `host_SetCriticalSectionSpinCount` (UNIMPL): store the spin count and return the previous one.
 - [ ] 1.3 Fix every UNIMPL print: `"UNIMPL kernel32.dll!X\\n"` has a doubled backslash, so it prints a literal `\n` and glues lines together. Change `\\n` to `\n` in all 71 places.
 - [ ] 1.4 Add one shared `rottrUnimplemented(const char* dll, const char* fn)` that logs once per function and records it in the boot report (new list `unimplemented_called`). Replace every ad-hoc UNIMPL print with it. A stub that was actually called must show up in the report.
