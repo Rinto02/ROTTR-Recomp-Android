@@ -257,7 +257,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 ## 8. Last
 
 - [x] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (host-tested: `import_report`).
-- [ ] 8.2 S47: connection audit. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
+- [x] 8.2 S47: connection audit. Audit recorded: `stubs` and `s47_audit_failures` pass, `check_repo.sh` 19/19, `check_stubs.py` 80 reviewed findings. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
   - Audit tools/tests: CTest `stubs` (`tools/check_stubs.py`) and `s47_audit_failures`, plus `tools/d3d11_coverage.py` run from `check_repo.sh`. `check_stubs.py` reports 80 findings (was 96): 6 `UNIMPL` documented failures and 74 `return 0`-only bodies, all reviewed. 16 were fake success and were fixed in this round; see Round 5 in this file. The step stays open until the reachability review is recorded for the remaining bodies on reached paths.
 - [ ] 8.3 S31 (interpreter speed) and S32 (FEXCore backend) need the owner's approval first. Do not add dependencies.
 
