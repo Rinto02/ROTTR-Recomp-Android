@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -116,6 +117,102 @@ int main() {
     if (!expect(invoke("GetLastError", {0, 0, 0, 0, 0, 0, 0, 0}, result) &&
                     result == 122,
                 "short conversion buffers must set ERROR_INSUFFICIENT_BUFFER"))
+        return 1;
+
+    const uint16_t mixedCase[] = {'A', 'l', 'p', 'h', 'a', 0};
+    const uint16_t lowerCase[] = {'a', 'l', 'p', 'h', 'a', 0};
+    std::memcpy(data.data() + 0x400, mixedCase, sizeof(mixedCase));
+    std::memcpy(data.data() + 0x420, lowerCase, sizeof(lowerCase));
+    constexpr uint64_t kNullTerminated = 0xffffffffffffffffULL;
+    if (!expect(invoke("CompareStringEx",
+                       {0, 1, base + 0x400, kNullTerminated, base + 0x420,
+                        kNullTerminated, 0, 0},
+                       result) && result == 2,
+                "CompareStringEx must reuse case-insensitive wide comparison"))
+        return 1;
+
+    if (!expect(invoke("LCMapStringEx",
+                       {0, 0x200, base + 0x400, kNullTerminated,
+                        base + 0x500, 16, 0, 0},
+                       result) && result == 5,
+                "LCMapStringEx must use the wide upper-case mapping path"))
+        return 1;
+    uint16_t mappedText[6]{};
+    std::memcpy(mappedText, data.data() + 0x500, sizeof(mappedText));
+    if (!expect(mappedText[0] == 'A' && mappedText[1] == 'L' &&
+                        mappedText[4] == 'A' && mappedText[5] == 0,
+                "LCMapStringEx must write mapped UTF-16 output"))
+        return 1;
+
+    const char firstAnsi[] = "Alpha";
+    const char secondAnsi[] = "Beta";
+    std::memcpy(data.data() + 0x600, firstAnsi, sizeof(firstAnsi));
+    std::memcpy(data.data() + 0x620, secondAnsi, sizeof(secondAnsi));
+    if (!expect(invoke("lstrcmpA",
+                       {base + 0x600, base + 0x620, 0, 0, 0, 0, 0, 0},
+                       result) && static_cast<int64_t>(result) < 0,
+                "lstrcmpA must compare null-terminated ANSI strings"))
+        return 1;
+
+    const uint16_t environmentName[] = {
+            'R', 'O', 'T', 'T', 'R', '_', 'E', 'N', 'C', 'O', 'D', 'I', 'N',
+            'G', '_', 'T', 'E', 'S', 'T', 0};
+    const uint16_t environmentValue[] = {'v', 'i', 's', 'i', 'b', 'l', 'e', 0};
+    std::memcpy(data.data() + 0x640, environmentName, sizeof(environmentName));
+    std::memcpy(data.data() + 0x680, environmentValue,
+                sizeof(environmentValue));
+    if (!expect(invoke("SetEnvironmentVariableW",
+                       {base + 0x640, base + 0x680, 0, 0, 0, 0, 0, 0},
+                       result) && result == 1,
+                "seed the shared environment with a wide variable"))
+        return 1;
+    const char expansionSource[] =
+            "%ROTTR_ENCODING_TEST%|%ROTTR_MISSING_TEST%";
+    std::memcpy(data.data() + 0x900, expansionSource, sizeof(expansionSource));
+    if (!expect(invoke("ExpandEnvironmentStringsA",
+                       {base + 0x900, base + 0xa00, 64, 0, 0, 0, 0, 0},
+                       result) &&
+                        result == sizeof("visible|%ROTTR_MISSING_TEST%"),
+                "ExpandEnvironmentStringsA must expand known names and retain missing ones"))
+        return 1;
+    const char expectedExpansion[] = "visible|%ROTTR_MISSING_TEST%";
+    if (!expect(std::memcmp(data.data() + 0xa00, expectedExpansion,
+                            sizeof(expectedExpansion)) == 0,
+                "environment expansion must include a terminating NUL"))
+        return 1;
+    if (!expect(invoke("ExpandEnvironmentStringsA",
+                       {base + 0x900, base + 0xa00, 4, 0, 0, 0, 0, 0},
+                       result) &&
+                        result == sizeof(expectedExpansion),
+                "short expansion buffers must return the required size"))
+        return 1;
+    if (!expect(invoke("GetLastError", {0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 122 &&
+                        std::memcmp(data.data() + 0xa00, "vis", 3) == 0 &&
+                        data[0xa03] == 0,
+                "short expansion buffers must be terminated and report insufficient space"))
+        return 1;
+
+    unsetenv("LC_ALL");
+    unsetenv("LC_MESSAGES");
+    setenv("LANG", "en_US.UTF-8", 1);
+    if (!expect(invoke("GetUserGeoID", {16, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 244,
+                "GetUserGeoID must derive the current country from the locale"))
+        return 1;
+    if (!expect(invoke("GetGeoInfoA",
+                       {244, 4, base + 0xa00, 16, 0, 0, 0, 0}, result) &&
+                        result == 3 &&
+                        std::memcmp(data.data() + 0xa00, "US", 3) == 0,
+                "GetGeoInfoA must report the ISO country code"))
+        return 1;
+    if (!expect(invoke("GetGeoInfoA",
+                       {244, 2, base + 0xa00, 16, 0, 0, 0, 0}, result) &&
+                        result == 0 &&
+                        invoke("GetLastError",
+                               {0, 0, 0, 0, 0, 0, 0, 0}, result) &&
+                        result == 120,
+                "unsupported geographic measurements must return a real error"))
         return 1;
 
     // Boot step 1: bink2w64.dll imports EncodePointer/DecodePointer before any

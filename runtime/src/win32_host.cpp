@@ -7107,16 +7107,42 @@ extern "C" uint64_t host_GetCPInfo(uint64_t codePage, uint64_t lpCpInfo,
     host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+static bool writeActiveGuestBuffer(uint64_t address, const void* data,
+                                   size_t size) {
+    const X64GuestMemory* guest = activeGuestMemory();
+    if (guest == nullptr || guest->data == nullptr || !guest->writable ||
+        address < guest->base)
+        return false;
+    const uint64_t offset = address - guest->base;
+    if (offset > guest->size || size > guest->size - static_cast<size_t>(offset))
+        return false;
+    if (guest->allocator != nullptr)
+        return rottr_guest_write(guest->allocator, address, data, size) == 0;
+    std::memcpy(guest->data + static_cast<size_t>(offset), data, size);
+    return true;
+}
+
 // Read a null-terminated or length-limited wide string from guest memory.
 static std::wstring readGuestWideString(uint64_t address, uint64_t count) {
     std::wstring out;
     if (address == 0) return out;
-    rottr_guest_mem* mem = rottr_guest_default_mem();
-    if (mem == nullptr) return out;
+    const X64GuestMemory* guest = activeGuestMemory();
+    if (guest == nullptr || guest->data == nullptr || address < guest->base)
+        return out;
     const size_t limit = count == 0 ? 4096 : static_cast<size_t>(count);
     for (size_t i = 0; i < limit; ++i) {
         uint16_t c = 0;
-        if (rottr_guest_read(mem, address + i * 2, &c, 2) != 0 || c == 0) break;
+        const uint64_t offset = address - guest->base + i * sizeof(c);
+        if (offset > guest->size || sizeof(c) > guest->size - offset) break;
+        if (guest->allocator != nullptr) {
+            if (rottr_guest_read(guest->allocator, address + i * sizeof(c),
+                                 &c, sizeof(c)) != 0)
+                break;
+        } else {
+            std::memcpy(&c, guest->data + static_cast<size_t>(offset),
+                        sizeof(c));
+        }
+        if (c == 0) break;
         out.push_back(static_cast<wchar_t>(c));
     }
     return out;
@@ -7126,14 +7152,13 @@ static std::wstring readGuestWideString(uint64_t address, uint64_t count) {
 static uint64_t writeGuestWideString(uint64_t address, const std::wstring& text,
                                      uint64_t capacity) {
     if (address == 0) return 0;
-    rottr_guest_mem* mem = rottr_guest_default_mem();
-    if (mem == nullptr) return 0;
     size_t count = text.size();
     if (capacity != 0 && count >= capacity) count = capacity - 1;
     std::vector<uint16_t> buf(count + 1);
     for (size_t i = 0; i < count; ++i) buf[i] = static_cast<uint16_t>(text[i]);
     buf[count] = 0;
-    if (rottr_guest_write(mem, address, buf.data(), (count + 1) * sizeof(uint16_t)) != 0)
+    if (!writeActiveGuestBuffer(address, buf.data(),
+                                (count + 1) * sizeof(uint16_t)))
         return 0;
     return static_cast<uint64_t>(count);
 }
@@ -10160,8 +10185,12 @@ extern "C" uint64_t host_CloseThreadpoolWork(uint64_t w, uint64_t, uint64_t, uin
 extern "C" uint64_t host_CompareFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "CompareFileTime"); return 0;
 }
-extern "C" uint64_t host_CompareStringEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "CompareStringEx"); return 0;
+extern "C" uint64_t host_CompareStringEx(
+        uint64_t, uint64_t compareFlags, uint64_t string1, uint64_t count1,
+        uint64_t string2, uint64_t count2, uint64_t versionInfo,
+        uint64_t reserved) {
+    return host_CompareStringW(0, compareFlags, string1, count1, string2,
+                               count2, 0, versionInfo, reserved);
 }
 extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "ConnectNamedPipe");
@@ -10330,8 +10359,88 @@ extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint
 extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolDeleteTimerQueueTimer(queue, t, event);
 }
-extern "C" uint64_t host_ExpandEnvironmentStringsA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ExpandEnvironmentStringsA"); return 0;
+extern "C" uint64_t host_ExpandEnvironmentStringsA(
+        uint64_t sourceAddress, uint64_t destinationAddress,
+        uint64_t destinationCapacity, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    std::string source;
+    if (sourceAddress == 0 || !copyGuestString(sourceAddress, source)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+
+    std::string expanded;
+    for (size_t cursor = 0; cursor < source.size();) {
+        if (source[cursor] != '%') {
+            expanded.push_back(source[cursor++]);
+            continue;
+        }
+        const size_t closing = source.find('%', cursor + 1U);
+        if (closing == std::string::npos) {
+            expanded.append(source, cursor, std::string::npos);
+            break;
+        }
+        if (closing == cursor + 1U) {
+            expanded.push_back('%');
+            cursor = closing + 1U;
+            continue;
+        }
+        const std::string name = source.substr(cursor + 1U,
+                                               closing - cursor - 1U);
+        std::string value;
+        bool found = false;
+        {
+            std::lock_guard<std::mutex> lock(g_envBlockMutex);
+            for (const auto& entry : g_envBlock) {
+                if (lowerAscii(entry.first) == lowerAscii(name)) {
+                    value = entry.second;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            const char* hostValue = std::getenv(name.c_str());
+            if (hostValue != nullptr) {
+                value = hostValue;
+                found = true;
+            }
+        }
+        if (found)
+            expanded += value;
+        else
+            expanded.append(source, cursor, closing - cursor + 1U);
+        cursor = closing + 1U;
+    }
+
+    const uint64_t required = static_cast<uint64_t>(expanded.size()) + 1U;
+    if (destinationCapacity == 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    if (destinationAddress == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCapacity > std::numeric_limits<size_t>::max()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const size_t capacity = static_cast<size_t>(destinationCapacity);
+    const size_t copied = std::min(expanded.size(), capacity - 1U);
+    std::vector<char> output(copied + 1U, '\0');
+    std::copy_n(expanded.data(), copied, output.data());
+    if (!writeActiveGuestBuffer(destinationAddress, output.data(),
+                                output.size())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (destinationCapacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return required;
 }
 extern "C" uint64_t host_FileTimeToLocalFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "FileTimeToLocalFileTime"); return 0;
@@ -10382,8 +10491,119 @@ extern "C" uint64_t host_GetEnvironmentVariableW(uint64_t, uint64_t, uint64_t, u
 extern "C" uint64_t host_GetFileInformationByHandleEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetFileInformationByHandleEx"); return 0;
 }
-extern "C" uint64_t host_GetGeoInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetGeoInfoA"); return 0;
+namespace {
+
+struct GeoRegionInfo {
+    uint32_t id;
+    const char* iso2;
+    const char* iso3;
+    const char* locale;
+    const char* country;
+    const char* officialName;
+    const char* languages;
+    uint32_t lcid;
+};
+
+constexpr GeoRegionInfo kGeoRegions[] = {
+        {12, "AU", "AUS", "en-AU", "Australia", "Commonwealth of Australia",
+         "en", 0x0c09},
+        {39, "CA", "CAN", "en-CA", "Canada", "Canada", "en;fr", 0x1009},
+        {84, "FR", "FRA", "fr-FR", "France", "French Republic", "fr", 0x040c},
+        {94, "DE", "DEU", "de-DE", "Germany", "Federal Republic of Germany",
+         "de", 0x0407},
+        {122, "JP", "JPN", "ja-JP", "Japan", "Japan", "ja", 0x0411},
+        {242, "GB", "GBR", "en-GB", "United Kingdom",
+         "United Kingdom of Great Britain and Northern Ireland", "en", 0x0809},
+        {244, "US", "USA", "en-US", "United States",
+         "United States of America", "en", 0x0409},
+};
+
+const GeoRegionInfo* findGeoRegion(uint32_t id) {
+    for (const GeoRegionInfo& region : kGeoRegions) {
+        if (region.id == id) return &region;
+    }
+    return nullptr;
+}
+
+uint32_t geoIdForCountry(const std::string& countryCode) {
+    for (const GeoRegionInfo& region : kGeoRegions) {
+        if (countryCode == region.iso2) return region.id;
+    }
+    return 0xffffffffU;
+}
+
+uint32_t currentUserGeoId() {
+    const char* locale = std::getenv("LC_ALL");
+    if (locale == nullptr || *locale == '\0') locale = std::getenv("LC_MESSAGES");
+    if (locale == nullptr || *locale == '\0') locale = std::getenv("LANG");
+    if (locale == nullptr) return 0xffffffffU;
+    const char* regionStart = std::strchr(locale, '_');
+    if (regionStart == nullptr) regionStart = std::strchr(locale, '-');
+    if (regionStart == nullptr || regionStart[1] == '\0' ||
+        regionStart[2] == '\0')
+        return 0xffffffffU;
+    std::string country{regionStart[1], regionStart[2]};
+    for (char& character : country)
+        character = static_cast<char>(
+                std::toupper(static_cast<unsigned char>(character)));
+    return geoIdForCountry(country);
+}
+
+}  // namespace
+
+extern "C" uint64_t host_GetGeoInfoA(
+        uint64_t geoId, uint64_t geoType, uint64_t outputAddress,
+        uint64_t outputCapacity, uint64_t, uint64_t, uint64_t, uint64_t) {
+    const GeoRegionInfo* region =
+            findGeoRegion(static_cast<uint32_t>(geoId));
+    if (region == nullptr) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const char* value = nullptr;
+    char lcidBuffer[11] = {};
+    switch (geoType) {
+        case 0x1: value = region->country; break;      // GEO_NATION
+        case 0x4: value = region->iso2; break;         // GEO_ISO2
+        case 0x5: value = region->iso3; break;         // GEO_ISO3
+        case 0x6: value = region->locale; break;        // GEO_RFC1766
+        case 0x7:
+            std::snprintf(lcidBuffer, sizeof(lcidBuffer), "0x%08x",
+                          region->lcid);
+            value = lcidBuffer;
+            break;                                       // GEO_LCID
+        case 0x8: value = region->country; break;       // GEO_FRIENDLYNAME
+        case 0x9: value = region->officialName; break;  // GEO_OFFICIALNAME
+        case 0xb: value = region->languages; break;     // GEO_OFFICIALLANGUAGES
+        case 0x2:  // GEO_LATITUDE has no authoritative source in this runtime.
+        case 0x3:  // GEO_LONGITUDE
+        case 0xa:  // GEO_TIMEZONES
+            host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        default:
+            host_SetLastError(1004, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_FLAGS
+            return 0;
+    }
+    const uint64_t required = static_cast<uint64_t>(std::strlen(value)) + 1U;
+    if (outputCapacity == 0) {
+        host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+        return required;
+    }
+    if (outputAddress == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (outputCapacity < required) {
+        host_SetLastError(122, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!writeActiveGuestBuffer(outputAddress, value,
+                                static_cast<size_t>(required))) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return required;
 }
 namespace {
 
@@ -10521,8 +10741,16 @@ extern "C" uint64_t host_GetSystemDirectoryW(uint64_t, uint64_t, uint64_t, uint6
 extern "C" uint64_t host_GetThreadTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetThreadTimes"); return 0;
 }
-extern "C" uint64_t host_GetUserGeoID(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetUserGeoID"); return 0;
+extern "C" uint64_t host_GetUserGeoID(uint64_t geoClass, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    constexpr uint64_t kGeoClassNation = 16;
+    if (geoClass != kGeoClassNation) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0xffffffffU;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return currentUserGeoId();
 }
 extern "C" uint64_t host_GlobalAlloc(uint64_t flags, uint64_t bytes, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t,
@@ -10720,8 +10948,12 @@ extern "C" uint64_t host_K32GetModuleInformation(uint64_t, uint64_t, uint64_t, u
 extern "C" uint64_t host_K32GetProcessMemoryInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "K32GetProcessMemoryInfo"); return 0;
 }
-extern "C" uint64_t host_LCMapStringEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "LCMapStringEx"); return 0;
+extern "C" uint64_t host_LCMapStringEx(
+        uint64_t, uint64_t mapFlags, uint64_t source, uint64_t sourceCount,
+        uint64_t destination, uint64_t destinationCount, uint64_t versionInfo,
+        uint64_t reserved) {
+    return host_LCMapStringW(0, mapFlags, source, sourceCount, destination,
+                             destinationCount, versionInfo, reserved);
 }
 extern "C" uint64_t host_OpenEventA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "OpenEventA"); return 0;
@@ -10945,8 +11177,21 @@ extern "C" uint64_t host_WaitNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, 
     host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);  // ERROR_FILE_NOT_FOUND
     return 0;
 }
-extern "C" uint64_t host_lstrcmpA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "lstrcmpA"); return 0;
+extern "C" uint64_t host_lstrcmpA(uint64_t string1, uint64_t string2,
+                                  uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t) {
+    std::string first;
+    std::string second;
+    if (string1 == 0 || string2 == 0 ||
+        !copyGuestString(string1, first) ||
+        !copyGuestString(string2, second)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const int comparison = std::strcmp(first.c_str(), second.c_str());
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return comparison < 0 ? static_cast<uint64_t>(-1)
+                          : comparison > 0 ? 1U : 0U;
 }
 
 extern "C" uint64_t host_CopyFileExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
