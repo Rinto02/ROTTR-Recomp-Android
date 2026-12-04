@@ -2229,9 +2229,18 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
     }
     return image->base();
 }
-extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t,
-                                        uint64_t, uint64_t, uint64_t,
+extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
+                                        uint64_t flags, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
+    if (fileHandle != 0) {
+        g_lastError = 87;
+        return 0;
+    }
+    if (flags != 0) {
+        rottrUnimplemented("kernel32.dll", "LoadLibraryExW(flags)");
+        g_lastError = 50;
+        return 0;
+    }
     return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
 }
 extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,

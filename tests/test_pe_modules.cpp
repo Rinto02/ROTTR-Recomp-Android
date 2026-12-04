@@ -435,6 +435,8 @@ int main() {
             "kernel32.dll", "LoadLibraryA", 0, false);
     const uint64_t loadLibraryW = rottr::resolveHostExport(
             "kernel32.dll", "LoadLibraryW", 0, false);
+    const uint64_t loadLibraryExW = rottr::resolveHostExport(
+            "kernel32.dll", "LoadLibraryExW", 0, false);
     const uint64_t getModuleHandleA = rottr::resolveHostExport(
             "kernel32.dll", "GetModuleHandleA", 0, false);
     const uint64_t getModuleHandleW = rottr::resolveHostExport(
@@ -444,6 +446,7 @@ int main() {
     const uint64_t getLastError = rottr::resolveHostExport(
             "kernel32.dll", "GetLastError", 0, false);
     if (!expect(loadLibraryA != 0 && loadLibraryW != 0 &&
+                        loadLibraryExW != 0 &&
                         getModuleHandleA != 0 && getModuleHandleW != 0 &&
                         getProcAddress != 0 && getLastError != 0,
                 "dynamic module APIs must be registered"))
@@ -601,6 +604,63 @@ int main() {
         return 1;
 
     apiCpu.gpr[1] = wideName;
+    apiCpu.gpr[2] = 0;
+    apiCpu.gpr[8] = 0x2;  // LOAD_LIBRARY_AS_DATAFILE
+    uint64_t rejectedDataFile = 1;
+    if (!expect(rottr::callHostProc(loadLibraryExW, apiCpu, guest,
+                                    rejectedDataFile) &&
+                        rejectedDataFile == 0,
+                "unsupported datafile loading must fail without mapping code"))
+        return 1;
+    uint64_t lastError = 0;
+    if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 50,
+                "datafile loading must report ERROR_NOT_SUPPORTED"))
+        return 1;
+    apiCpu.gpr[8] = 0x1;  // DONT_RESOLVE_DLL_REFERENCES
+    uint64_t rejectedUnresolved = 1;
+    if (!expect(rottr::callHostProc(loadLibraryExW, apiCpu, guest,
+                                    rejectedUnresolved) &&
+                        rejectedUnresolved == 0,
+                "unresolved loading must not initialize a DLL as a normal load"))
+        return 1;
+    if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 50 &&
+                        registry.findModule("dynamic.dll") == nullptr,
+                "unsupported load flags must leave the module unloaded"))
+        return 1;
+    apiCpu.gpr[8] = 0;
+    apiCpu.gpr[2] = 1;
+    uint64_t rejectedFileHandle = 1;
+    if (!expect(rottr::callHostProc(loadLibraryExW, apiCpu, guest,
+                                    rejectedFileHandle) &&
+                        rejectedFileHandle == 0,
+                "LoadLibraryExW must reject its reserved file handle"))
+        return 1;
+    if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 87,
+                "non-null LoadLibraryExW file handle must report invalid parameter"))
+        return 1;
+    const uint16_t missingModuleName[] = {
+            'm', 'i', 's', 's', 'i', 'n', 'g', '.', 'd', 'l', 'l', 0};
+    const uint64_t missingName = guestBase + 0xff240U;
+    if (!expect(rottr_guest_write(memory, missingName, missingModuleName,
+                                  sizeof(missingModuleName)) == 0,
+                "write missing dynamic DLL name"))
+        return 1;
+    apiCpu.gpr[1] = missingName;
+    apiCpu.gpr[2] = 0;
+    uint64_t missingLoadedBase = 1;
+    if (!expect(rottr::callHostProc(loadLibraryExW, apiCpu, guest,
+                                    missingLoadedBase) &&
+                        missingLoadedBase == 0,
+                "LoadLibraryExW must fail when the module is missing") ||
+        !expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                        lastError == 126,
+                "missing LoadLibraryExW module must report ERROR_MOD_NOT_FOUND"))
+        return 1;
+
+    apiCpu.gpr[1] = wideName;
     uint64_t wideLoadedBase = 0;
     if (!expect(rottr::callHostProc(loadLibraryW, apiCpu, guest,
                                     wideLoadedBase),
@@ -635,7 +695,6 @@ int main() {
                         rejectedModuleBase == 0,
                 "LoadLibraryA must fail when a dynamically loaded DllMain rejects attach"))
         return 1;
-    uint64_t lastError = 0;
     if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
                         lastError == 1114,
                 "failed dynamic DLL initialization must report ERROR_DLL_INIT_FAILED"))
