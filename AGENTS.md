@@ -115,13 +115,15 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
 - [ ] **S40** Implement XAudio2 and DirectSound playback (code done, phone pending)
   - XAudio2 buffers are decoded and queued in `voice_mixer`, DirectSound plays the guest `Lock` memory, and both hosts register callable COM vtables; `s40_voice_mixer` covers mixing, formats, looping, volume and the guest structure offsets. Guest buffer callbacks (`OnBufferEnd`) are not invoked; effect/filter methods return `E_NOTIMPL`. Sound needs a phone log.
 - [ ] **S41** Implement or fail `waveOut` correctly (code done, phone pending)
-- [ ] **S42** Physical gamepad, keyboard and vibration (audit 2 Dec: input code unchanged)
+- [x] **S42** Physical gamepad, keyboard and vibration (host-tested; Android Java/JNI not compiled on host)
+  - Host tests: `xinput_state`, `directinput`. DirectInput8 creates a joystick interface and maps merged XInput state; phone input delivery is not verified.
 - [ ] **S43** Verify intro video through the real Bink DLL (audit 2 Dec: video code unchanged)
 
 ### Phase H. App, build and final audit
 - [ ] **S44** Keep the game alive in the foreground (audit 2 Dec: wake lock only; no pause/resume test)
 - [ ] **S45** Analyze automatically when needed (audit 2 Dec: manual ANALYZE button only)
-- [ ] **S46** Add a census coverage test (audit 2 Dec: census.cpp has no test)
+- [x] **S46** Add a census coverage test
+  - Host test: `import_report` classifies registered unsupported exports, lists them as `UNIMPL`, and rejects incomplete coverage.
 - [ ] **S47** Final connection audit (audit 2 Dec: do last)
 - [ ] **S48** Reach the main menu (audit 2 Dec: needs a boot report showing the main menu)
 

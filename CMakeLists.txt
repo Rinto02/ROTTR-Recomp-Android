@@ -185,6 +185,7 @@ add_library(rottr_core STATIC
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_window.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_com.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_net.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/runtime/src/input/directinput_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/http_bridge.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/win32_system.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/import_report.cpp
@@ -735,6 +736,13 @@ target_link_libraries(test_xinput_state PRIVATE rottr_core)
 target_include_directories(test_xinput_state PRIVATE runtime/include runtime/src)
 target_compile_options(test_xinput_state PRIVATE -Wall -Wextra -Werror)
 add_test(NAME xinput_state COMMAND test_xinput_state)
+
+add_executable(test_directinput tests/test_directinput.cpp
+    runtime/src/input/xinput_host.cpp)
+target_link_libraries(test_directinput PRIVATE rottr_core)
+target_include_directories(test_directinput PRIVATE runtime/include runtime/src)
+target_compile_options(test_directinput PRIVATE -Wall -Wextra -Werror)
+add_test(NAME directinput COMMAND test_directinput)
 
 add_executable(test_guest_pause tests/test_guest_pause.cpp)
 target_link_libraries(test_guest_pause PRIVATE rottr_core)

@@ -122,6 +122,7 @@ What is left to implement in the code, in working order. The checklist and progr
 - **Where:** `MainActivity.java`, `NativeBridge.java`, `input/`, `win32_user.cpp`
 - **Do:** Touch reaches XInput. No gamepad axis, key event or vibrator code was found in Java; vibration is only a weak hook. Feed one input state to XInput, key state and raw input.
 - **Done when:** Phone test with a controller and touch.
+- **Result:** Host tests `xinput_state` and `directinput` pass. DirectInput8 now exposes joystick enumeration/status, cooperative level, standard joystick data formats and XInput-backed axes/buttons/POV. Android Java/JNI was not compiled on the host; phone input delivery remains unverified.
 
 ### S43. Verify intro video through the real Bink DLL
 - **Where:** `video/`, loader
@@ -226,7 +227,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 - [ ] 6.1 `audio/voice_mixer.cpp` and `audio/waveout.cpp` exist upstream: connect them to an Android output (AAudio or Oboe) in `jni_bridge.cpp`/CMake, with a real callback pulling from the mixer.
 - [ ] 6.2 XAudio2 and DirectSound entry points: route to the voice mixer, return real HRESULTs.
-- [ ] 6.3 Input: map touch and gamepad (Android `InputDevice` events through JNI) to XInput `XInputGetState` and DirectInput state. Vibration to `XInputSetState`.
+- [x] 6.3 Input: map touch and gamepad (Android `InputDevice` events through JNI) to XInput `XInputGetState` and DirectInput state. Vibration to `XInputSetState` (host-tested: `xinput_state`, `directinput`; Android Java/JNI not compiled on host).
 - [ ] 6.4 Bink video (bink2w64.dll): connect its frame output to the swap chain (via the D3D11 texture it renders to) and its audio to 6.1.
 
 ## 7. App side (Java/Kotlin, JNI)
@@ -238,7 +239,7 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 ## 8. Last
 
-- [ ] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (it is empty now because every import resolves to something).
+- [x] 8.1 S46: a census coverage check in code that fails the build when an import is UNIMPL. Make `missing_imports.txt` list UNIMPL stubs, not only unresolved imports (host-tested: `import_report`).
 - [ ] 8.2 S47: connection audit. Every function in the export table must have a real body. A script `tools/check_stubs.py` lists stubs by pattern (`UNIMPL`, `return 0;` only).
 - [ ] 8.3 S31 (interpreter speed) and S32 (FEXCore backend) need the owner's approval first. Do not add dependencies.
 

@@ -31,6 +31,9 @@ namespace rottr {
 
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_DirectInput8Create(
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t);
 
 namespace {
 uint64_t fail(uint32_t code) {
@@ -746,10 +749,6 @@ extern "C" uint64_t host_X3DAudioCalculate(uint64_t, uint64_t, uint64_t, uint64_
 extern "C" uint64_t host_IXACTEngineCreateImpl(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t) {
-    return fail(87);
-}
-extern "C" uint64_t host_DirectInput8Create(uint64_t, uint64_t, uint64_t, uint64_t,
-                                            uint64_t, uint64_t, uint64_t, uint64_t) {
     return fail(87);
 }
 extern "C" uint64_t host_DWIN7Start(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
