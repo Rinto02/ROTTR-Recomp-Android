@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <unistd.h>
 
 namespace {
 
@@ -65,8 +66,35 @@ int main() {
 
     rottr::BootReportSession session(directory);
     if (!expect(session.ready(), session.error().c_str())) return 1;
+    std::FILE* unimplementedLog = std::tmpfile();
+    const int savedStderr = dup(STDERR_FILENO);
+    if (!expect(unimplementedLog != nullptr && savedStderr >= 0,
+                "capture the unimplemented API log"))
+        return 1;
+    if (!expect(dup2(fileno(unimplementedLog), STDERR_FILENO) >= 0,
+                "redirect the unimplemented API log"))
+        return 1;
     rottr::rottrUnimplemented("test.dll", "missing_api");
     rottr::rottrUnimplemented("test.dll", "missing_api");
+    rottr::rottrUnimplemented("other.dll", "other_api");
+    std::fflush(stderr);
+    if (!expect(dup2(savedStderr, STDERR_FILENO) >= 0,
+                "restore stderr after unimplemented API calls"))
+        return 1;
+    close(savedStderr);
+    std::rewind(unimplementedLog);
+    std::string unimplementedText;
+    char logLine[128];
+    while (std::fgets(logLine, sizeof(logLine), unimplementedLog) != nullptr)
+        unimplementedText += logLine;
+    std::fclose(unimplementedLog);
+    if (!expect(unimplementedText ==
+                        "UNIMPL test.dll!missing_api\n"
+                        "UNIMPL other.dll!other_api\n",
+                "UNIMPL calls must be logged once each on separate lines")) {
+        std::fprintf(stderr, "  log=\"%s\"\n", unimplementedText.c_str());
+        return 1;
+    }
     rottr::BootReportData report;
     report.stopReason = "test";
     if (!expect(session.finish(report), "write the boot report")) return 1;
@@ -100,7 +128,8 @@ int main() {
                 "the probe log must keep the load and creation lines"))
         return 1;
     if (!expect(contains(text,
-                         "\"unimplemented_called\": [\"test.dll!missing_api\"]"),
+                         "\"unimplemented_called\": [\"test.dll!missing_api\","
+                         "\"other.dll!other_api\"]"),
                 "the report must record each called UNIMPL function only once")) {
         std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
         return 1;
