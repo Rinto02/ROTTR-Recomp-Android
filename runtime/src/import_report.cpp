@@ -234,6 +234,17 @@ bool isHostExportImplemented(const std::string& module, const std::string& name,
     return false;
 }
 
+bool isHostExportUnimplemented(const std::string& module, const std::string& name,
+                               uint16_t ordinal, bool byOrdinal) {
+    (void)ordinal;
+    if (byOrdinal) return false;
+    static const std::set<std::string> unimplemented = {
+        "dinput8.dll!directinput8create",
+    };
+    return unimplemented.find(lower(module) + "!" + lower(name)) !=
+           unimplemented.end();
+}
+
 ImportReport buildImportReport(const uint8_t* file, size_t fileSize) {
     ImportReport report;
     if (file == nullptr || fileSize < 0x40) {
@@ -357,7 +368,12 @@ ImportReport buildImportReport(const uint8_t* file, size_t fileSize) {
             const bool implemented =
                 isHostExportImplemented(module, function.name, function.ordinal,
                                         function.byOrdinal);
-            if (!implemented) {
+            if (implemented &&
+                isHostExportUnimplemented(module, function.name, function.ordinal,
+                                          function.byOrdinal)) {
+                item.status = ImportStatus::Unimplemented;
+                report.unimplemented += 1;
+            } else if (!implemented) {
                 item.status = ImportStatus::Missing;
                 report.missing += 1;
             } else if (!function.byOrdinal && isTested(module, function.name)) {
@@ -379,8 +395,9 @@ std::string formatImportReport(const ImportReport& report) {
                        std::to_string(report.entries.size()) + " imports (" +
                        std::to_string(report.tested) + " tested, " +
                        std::to_string(report.implemented) + " implemented, " +
+                       std::to_string(report.unimplemented) + " unimplemented, " +
                        std::to_string(report.missing) + " missing)\n";
-    text += "Missing imports are mapped to UD2 traps; they never return fake success.\n";
+    text += "Missing imports are mapped to UD2 traps; unsupported exports fail explicitly.\n";
     std::set<std::string> modules;
     for (const ImportEntry& entry : report.entries) modules.insert(entry.function.module);
     for (const std::string& module : modules) {
@@ -389,16 +406,23 @@ std::string formatImportReport(const ImportReport& report) {
         for (const ImportEntry& entry : report.entries) {
             if (entry.function.module != module) continue;
             total += 1;
-            if (entry.status == ImportStatus::Missing) missing += 1;
+            if (entry.status == ImportStatus::Missing ||
+                entry.status == ImportStatus::Unimplemented)
+                missing += 1;
         }
         text += "  " + module + ": " + std::to_string(total - missing) + "/" +
                 std::to_string(total) + " provided\n";
     }
-    if (report.missing != 0) {
+    if (report.missing != 0 || report.unimplemented != 0) {
         text += "Missing:\n";
         for (const ImportEntry& entry : report.entries) {
-            if (entry.status != ImportStatus::Missing) continue;
-            text += "  " + entry.function.module + "!";
+            if (entry.status != ImportStatus::Missing &&
+                entry.status != ImportStatus::Unimplemented)
+                continue;
+            text += entry.status == ImportStatus::Unimplemented
+                    ? "  UNIMPL "
+                    : "  ";
+            text += entry.function.module + "!";
             if (entry.function.byOrdinal) {
                 text += "#" + std::to_string(entry.function.ordinal);
             } else {

@@ -46,7 +46,17 @@ std::vector<uint8_t> importFixture() {
     text(builder.file, 0x1422, "DefinitelyMissing");
     put<uint16_t>(builder.file, 0x1450, 0);
     text(builder.file, 0x1452, "SleepConditionVariableCS");
-    builder.directory(1, 0x2000, 20);
+    // Second descriptor: DirectInput8Create is registered but explicitly
+    // returns failure until a real DirectInput host implementation exists.
+    put<uint32_t>(builder.file, 0x1014, 0x2500U);
+    put<uint32_t>(builder.file, 0x1020, 0x2260U);
+    put<uint32_t>(builder.file, 0x1024, 0x2510U);
+    text(builder.file, 0x1260, "dinput8.dll");
+    put<uint64_t>(builder.file, 0x1500, 0x2480U);
+    put<uint64_t>(builder.file, 0x1508, 0);
+    put<uint16_t>(builder.file, 0x1480, 0);
+    text(builder.file, 0x1482, "DirectInput8Create");
+    builder.directory(1, 0x2000, 40);
     return builder.build();
 }
 
@@ -57,7 +67,7 @@ int main() {
     const std::vector<uint8_t> file = importFixture();
     const rottr::ImportReport report = rottr::buildImportReport(file.data(), file.size());
     if (!expect(report.ok(), "report must parse the import table")) return 1;
-    if (!expect(report.entries.size() == 5, "report must contain all five imports"))
+    if (!expect(report.entries.size() == 6, "report must contain all six imports"))
         return 1;
 
     const rottr::ImportEntry& sleep = report.entries[0];
@@ -86,16 +96,31 @@ int main() {
                     ordinal.status == rottr::ImportStatus::Missing,
                 "unknown ordinal import must be classified missing"))
         return 1;
+    const rottr::ImportEntry& unimplemented = report.entries[5];
+    if (!expect(unimplemented.function.module == "dinput8.dll" &&
+                    unimplemented.function.name == "DirectInput8Create" &&
+                    unimplemented.status == rottr::ImportStatus::Unimplemented,
+                "registered unsupported export must be classified unimplemented"))
+        return 1;
     if (!expect(report.tested == 3 && report.implemented == 0 &&
-                    report.missing == 2,
+                    report.unimplemented == 1 && report.missing == 2 &&
+                    !report.coverageComplete(),
                 "report counts must match the classified imports"))
         return 1;
 
     const std::string text = rottr::formatImportReport(report);
     if (!expect(text.find("2 missing") != std::string::npos &&
                     text.find("KERNEL32.dll!DefinitelyMissing") != std::string::npos &&
-                    text.find("KERNEL32.dll!#23") != std::string::npos,
-                "formatted report must list the missing imports"))
+                    text.find("KERNEL32.dll!#23") != std::string::npos &&
+                    text.find("UNIMPL dinput8.dll!DirectInput8Create") != std::string::npos,
+                "formatted report must list both missing and unimplemented imports"))
+        return 1;
+    rottr::ImportReport unsupportedOnly;
+    unsupportedOnly.entries.push_back(unimplemented);
+    unsupportedOnly.unimplemented = 1;
+    if (!expect(rottr::formatImportReport(unsupportedOnly).find(
+                    "UNIMPL dinput8.dll!DirectInput8Create") != std::string::npos,
+                "formatted report must list unimplemented imports without missing imports"))
         return 1;
 
     // Unknown calls resolve to no host address; the PE loader turns that into
@@ -110,6 +135,10 @@ int main() {
     if (!expect(rottr::resolveHostExport("kernel32.dll", "DefinitelyMissing", 0,
                                          false) == 0,
                 "unknown export must resolve to no address"))
+        return 1;
+    if (!expect(rottr::isHostExportUnimplemented("DINPUT8.DLL",
+                                                  "DirectInput8Create", 0, false),
+                "unimplemented export classification is case insensitive"))
         return 1;
 
     // Truncated input is rejected, not silently reported as zero imports.

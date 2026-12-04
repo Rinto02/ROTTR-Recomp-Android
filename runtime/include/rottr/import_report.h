@@ -17,7 +17,9 @@ struct ImportedFunction {
     bool byOrdinal = false;
 };
 
-enum class ImportStatus : uint8_t { Tested, Implemented, Missing };
+enum class ImportStatus : uint8_t {
+    Tested, Implemented, Unimplemented, Missing
+};
 
 struct ImportEntry {
     ImportedFunction function;
@@ -29,8 +31,12 @@ struct ImportReport {
     std::vector<ImportEntry> entries;
     size_t tested = 0;
     size_t implemented = 0;
+    size_t unimplemented = 0;
     size_t missing = 0;
     bool ok() const { return error.empty(); }
+    bool coverageComplete() const {
+        return ok() && unimplemented == 0 && missing == 0;
+    }
 };
 
 // Parses the import directory of a PE32/PE32+ file and classifies every
@@ -44,5 +50,8 @@ std::string formatImportReport(const ImportReport& report);
 // (the loader then creates a trap; it never returns a fake success address).
 bool isHostExportImplemented(const std::string& module, const std::string& name,
                              uint16_t ordinal, bool byOrdinal);
+// True for registered exports whose body is an explicit unsupported failure.
+bool isHostExportUnimplemented(const std::string& module, const std::string& name,
+                               uint16_t ordinal, bool byOrdinal);
 
 }  // namespace rottr

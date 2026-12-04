@@ -24,5 +24,5 @@ int main(int argc, char** argv) {
     const rottr::ImportReport report = rottr::buildImportReport(data.data(), data.size());
     const std::string text = rottr::formatImportReport(report);
     std::fputs(text.c_str(), stdout);
-    return report.ok() ? 0 : 1;
+    return report.coverageComplete() ? 0 : 1;
 }

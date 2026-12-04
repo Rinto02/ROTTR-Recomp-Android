@@ -33,6 +33,7 @@
 #include "rottr/boot_report.h"
 #include "rottr/kuser_shared.h"
 #include "rottr/census.h"
+#include "rottr/import_report.h"
 #include "rottr/pe_loader.h"
 #include "rottr/x64_runtime.h"
 #include "rottr/x64_decode.h"
@@ -1491,6 +1492,7 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                 state->modules->initializationOrder();
         size_t importCount = 0;
         size_t unresolvedCount = 0;
+        size_t unimplementedCount = 0;
         report += "Guest images mapped: " +
                   std::to_string(images.size()) + "\n";
         report += "ROTTR.exe imports: " +
@@ -1500,10 +1502,17 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
         for (const rottr::PeImage* image : images) {
             importCount += image->imports().size();
             unresolvedCount += image->missingImports().size();
+            for (const rottr::PeImportRequest& import : image->imports()) {
+                if (rottr::isHostExportUnimplemented(
+                            import.module, import.function, import.ordinal,
+                            import.byOrdinal))
+                    ++unimplementedCount;
+            }
         }
         report += "Imports across mapped images: " +
                   std::to_string(importCount) + "; unresolved: " +
-                  std::to_string(unresolvedCount) + "\n";
+                  std::to_string(unresolvedCount) + "; unimplemented: " +
+                  std::to_string(unimplementedCount) + "\n";
         // Keep the complete unresolved-import list next to the report, so the
         // whole gap is visible instead of only the import that trapped.
         if (!logDirectory.empty()) {
@@ -1513,6 +1522,19 @@ Java_com_rottr_recomp_NativeBridge_nativeLoadGameImage(
                     for (const rottr::PeMissingImport& missing :
                          image->missingImports())
                         std::fprintf(dump, "%s\n", missing.description.c_str());
+                    for (const rottr::PeImportRequest& import : image->imports()) {
+                        if (!rottr::isHostExportUnimplemented(
+                                    import.module, import.function, import.ordinal,
+                                    import.byOrdinal))
+                            continue;
+                        if (import.byOrdinal) {
+                            std::fprintf(dump, "UNIMPL %s!#%u\n",
+                                         import.module.c_str(), import.ordinal);
+                        } else {
+                            std::fprintf(dump, "UNIMPL %s!%s\n",
+                                         import.module.c_str(), import.function.c_str());
+                        }
+                    }
                 }
                 std::fclose(dump);
                 LOGI("Missing-import list saved: %s", dumpPath.c_str());
