@@ -28,6 +28,7 @@
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
@@ -208,8 +209,12 @@ struct HandleEntry {
     uint64_t type;
     int32_t refCount = 1;
     bool signaled = false;
+    bool inheritable = false;
+    bool protectFromClose = false;
     bool readable = true;
     bool writable = false;
+    uint32_t threadId = 0;
+    uint32_t processId = 0;
     FILE* file = nullptr;     // for file handles
     int safFd = -1;           // for SAF-backed file handles
     uint64_t safSize = 0;     // size for SAF-backed handles
@@ -886,6 +891,7 @@ struct EventEntry {
 };
 std::map<uint64_t, std::shared_ptr<EventEntry>> g_events;
 std::mutex g_eventsMutex;
+std::map<std::string, std::weak_ptr<EventEntry>> g_namedEvents;
 // ---- Waitable timers ----
 struct TimerEntry {
     bool manualReset = false;
@@ -1013,6 +1019,7 @@ std::condition_variable g_threadIdPublished;
 constexpr uint32_t kStillActiveExitCode = 259;
 std::map<uint64_t, uint32_t> g_threadExitCodes;  // guarded by g_threadsMutex
 thread_local uint64_t g_currentThreadHandle = 0;
+thread_local uint32_t g_threadErrorMode = 0;
 // Thread handles whose pthread was already joined by a multi-wait probe; they
 // stay signaled until the guest closes the handle.
 std::set<uint64_t> g_joinedThreads;
@@ -3463,6 +3470,10 @@ extern "C" uint64_t host_CloseHandle(uint64_t handle, uint64_t, uint64_t,
             }
             return 0; // FALSE: invalid handle
         }
+        if (it->second.protectFromClose) {
+            host_SetLastError(5, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
         type = it->second.type;
         if (it->second.file) std::fclose(it->second.file);
         g_handles.erase(it);
@@ -4108,6 +4119,7 @@ extern "C" uint64_t host_ReadConsoleA(uint64_t, uint64_t, uint64_t, uint64_t,
 }
 extern "C" uint64_t host_ReadConsoleW(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
+    rottrUnimplemented("kernel32.dll", "ReadConsoleW");
     host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -5028,32 +5040,84 @@ extern "C" uint64_t host_SleepConditionVariableSRW(
         host_AcquireSRWLockExclusive(lockPtr, 0, 0, 0, 0, 0, 0, 0);
     return woke ? 1 : 0;
 }
+namespace {
+uint64_t createEventHandle(uint64_t manualReset, uint64_t initialState,
+                           const std::string& key);
+uint64_t openEventHandle(const std::string& key);
+}
 extern "C" uint64_t host_CreateEventA(uint64_t sa, uint64_t manualReset,
                                       uint64_t initialState, uint64_t name,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t) {
-    (void)sa; (void)name;
+    (void)sa;
+    return createEventHandle(manualReset, initialState,
+                             objectNameKey(readNarrowObjectName(name)));
+}
+namespace {
+uint64_t createEventHandle(uint64_t manualReset, uint64_t initialState,
+                           const std::string& key) {
+    if (!key.empty()) {
+        std::lock_guard<std::mutex> lock(g_eventsMutex);
+        auto it = g_namedEvents.find(key);
+        if (it != g_namedEvents.end()) {
+            if (std::shared_ptr<EventEntry> existing = it->second.lock()) {
+                const uint64_t handle = allocHandle(2);
+                g_events.emplace(handle, existing);
+                host_SetLastError(183, 0, 0, 0, 0, 0, 0, 0);
+                return handle;
+            }
+            g_namedEvents.erase(it);
+        }
+    }
     auto event = std::make_shared<EventEntry>();
     event->manualReset = manualReset != 0;
     event->signaled = initialState != 0;
-    if (pthread_mutex_init(&event->mutex, nullptr) != 0) return 0;
+    if (pthread_mutex_init(&event->mutex, nullptr) != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     event->mutexInitialized = true;
-    if (pthread_cond_init(&event->cond, nullptr) != 0) return 0;
+    if (pthread_cond_init(&event->cond, nullptr) != 0) {
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     event->condInitialized = true;
     const uint64_t h = allocHandle(2);
     std::lock_guard<std::mutex> lock(g_eventsMutex);
-    g_events.emplace(h, std::move(event));
+    g_events.emplace(h, event);
+    if (!key.empty()) g_namedEvents[key] = event;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return h;
+}
 }
 extern "C" uint64_t host_CreateEventW(uint64_t sa, uint64_t manualReset,
                                       uint64_t initialState, uint64_t name,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t) {
-    if (name != 0) {
-        host_SetLastError(120, 0, 0, 0, 0, 0, 0, 0);
+    (void)sa;
+    return createEventHandle(manualReset, initialState,
+                             objectNameKey(readWideObjectName(name)));
+}
+namespace {
+uint64_t openEventHandle(const std::string& key) {
+    if (key.empty()) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    return host_CreateEventA(sa, manualReset, initialState, 0, 0, 0, 0, 0);
+    std::lock_guard<std::mutex> lock(g_eventsMutex);
+    auto it = g_namedEvents.find(key);
+    if (it != g_namedEvents.end()) {
+        if (std::shared_ptr<EventEntry> existing = it->second.lock()) {
+            const uint64_t handle = allocHandle(2);
+            g_events.emplace(handle, existing);
+            host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+            return handle;
+        }
+        g_namedEvents.erase(it);
+    }
+    host_SetLastError(2, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
 }
 extern "C" uint64_t host_CreateEventExW(uint64_t sa, uint64_t name,
                                         uint64_t flags, uint64_t,
@@ -8952,23 +9016,30 @@ extern "C" uint64_t host_OpenThread(uint64_t access, uint64_t inherit, uint64_t 
                                    uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t) {
     (void)access;
-    (void)inherit;
+    const uint32_t requestedId = static_cast<uint32_t>(threadId);
     bool found = false;
     {
         std::lock_guard<std::mutex> lock(g_threadIdMutex);
         for (const auto& entry : g_threadIds) {
-            if (entry.second == static_cast<uint32_t>(threadId)) {
+            if (entry.second == requestedId) {
                 found = true;
                 break;
             }
         }
-        if (!found && threadId == guestThreadId()) found = true;
+        if (!found && requestedId == guestThreadId()) found = true;
     }
     if (!found) return crtFail(kCrtErrorInvalidParameter);
     const uint64_t handle = allocHandle(5);  // thread handle
     {
         std::lock_guard<std::mutex> lock(g_threadsMutex);
         g_openThreadHandles.insert(handle);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return crtFail(kCrtErrorInvalidHandle);
+        it->second.threadId = requestedId;
+        it->second.inheritable = inherit != 0;
     }
     host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
     return handle;
@@ -10981,7 +11052,9 @@ extern "C" uint64_t host_OpenWaitableTimerW(uint64_t desiredAccess, uint64_t inh
     return openWaitableTimer(objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "DebugBreak"); return 0;
+    rottrUnimplemented("kernel32.dll", "DebugBreak");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);  // ERROR_NOT_SUPPORTED
+    return 0;
 }
 extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolDeleteTimerQueueTimer(queue, t, event);
@@ -11056,7 +11129,9 @@ extern "C" uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t, u
     rottrUnimplemented("kernel32.dll", "FlushConsoleInputBuffer"); return 0;
 }
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "FlushProcessWriteBuffers"); return 0;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_FreeConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "FreeConsole"); return 0;
@@ -11064,8 +11139,47 @@ extern "C" uint64_t host_FreeConsole(uint64_t, uint64_t, uint64_t, uint64_t, uin
 extern "C" uint64_t host_FreeLibraryWhenCallbackReturns(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "FreeLibraryWhenCallbackReturns"); return 0;
 }
-extern "C" uint64_t host_GetComputerNameW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetComputerNameW"); return 0;
+extern "C" uint64_t host_GetComputerNameW(uint64_t buffer,
+                                           uint64_t sizeAddress, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    uint8_t* sizeBytes = nullptr;
+    if (buffer == 0 || sizeAddress == 0 ||
+        !callbackMemoryRange(sizeAddress, sizeof(uint32_t), true, sizeBytes)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint32_t capacity = 0;
+    std::memcpy(&capacity, sizeBytes, sizeof(capacity));
+    char hostName[256] = {};
+    if (::gethostname(hostName, sizeof(hostName) - 1) != 0) {
+        host_SetLastError(win32FileError(errno), 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const std::vector<uint16_t> wideName = pathToUtf16(hostName);
+    if (wideName.empty() && hostName[0] != '\0') {
+        host_SetLastError(1113, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint32_t required = static_cast<uint32_t>(wideName.size());
+    if (capacity <= required) {
+        std::memcpy(sizeBytes, &required, sizeof(required));
+        host_SetLastError(111, 0, 0, 0, 0, 0, 0, 0);  // ERROR_BUFFER_OVERFLOW
+        return 0;
+    }
+    std::vector<uint16_t> output = wideName;
+    output.push_back(0);
+    uint8_t* destination = nullptr;
+    if (!callbackMemoryRange(buffer, output.size() * sizeof(uint16_t), true,
+                             destination)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::memcpy(destination, output.data(),
+                output.size() * sizeof(uint16_t));
+    std::memcpy(sizeBytes, &required, sizeof(required));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_GetConsoleWindow(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetConsoleWindow"); return 0;
@@ -11382,11 +11496,193 @@ extern "C" uint64_t host_GetNumaHighestNodeNumber(uint64_t highestNodePtr,
 extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetPhysicallyInstalledSystemMemory"); return 0;
 }
-extern "C" uint64_t host_GetProcessTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetProcessTimes"); return 0;
+namespace {
+struct LinuxProcTimes {
+    uint64_t userTicks = 0;
+    uint64_t systemTicks = 0;
+    uint64_t startTicks = 0;
+};
+
+bool readLinuxProcTimes(const std::string& path, LinuxProcTimes& result) {
+    FILE* file = std::fopen(path.c_str(), "r");
+    if (file == nullptr) return false;
+    char line[8192] = {};
+    const bool read = std::fgets(line, sizeof(line), file) != nullptr;
+    std::fclose(file);
+    if (!read) return false;
+    const char* closeParen = std::strrchr(line, ')');
+    if (closeParen == nullptr || closeParen[1] != ' ') return false;
+    std::istringstream fields(closeParen + 2);
+    std::string field;
+    std::array<uint64_t, 20> values{};
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (!(fields >> field)) return false;
+        if (i == 11 || i == 12 || i == 19) {
+            char* end = nullptr;
+            errno = 0;
+            const unsigned long long parsed = std::strtoull(field.c_str(), &end, 10);
+            if (errno != 0 || end == field.c_str() || *end != '\0') return false;
+            values[i] = static_cast<uint64_t>(parsed);
+        }
+    }
+    result.userTicks = values[11];
+    result.systemTicks = values[12];
+    result.startTicks = values[19];
+    return true;
 }
-extern "C" uint64_t host_GetThreadTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GetThreadTimes"); return 0;
+
+bool linuxBootTime(int64_t& bootSeconds) {
+    FILE* file = std::fopen("/proc/stat", "r");
+    if (file == nullptr) return false;
+    char line[256] = {};
+    bool found = false;
+    while (std::fgets(line, sizeof(line), file) != nullptr) {
+        long long value = 0;
+        if (std::sscanf(line, "btime %lld", &value) == 1) {
+            bootSeconds = static_cast<int64_t>(value);
+            found = true;
+            break;
+        }
+    }
+    std::fclose(file);
+    return found;
+}
+
+uint64_t procTicksToFileTime(uint64_t ticks, long ticksPerSecond) {
+    const uint64_t wholeSeconds = ticks / static_cast<uint64_t>(ticksPerSecond);
+    const uint64_t remainder = ticks % static_cast<uint64_t>(ticksPerSecond);
+    return wholeSeconds * 10000000ULL +
+           remainder * 10000000ULL / static_cast<uint64_t>(ticksPerSecond);
+}
+
+bool writeProcessTimes(uint64_t creationAddress, uint64_t exitAddress,
+                       uint64_t kernelAddress, uint64_t userAddress,
+                       uint64_t creation, uint64_t exitTime,
+                       uint64_t kernel, uint64_t user) {
+    const uint64_t addresses[4] = {creationAddress, exitAddress,
+                                   kernelAddress, userAddress};
+    uint8_t* outputs[4] = {};
+    for (size_t i = 0; i < 4; ++i) {
+        if (addresses[i] == 0 ||
+            !callbackMemoryRange(addresses[i], sizeof(uint64_t), true,
+                                 outputs[i]))
+            return false;
+    }
+    const uint64_t values[4] = {creation, exitTime, kernel, user};
+    for (size_t i = 0; i < 4; ++i)
+        std::memcpy(outputs[i], &values[i], sizeof(values[i]));
+    return true;
+}
+
+bool readProcessCpuTimes(uint32_t processId, LinuxProcTimes& times,
+                         uint64_t& creationTime) {
+    if (processId != static_cast<uint32_t>(::getpid())) return false;
+    if (!readLinuxProcTimes("/proc/self/stat", times)) return false;
+    const long ticksPerSecond = ::sysconf(_SC_CLK_TCK);
+    int64_t bootSeconds = 0;
+    if (ticksPerSecond <= 0 || !linuxBootTime(bootSeconds)) return false;
+    const uint64_t startOffset = procTicksToFileTime(times.startTicks,
+                                                     ticksPerSecond);
+    const uint64_t bootFileTime =
+            static_cast<uint64_t>(bootSeconds + 11644473600LL) * 10000000ULL;
+    creationTime = bootFileTime + startOffset;
+    return true;
+}
+}  // namespace
+
+extern "C" uint64_t host_GetProcessTimes(uint64_t processHandle,
+                                           uint64_t creationOut,
+                                           uint64_t exitOut,
+                                           uint64_t kernelOut,
+                                           uint64_t userOut, uint64_t,
+                                           uint64_t, uint64_t) {
+    uint32_t processId = 0;
+    if (processHandle == static_cast<uint64_t>(-1)) {
+        processId = static_cast<uint32_t>(::getpid());
+    } else {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        const auto it = g_handles.find(processHandle);
+        if (it == g_handles.end() || it->second.type != 9) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        processId = it->second.processId;
+    }
+    LinuxProcTimes times;
+    uint64_t creationTime = 0;
+    const long ticksPerSecond = ::sysconf(_SC_CLK_TCK);
+    if (ticksPerSecond <= 0 ||
+        !readProcessCpuTimes(processId, times, creationTime)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t kernel = procTicksToFileTime(times.systemTicks,
+                                                ticksPerSecond);
+    const uint64_t user = procTicksToFileTime(times.userTicks,
+                                              ticksPerSecond);
+    if (!writeProcessTimes(creationOut, exitOut, kernelOut, userOut,
+                           creationTime, 0, kernel, user)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
+}
+
+extern "C" uint64_t host_GetThreadTimes(uint64_t threadHandle,
+                                          uint64_t creationOut,
+                                          uint64_t exitOut,
+                                          uint64_t kernelOut,
+                                          uint64_t userOut, uint64_t,
+                                          uint64_t, uint64_t) {
+    uint32_t threadId = 0;
+    if (threadHandle == static_cast<uint64_t>(-2)) {
+        threadId = guestThreadId();
+    } else {
+        {
+            std::lock_guard<std::mutex> lock(g_handlesMutex);
+            const auto handle = g_handles.find(threadHandle);
+            if (handle == g_handles.end() || handle->second.type != 5) {
+                host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+                return 0;
+            }
+            threadId = handle->second.threadId;
+        }
+        if (threadId == 0) {
+            std::lock_guard<std::mutex> threadLock(g_threadIdMutex);
+            const auto id = g_threadIds.find(threadHandle);
+            if (id != g_threadIds.end()) threadId = id->second;
+        }
+    }
+    if (threadId == 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    LinuxProcTimes times;
+    const std::string statPath = "/proc/self/task/" +
+                                 std::to_string(threadId) + "/stat";
+    if (!readLinuxProcTimes(statPath, times)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const long ticksPerSecond = ::sysconf(_SC_CLK_TCK);
+    int64_t bootSeconds = 0;
+    if (ticksPerSecond <= 0 || !linuxBootTime(bootSeconds)) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t creation =
+            static_cast<uint64_t>(bootSeconds + 11644473600LL) * 10000000ULL +
+            procTicksToFileTime(times.startTicks, ticksPerSecond);
+    if (!writeProcessTimes(
+                creationOut, exitOut, kernelOut, userOut, creation, 0,
+                procTicksToFileTime(times.systemTicks, ticksPerSecond),
+                procTicksToFileTime(times.userTicks, ticksPerSecond))) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_GetUserGeoID(uint64_t geoClass, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t,
@@ -11602,11 +11898,21 @@ extern "C" uint64_t host_LCMapStringEx(
     return host_LCMapStringW(0, mapFlags, source, sourceCount, destination,
                              destinationCount, versionInfo, reserved);
 }
-extern "C" uint64_t host_OpenEventA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "OpenEventA"); return 0;
+extern "C" uint64_t host_OpenEventA(uint64_t desiredAccess,
+                                      uint64_t inheritHandle, uint64_t name,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)desiredAccess;
+    (void)inheritHandle;
+    return openEventHandle(objectNameKey(readNarrowObjectName(name)));
 }
-extern "C" uint64_t host_OpenEventW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "OpenEventW"); return 0;
+extern "C" uint64_t host_OpenEventW(uint64_t desiredAccess,
+                                      uint64_t inheritHandle, uint64_t name,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    (void)desiredAccess;
+    (void)inheritHandle;
+    return openEventHandle(objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_Process32FirstW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "Process32FirstW"); return 0;
@@ -11657,17 +11963,87 @@ extern "C" uint64_t host_SetEnvironmentVariableA(
     }
     return setEnvironmentVariable(name, ansiToUtf8(value), valueAddress == 0);
 }
-extern "C" uint64_t host_SetHandleInformation(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetHandleInformation"); return 0;
+extern "C" uint64_t host_SetHandleInformation(uint64_t handle,
+                                                uint64_t mask,
+                                                uint64_t flags, uint64_t,
+                                                uint64_t, uint64_t, uint64_t,
+                                                uint64_t) {
+    constexpr uint64_t kHandleFlagInherit = 0x1;
+    constexpr uint64_t kHandleFlagProtectFromClose = 0x2;
+    constexpr uint64_t kSupportedFlags =
+            kHandleFlagInherit | kHandleFlagProtectFromClose;
+    if ((mask & ~kSupportedFlags) != 0 || (flags & ~kSupportedFlags) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_handlesMutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if ((mask & kHandleFlagInherit) != 0)
+        it->second.inheritable = (flags & kHandleFlagInherit) != 0;
+    if ((mask & kHandleFlagProtectFromClose) != 0)
+        it->second.protectFromClose =
+                (flags & kHandleFlagProtectFromClose) != 0;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_SetNamedPipeHandleState(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "SetNamedPipeHandleState"); return 0;
 }
-extern "C" uint64_t host_SetPriorityClass(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetPriorityClass"); return 0;
+extern "C" uint64_t host_SetPriorityClass(uint64_t processHandle,
+                                           uint64_t priorityClass, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t) {
+    constexpr uint64_t kKnownClasses[] = {
+            0x40, 0x4000, 0x20, 0x8000, 0x80, 0x100};
+    if (std::find(kKnownClasses,
+                  kKnownClasses + sizeof(kKnownClasses) /
+                                          sizeof(kKnownClasses[0]),
+                  priorityClass) ==
+        kKnownClasses + sizeof(kKnownClasses) / sizeof(kKnownClasses[0])) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (processHandle == static_cast<uint64_t>(-1)) {
+        rottrUnimplemented("kernel32.dll", "SetPriorityClass");
+        host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        const auto it = g_handles.find(processHandle);
+        if (it == g_handles.end() || it->second.type != 9) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    rottrUnimplemented("kernel32.dll", "SetPriorityClass");
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
-extern "C" uint64_t host_SetThreadErrorMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "SetThreadErrorMode"); return 0;
+extern "C" uint64_t host_SetThreadErrorMode(uint64_t newMode,
+                                              uint64_t oldModeOutput,
+                                              uint64_t, uint64_t, uint64_t,
+                                              uint64_t, uint64_t, uint64_t) {
+    constexpr uint32_t kSupportedModes = 0x1U | 0x2U | 0x4U | 0x8000U;
+    if ((newMode & ~static_cast<uint64_t>(kSupportedModes)) != 0) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    uint8_t* oldMode = nullptr;
+    if (oldModeOutput != 0 &&
+        !callbackMemoryRange(oldModeOutput, sizeof(uint32_t), true, oldMode)) {
+        host_SetLastError(998, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint32_t previous = g_threadErrorMode;
+    g_threadErrorMode = static_cast<uint32_t>(newMode);
+    if (oldMode != nullptr) std::memcpy(oldMode, &previous, sizeof(previous));
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return 1;
 }
 extern "C" uint64_t host_SetThreadpoolTimer(uint64_t t, uint64_t duePtr, uint64_t period, uint64_t window, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolSetTimer(t, duePtr, period, window);
@@ -11783,8 +12159,21 @@ extern "C" uint64_t host_SwitchToThread(uint64_t, uint64_t, uint64_t, uint64_t, 
     sched_yield();
     return 1;
 }
-extern "C" uint64_t host_TerminateThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "TerminateThread"); return 0;
+extern "C" uint64_t host_TerminateThread(uint64_t threadHandle,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t, uint64_t, uint64_t,
+                                           uint64_t) {
+    rottrUnimplemented("kernel32.dll", "TerminateThread");
+    if (threadHandle != static_cast<uint64_t>(-2)) {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        const auto it = g_handles.find(threadHandle);
+        if (it == g_handles.end() || it->second.type != 5) {
+            host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+    }
+    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    return 0;
 }
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "TransactNamedPipe");
@@ -11867,8 +12256,30 @@ extern "C" uint64_t host_GetQueuedCompletionStatusEx(uint64_t, uint64_t, uint64_
 extern "C" uint64_t host_GlobalMemoryStatus(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GlobalMemoryStatus"); return 0;
 }
-extern "C" uint64_t host_OpenProcess(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "OpenProcess"); return 0;
+extern "C" uint64_t host_OpenProcess(uint64_t desiredAccess,
+                                       uint64_t inheritHandle,
+                                       uint64_t processId, uint64_t,
+                                       uint64_t, uint64_t, uint64_t,
+                                       uint64_t) {
+    (void)desiredAccess;
+    if (processId == 0 ||
+        processId != static_cast<uint64_t>(::getpid())) {
+        host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    const uint64_t handle = allocHandle(9);
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) {
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        it->second.processId = static_cast<uint32_t>(processId);
+        it->second.inheritable = inheritHandle != 0;
+    }
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return handle;
 }
 
 extern "C" uint64_t host_GetVersion(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
