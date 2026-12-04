@@ -5,17 +5,22 @@
 
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <pthread.h>
 #include <vector>
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <unistd.h>
 
 extern "C" {
 namespace rottr {
 uint64_t host_InitializeCriticalSection(uint64_t csPtr, uint64_t,
                                         uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_K32EnumProcessModules(
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t);
 uint64_t host_InitializeCriticalSectionEx(
         uint64_t csPtr, uint64_t spinCount, uint64_t flags, uint64_t,
         uint64_t, uint64_t, uint64_t, uint64_t);
@@ -173,6 +178,28 @@ namespace {
 [[maybe_unused]] bool expect(bool condition, const char* message) {
     if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
     return condition;
+}
+bool unimplementedLogEndsWithNewline() {
+    int pipeFds[2];
+    if (pipe(pipeFds) != 0) return false;
+    const int savedStderr = dup(STDERR_FILENO);
+    if (savedStderr < 0 || dup2(pipeFds[1], STDERR_FILENO) < 0) {
+        if (savedStderr >= 0) close(savedStderr);
+        close(pipeFds[0]);
+        close(pipeFds[1]);
+        return false;
+    }
+    rottr::host_K32EnumProcessModules(0, 0, 0, 0, 0, 0, 0, 0);
+    std::fflush(stderr);
+    const bool restored = dup2(savedStderr, STDERR_FILENO) >= 0;
+    close(savedStderr);
+    close(pipeFds[1]);
+    char buffer[96]{};
+    const ssize_t count = read(pipeFds[0], buffer, sizeof(buffer));
+    close(pipeFds[0]);
+    constexpr char expected[] = "UNIMPL kernel32.dll!K32EnumProcessModules\n";
+    return restored && count == static_cast<ssize_t>(sizeof(expected) - 1) &&
+           std::memcmp(buffer, expected, sizeof(expected) - 1) == 0;
 }
 }  // namespace
 
@@ -367,6 +394,9 @@ static void* waitOnNamedHandle(void* arg) {
 }
 
 int main() {
+    if (!expect(unimplementedLogEndsWithNewline(),
+                "UNIMPL messages must terminate with a newline"))
+        return 1;
     if (!expect(rottr::host_IsDebuggerPresent(0, 0, 0, 0, 0, 0, 0, 0) == 0,
                 "IsDebuggerPresent must report no Windows debugger") ||
         !expect(rottr::host_MulDiv(3, 1, 2, 0, 0, 0, 0, 0) == 2 &&

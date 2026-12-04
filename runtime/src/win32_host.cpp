@@ -10096,10 +10096,10 @@ ThreadPoolExitGuard g_threadPoolExitGuard;
 }  // namespace
 
 extern "C" uint64_t host_AllocConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!AllocConsole\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!AllocConsole\n"); return 0;
 }
 extern "C" uint64_t host_AreFileApisANSI(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!AreFileApisANSI\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!AreFileApisANSI\n"); return 0;
 }
 // ---- S22: named pipes ----
 // Named pipes are cross-process IPC and are not available on Android, so
@@ -10134,10 +10134,10 @@ extern "C" uint64_t host_CloseThreadpoolWork(uint64_t w, uint64_t, uint64_t, uin
     return poolCloseWork(w);
 }
 extern "C" uint64_t host_CompareFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CompareFileTime\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CompareFileTime\n"); return 0;
 }
 extern "C" uint64_t host_CompareStringEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CompareStringEx\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CompareStringEx\n"); return 0;
 }
 extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!ConnectNamedPipe\n");
@@ -10145,10 +10145,10 @@ extern "C" uint64_t host_ConnectNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t
     return 0;
 }
 extern "C" uint64_t host_ConvertFiberToThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ConvertFiberToThread\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!ConvertFiberToThread\n"); return 0;
 }
 extern "C" uint64_t host_CreateHardLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateHardLinkW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CreateHardLinkW\n"); return 0;
 }
 extern "C" uint64_t host_CreateMutexW(uint64_t sa, uint64_t initialOwner, uint64_t name, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)sa;
@@ -10197,7 +10197,7 @@ extern "C" uint64_t host_CreateSemaphoreExW(uint64_t sa, uint64_t initialCount, 
                                  objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_CreateSymbolicLinkW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateSymbolicLinkW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CreateSymbolicLinkW\n"); return 0;
 }
 extern "C" uint64_t host_CreateThreadpoolTimer(uint64_t cb, uint64_t ctx, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolCreateTimer(cb, ctx);
@@ -10215,7 +10215,7 @@ extern "C" uint64_t host_CreateTimerQueueTimer(uint64_t phNew, uint64_t queue, u
     return poolCreateTimerQueueTimer(phNew, queue, cb, param, due, period, flags);
 }
 extern "C" uint64_t host_CreateToolhelp32Snapshot(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!CreateToolhelp32Snapshot\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!CreateToolhelp32Snapshot\n"); return 0;
 }
 // Shared by CreateWaitableTimerA/W and CreateWaitableTimerExW. A named timer
 // that already exists yields another handle to the same object.
@@ -10301,34 +10301,34 @@ extern "C" uint64_t host_OpenWaitableTimerW(uint64_t desiredAccess, uint64_t inh
     return openWaitableTimer(objectNameKey(readWideObjectName(name)));
 }
 extern "C" uint64_t host_DebugBreak(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!DebugBreak\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!DebugBreak\n"); return 0;
 }
 extern "C" uint64_t host_DeleteTimerQueueTimer(uint64_t queue, uint64_t t, uint64_t event, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolDeleteTimerQueueTimer(queue, t, event);
 }
 extern "C" uint64_t host_ExpandEnvironmentStringsA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ExpandEnvironmentStringsA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!ExpandEnvironmentStringsA\n"); return 0;
 }
 extern "C" uint64_t host_FileTimeToLocalFileTime(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!FileTimeToLocalFileTime\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!FileTimeToLocalFileTime\n"); return 0;
 }
 extern "C" uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!FlushConsoleInputBuffer\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!FlushConsoleInputBuffer\n"); return 0;
 }
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!FlushProcessWriteBuffers\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!FlushProcessWriteBuffers\n"); return 0;
 }
 extern "C" uint64_t host_FreeConsole(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!FreeConsole\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!FreeConsole\n"); return 0;
 }
 extern "C" uint64_t host_FreeLibraryWhenCallbackReturns(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!FreeLibraryWhenCallbackReturns\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!FreeLibraryWhenCallbackReturns\n"); return 0;
 }
 extern "C" uint64_t host_GetComputerNameW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetComputerNameW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetComputerNameW\n"); return 0;
 }
 extern "C" uint64_t host_GetConsoleWindow(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetConsoleWindow\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetConsoleWindow\n"); return 0;
 }
 extern "C" uint64_t host_GetCurrentProcessorNumber(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     // The processor this thread last ran on, read from /proc/self/stat field 39.
@@ -10353,13 +10353,13 @@ extern "C" uint64_t host_GetCurrentProcessorNumber(uint64_t, uint64_t, uint64_t,
     return std::strtoul(cursor, nullptr, 10);
 }
 extern "C" uint64_t host_GetEnvironmentVariableW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetEnvironmentVariableW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetEnvironmentVariableW\n"); return 0;
 }
 extern "C" uint64_t host_GetFileInformationByHandleEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetFileInformationByHandleEx\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetFileInformationByHandleEx\n"); return 0;
 }
 extern "C" uint64_t host_GetGeoInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetGeoInfoA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetGeoInfoA\n"); return 0;
 }
 namespace {
 
@@ -10486,31 +10486,31 @@ extern "C" uint64_t host_GetNumaHighestNodeNumber(uint64_t highestNodePtr,
     return 1;
 }
 extern "C" uint64_t host_GetPhysicallyInstalledSystemMemory(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetPhysicallyInstalledSystemMemory\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetPhysicallyInstalledSystemMemory\n"); return 0;
 }
 extern "C" uint64_t host_GetProcessTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetProcessTimes\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetProcessTimes\n"); return 0;
 }
 extern "C" uint64_t host_GetSystemDirectoryW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetSystemDirectoryW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetSystemDirectoryW\n"); return 0;
 }
 extern "C" uint64_t host_GetThreadTimes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetThreadTimes\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetThreadTimes\n"); return 0;
 }
 extern "C" uint64_t host_GetUserGeoID(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GetUserGeoID\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GetUserGeoID\n"); return 0;
 }
 extern "C" uint64_t host_GlobalAlloc(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GlobalAlloc\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GlobalAlloc\n"); return 0;
 }
 extern "C" uint64_t host_GlobalFree(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GlobalFree\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GlobalFree\n"); return 0;
 }
 extern "C" uint64_t host_GlobalLock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GlobalLock\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GlobalLock\n"); return 0;
 }
 extern "C" uint64_t host_GlobalUnlock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!GlobalUnlock\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!GlobalUnlock\n"); return 0;
 }
 // InitOnceBeginInitialize(pInitOnce, flags, pfPending, lpContext). pfPending is
 // a BOOL (4 bytes) and lpContext receives the pointer stored by
@@ -10618,52 +10618,52 @@ extern "C" uint64_t host_InitializeCriticalSectionEx(
     return initializeCriticalSection(csPtr, spinCount, flags);
 }
 extern "C" uint64_t host_K32EnumProcessModules(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!K32EnumProcessModules\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!K32EnumProcessModules\n"); return 0;
 }
 extern "C" uint64_t host_K32GetModuleBaseNameA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleBaseNameA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleBaseNameA\n"); return 0;
 }
 extern "C" uint64_t host_K32GetModuleFileNameExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleFileNameExA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleFileNameExA\n"); return 0;
 }
 extern "C" uint64_t host_K32GetModuleInformation(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleInformation\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!K32GetModuleInformation\n"); return 0;
 }
 extern "C" uint64_t host_K32GetProcessMemoryInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!K32GetProcessMemoryInfo\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!K32GetProcessMemoryInfo\n"); return 0;
 }
 extern "C" uint64_t host_LCMapStringEx(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!LCMapStringEx\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!LCMapStringEx\n"); return 0;
 }
 extern "C" uint64_t host_OpenEventA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!OpenEventA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!OpenEventA\n"); return 0;
 }
 extern "C" uint64_t host_OpenEventW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!OpenEventW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!OpenEventW\n"); return 0;
 }
 extern "C" uint64_t host_Process32FirstW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!Process32FirstW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!Process32FirstW\n"); return 0;
 }
 extern "C" uint64_t host_Process32NextW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!Process32NextW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!Process32NextW\n"); return 0;
 }
 extern "C" uint64_t host_ReOpenFile(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ReOpenFile\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!ReOpenFile\n"); return 0;
 }
 extern "C" uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!ReadConsoleInputA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!ReadConsoleInputA\n"); return 0;
 }
 extern "C" uint64_t host_RegisterWaitForSingleObject(uint64_t phNew, uint64_t handle, uint64_t cb, uint64_t ctx, uint64_t timeout, uint64_t flags, uint64_t, uint64_t) {
     return poolRegisterWait(phNew, handle, cb, ctx, timeout, flags);
 }
 extern "C" uint64_t host_SearchPathW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SearchPathW\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SearchPathW\n"); return 0;
 }
 extern "C" uint64_t host_SetConsoleScreenBufferSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetConsoleScreenBufferSize\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetConsoleScreenBufferSize\n"); return 0;
 }
 extern "C" uint64_t host_SetConsoleTitleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetConsoleTitleA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetConsoleTitleA\n"); return 0;
 }
 extern "C" uint64_t host_SetCriticalSectionSpinCount(
         uint64_t csPtr, uint64_t spinCount, uint64_t, uint64_t, uint64_t,
@@ -10681,22 +10681,22 @@ extern "C" uint64_t host_SetCriticalSectionSpinCount(
     return previous;
 }
 extern "C" uint64_t host_SetEnvironmentVariableA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetEnvironmentVariableA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetEnvironmentVariableA\n"); return 0;
 }
 extern "C" uint64_t host_SetFileInformationByHandle(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetFileInformationByHandle\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetFileInformationByHandle\n"); return 0;
 }
 extern "C" uint64_t host_SetHandleInformation(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetHandleInformation\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetHandleInformation\n"); return 0;
 }
 extern "C" uint64_t host_SetNamedPipeHandleState(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetNamedPipeHandleState\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetNamedPipeHandleState\n"); return 0;
 }
 extern "C" uint64_t host_SetPriorityClass(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetPriorityClass\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetPriorityClass\n"); return 0;
 }
 extern "C" uint64_t host_SetThreadErrorMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadErrorMode\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!SetThreadErrorMode\n"); return 0;
 }
 extern "C" uint64_t host_SetThreadpoolTimer(uint64_t t, uint64_t duePtr, uint64_t period, uint64_t window, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolSetTimer(t, duePtr, period, window);
@@ -10813,7 +10813,7 @@ extern "C" uint64_t host_SwitchToThread(uint64_t, uint64_t, uint64_t, uint64_t, 
     return 1;
 }
 extern "C" uint64_t host_TerminateThread(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!TerminateThread\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!TerminateThread\n"); return 0;
 }
 extern "C" uint64_t host_TransactNamedPipe(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     fprintf(stderr, "UNIMPL kernel32.dll!TransactNamedPipe\n");
@@ -10827,10 +10827,10 @@ extern "C" uint64_t host_UnregisterWaitEx(uint64_t w, uint64_t event, uint64_t, 
     return poolUnregisterWait(w, event, event != 0xffffffffffffffffULL);
 }
 extern "C" uint64_t host_VerSetConditionMask(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!VerSetConditionMask\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!VerSetConditionMask\n"); return 0;
 }
 extern "C" uint64_t host_VerifyVersionInfoA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!VerifyVersionInfoA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!VerifyVersionInfoA\n"); return 0;
 }
 extern "C" uint64_t host_WaitForThreadpoolTimerCallbacks(uint64_t t, uint64_t cancel, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return poolWaitTimerCallbacks(t, cancel);
@@ -10858,7 +10858,7 @@ extern "C" uint64_t host_WaitNamedPipeW(uint64_t, uint64_t, uint64_t, uint64_t, 
     return 0;
 }
 extern "C" uint64_t host_lstrcmpA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL kernel32.dll!lstrcmpA\\n"); return 0;
+    fprintf(stderr, "UNIMPL kernel32.dll!lstrcmpA\n"); return 0;
 }
 
 extern "C" uint64_t host_CopyFileExA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {

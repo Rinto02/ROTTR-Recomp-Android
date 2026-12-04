@@ -1877,76 +1877,76 @@ extern "C" uint64_t host_InternetGetConnectedState(uint64_t flags,
 #pragma GCC diagnostic pop
 
 extern "C" uint64_t host_SymFunctionTableAccess64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymFunctionTableAccess64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymFunctionTableAccess64\n"); return 0;
 }
 extern "C" uint64_t host_SymGetLineFromAddr64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetLineFromAddr64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetLineFromAddr64\n"); return 0;
 }
 extern "C" uint64_t host_SymGetModuleBase64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetModuleBase64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetModuleBase64\n"); return 0;
 }
 extern "C" uint64_t host_SymGetModuleInfo64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetModuleInfo64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetModuleInfo64\n"); return 0;
 }
 extern "C" uint64_t host_SymGetOptions(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetOptions\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetOptions\n"); return 0;
 }
 extern "C" uint64_t host_SymGetSymFromAddr64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetSymFromAddr64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymGetSymFromAddr64\n"); return 0;
 }
 extern "C" uint64_t host_SymLoadModule64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymLoadModule64\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymLoadModule64\n"); return 0;
 }
 extern "C" uint64_t host_SymSetOptions(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymSetOptions\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymSetOptions\n"); return 0;
 }
 extern "C" uint64_t host_SymSetSearchPath(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL dbghelp.dll!SymSetSearchPath\\n"); return 0;
+    fprintf(stderr, "UNIMPL dbghelp.dll!SymSetSearchPath\n"); return 0;
 }
 extern "C" uint64_t host_BitBlt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!BitBlt\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!BitBlt\n"); return 0;
 }
 extern "C" uint64_t host_CreateCompatibleBitmap(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!CreateCompatibleBitmap\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!CreateCompatibleBitmap\n"); return 0;
 }
 extern "C" uint64_t host_CreateDCA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!CreateDCA\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!CreateDCA\n"); return 0;
 }
 extern "C" uint64_t host_CreateFontW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!CreateFontW\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!CreateFontW\n"); return 0;
 }
 extern "C" uint64_t host_DeleteDC(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!DeleteDC\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!DeleteDC\n"); return 0;
 }
 extern "C" uint64_t host_ExtEscape(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!ExtEscape\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!ExtEscape\n"); return 0;
 }
 extern "C" uint64_t host_GetObjectW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!GetObjectW\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!GetObjectW\n"); return 0;
 }
 extern "C" uint64_t host_GetTextExtentPoint32W(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!GetTextExtentPoint32W\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!GetTextExtentPoint32W\n"); return 0;
 }
 extern "C" uint64_t host_SetBkMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!SetBkMode\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!SetBkMode\n"); return 0;
 }
 extern "C" uint64_t host_SetStretchBltMode(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!SetStretchBltMode\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!SetStretchBltMode\n"); return 0;
 }
 extern "C" uint64_t host_SetTextColor(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!SetTextColor\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!SetTextColor\n"); return 0;
 }
 extern "C" uint64_t host_StretchBlt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL gdi32.dll!StretchBlt\\n"); return 0;
+    fprintf(stderr, "UNIMPL gdi32.dll!StretchBlt\n"); return 0;
 }
 extern "C" uint64_t host_HidD_FreePreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_FreePreparsedData\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_FreePreparsedData\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetAttributes(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return 0;
 }
 extern "C" uint64_t host_HidD_GetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetFeature\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_GetFeature\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetHidGuid(uint64_t hidGuid, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     if (hidGuid) {
@@ -1959,31 +1959,31 @@ extern "C" uint64_t host_HidD_GetHidGuid(uint64_t hidGuid, uint64_t, uint64_t, u
     return 0;
 }
 extern "C" uint64_t host_HidD_GetManufacturerString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetManufacturerString\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_GetManufacturerString\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetPreparsedData(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetPreparsedData\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_GetPreparsedData\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetProductString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetProductString\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_GetProductString\n"); return 0;
 }
 extern "C" uint64_t host_HidD_GetSerialNumberString(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_GetSerialNumberString\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_GetSerialNumberString\n"); return 0;
 }
 extern "C" uint64_t host_HidD_SetFeature(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidD_SetFeature\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidD_SetFeature\n"); return 0;
 }
 extern "C" uint64_t host_HidP_GetButtonCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidP_GetButtonCaps\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidP_GetButtonCaps\n"); return 0;
 }
 extern "C" uint64_t host_HidP_GetCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidP_GetCaps\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidP_GetCaps\n"); return 0;
 }
 extern "C" uint64_t host_HidP_GetValueCaps(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL hid.dll!HidP_GetValueCaps\\n"); return 0;
+    fprintf(stderr, "UNIMPL hid.dll!HidP_GetValueCaps\n"); return 0;
 }
 extern "C" uint64_t host_acmFormatSuggest(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmFormatSuggest\\n"); return 0;
+    fprintf(stderr, "UNIMPL msacm32.dll!acmFormatSuggest\n"); return 0;
 }
 extern "C" uint64_t host_acmStreamConvert(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     return 6;
@@ -1992,16 +1992,16 @@ extern "C" uint64_t host_acmStreamOpen(uint64_t, uint64_t, uint64_t, uint64_t, u
     return 6;
 }
 extern "C" uint64_t host_acmStreamPrepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamPrepareHeader\\n"); return 0;
+    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamPrepareHeader\n"); return 0;
 }
 extern "C" uint64_t host_acmStreamSize(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamSize\\n"); return 0;
+    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamSize\n"); return 0;
 }
 extern "C" uint64_t host_acmStreamUnprepareHeader(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamUnprepareHeader\\n"); return 0;
+    fprintf(stderr, "UNIMPL msacm32.dll!acmStreamUnprepareHeader\n"); return 0;
 }
 extern "C" uint64_t host_IdnToAscii(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL normaliz.dll!IdnToAscii\\n"); return 0;
+    fprintf(stderr, "UNIMPL normaliz.dll!IdnToAscii\n"); return 0;
 }
 extern "C" uint64_t host_CoCreateGuid(uint64_t pguid, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -2016,37 +2016,37 @@ extern "C" uint64_t host_CoCreateGuid(uint64_t pguid, uint64_t, uint64_t, uint64
     return 0;
 }
 extern "C" uint64_t host_PropVariantClear(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL ole32.dll!PropVariantClear\\n"); return 0;
+    fprintf(stderr, "UNIMPL ole32.dll!PropVariantClear\n"); return 0;
 }
 extern "C" uint64_t host_AcquireCredentialsHandleA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL secur32.dll!AcquireCredentialsHandleA\\n"); return 0;
+    fprintf(stderr, "UNIMPL secur32.dll!AcquireCredentialsHandleA\n"); return 0;
 }
 extern "C" uint64_t host_CompleteAuthToken(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL secur32.dll!CompleteAuthToken\\n"); return 0;
+    fprintf(stderr, "UNIMPL secur32.dll!CompleteAuthToken\n"); return 0;
 }
 extern "C" uint64_t host_InitializeSecurityContextA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL secur32.dll!InitializeSecurityContextA\\n"); return 0;
+    fprintf(stderr, "UNIMPL secur32.dll!InitializeSecurityContextA\n"); return 0;
 }
 extern "C" uint64_t host_SetupDiEnumDeviceInfo(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL setupapi.dll!SetupDiEnumDeviceInfo\\n"); return 0;
+    fprintf(stderr, "UNIMPL setupapi.dll!SetupDiEnumDeviceInfo\n"); return 0;
 }
 extern "C" uint64_t host_SetupDiGetDeviceRegistryPropertyW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL setupapi.dll!SetupDiGetDeviceRegistryPropertyW\\n"); return 0;
+    fprintf(stderr, "UNIMPL setupapi.dll!SetupDiGetDeviceRegistryPropertyW\n"); return 0;
 }
 extern "C" uint64_t host_CommandLineToArgvW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL shell32.dll!CommandLineToArgvW\\n"); return 0;
+    fprintf(stderr, "UNIMPL shell32.dll!CommandLineToArgvW\n"); return 0;
 }
 extern "C" uint64_t host_SHCreateDirectoryExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL shell32.dll!SHCreateDirectoryExW\\n"); return 0;
+    fprintf(stderr, "UNIMPL shell32.dll!SHCreateDirectoryExW\n"); return 0;
 }
 extern "C" uint64_t host_ShellExecuteExW(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL shell32.dll!ShellExecuteExW\\n"); return 0;
+    fprintf(stderr, "UNIMPL shell32.dll!ShellExecuteExW\n"); return 0;
 }
 extern "C" uint64_t host_SHRegGetUSValueA(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL shlwapi.dll!SHRegGetUSValueA\\n"); return 0;
+    fprintf(stderr, "UNIMPL shlwapi.dll!SHRegGetUSValueA\n"); return 0;
 }
 extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    fprintf(stderr, "UNIMPL uxtheme.dll!EnableThemeDialogTexture\\n"); return 0;
+    fprintf(stderr, "UNIMPL uxtheme.dll!EnableThemeDialogTexture\n"); return 0;
 }
 
 extern "C" uint64_t host_wldap_ordinal_22(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
