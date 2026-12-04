@@ -31,6 +31,16 @@ uint64_t host_HeapSetInformation(uint64_t heap, uint64_t informationClass,
                                  uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_GetProcessHeap(uint64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GlobalAlloc(uint64_t flags, uint64_t bytes, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GlobalFree(uint64_t block, uint64_t, uint64_t, uint64_t,
+                         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GlobalLock(uint64_t block, uint64_t, uint64_t, uint64_t,
+                         uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GlobalUnlock(uint64_t block, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
 }
 
 namespace {
@@ -43,6 +53,46 @@ namespace {
 int main() {
     uint64_t heap = host_GetProcessHeap(0, 0, 0, 0, 0, 0, 0, 0);
     if (!expect(heap != 0, "GetProcessHeap must return a valid heap"))
+        return 1;
+
+    uint64_t movableBlock = host_GlobalAlloc(0x42, 64, 0, 0, 0, 0, 0, 0);
+    uint64_t firstLock = host_GlobalLock(movableBlock, 0, 0, 0, 0, 0, 0, 0);
+    uint64_t secondLock = host_GlobalLock(movableBlock, 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(movableBlock != 0 && firstLock == movableBlock &&
+                        secondLock == movableBlock,
+                "GlobalAlloc must return a movable heap block and GlobalLock must lock it"))
+        return 1;
+    for (size_t i = 0; i < 64; ++i) {
+        if (!expect(reinterpret_cast<uint8_t*>(firstLock)[i] == 0,
+                    "GMEM_ZEROINIT must clear the GlobalAlloc block"))
+            return 1;
+    }
+    if (!expect(host_GlobalFree(movableBlock, 0, 0, 0, 0, 0, 0, 0) ==
+                        movableBlock,
+                "GlobalFree must refuse to free a locked movable block") ||
+        !expect(host_GlobalUnlock(movableBlock, 0, 0, 0, 0, 0, 0, 0) != 0,
+                "GlobalUnlock must report another outstanding lock") ||
+        !expect(host_GlobalUnlock(movableBlock, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "the last GlobalUnlock must return false with no error") ||
+        !expect(host_GlobalUnlock(movableBlock, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 158,
+                "GlobalUnlock without a lock must report ERROR_NOT_LOCKED") ||
+        !expect(host_GlobalFree(movableBlock, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "GlobalFree must release an unlocked movable block"))
+        return 1;
+
+    uint64_t fixedBlock = host_GlobalAlloc(0, 32, 0, 0, 0, 0, 0, 0);
+    if (!expect(fixedBlock != 0 &&
+                        host_GlobalLock(fixedBlock, 0, 0, 0, 0, 0, 0, 0) ==
+                                fixedBlock &&
+                        host_GlobalUnlock(fixedBlock, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        host_GlobalFree(fixedBlock, 0, 0, 0, 0, 0, 0, 0) == 0,
+                "fixed GlobalAlloc blocks must lock without a lock count and free"))
+        return 1;
+    if (!expect(host_GlobalLock(0x1234, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 6,
+                "GlobalLock must reject an invalid handle"))
         return 1;
 
     uint64_t customHeap = host_HeapCreate(0, 0x10000, 0x20000,
@@ -116,6 +166,12 @@ int main() {
             "kernel32.dll", "HeapDestroy", 0, false);
     const uint64_t heapSetInformationProc = rottr::resolveHostExport(
             "kernel32.dll", "HeapSetInformation", 0, false);
+    const uint64_t globalAllocProc = rottr::resolveHostExport(
+            "kernel32.dll", "GlobalAlloc", 0, false);
+    const uint64_t globalLockProc = rottr::resolveHostExport(
+            "kernel32.dll", "GlobalLock", 0, false);
+    const uint64_t globalFreeProc = rottr::resolveHostExport(
+            "kernel32.dll", "GlobalFree", 0, false);
     uint64_t guestHeap = host_HeapCreate(0, 0, 0, 0, 0, 0, 0, 0);
     rottr_cpu guestCpu{};
     rottr_cpu_reset(&guestCpu, guestBase, guestBase + 0x4000);
@@ -125,11 +181,46 @@ int main() {
     guestCpu.gpr[8] = 96;
     uint64_t guestBlock = 0;
     if (!expect(heapAllocProc != 0 && heapFreeProc != 0 &&
-                heapDestroyProc != 0 && guestHeap != 0 &&
+                heapDestroyProc != 0 && globalAllocProc != 0 &&
+                globalLockProc != 0 && globalFreeProc != 0 && guestHeap != 0 &&
                 rottr::callHostProc(heapAllocProc, guestCpu, guest, guestBlock),
                 "guest HeapAlloc must be callable through the host bridge") ||
         !expect(guestBlock >= guestBase && guestBlock < guestBase + 0x40000,
                 "guest HeapAlloc must return an address in guest memory"))
+        return 1;
+
+    guestCpu.gpr[1] = 0x42;
+    guestCpu.gpr[2] = 80;
+    uint64_t guestGlobalBlock = 0;
+    if (!expect(rottr::callHostProc(globalAllocProc, guestCpu, guest,
+                                    guestGlobalBlock) &&
+                        guestGlobalBlock >= guestBase &&
+                        guestGlobalBlock < guestBase + 0x40000,
+                "GlobalAlloc through the guest bridge must use the guest heap"))
+        return 1;
+    guestCpu.gpr[1] = guestGlobalBlock;
+    uint64_t guestGlobalPointer = 0;
+    if (!expect(rottr::callHostProc(globalLockProc, guestCpu, guest,
+                                    guestGlobalPointer) &&
+                        guestGlobalPointer == guestGlobalBlock,
+                "GlobalLock through the guest bridge must return the block"))
+        return 1;
+    std::memset(reinterpret_cast<void*>(guestGlobalPointer), 0x39, 80);
+    guestCpu.gpr[1] = guestGlobalBlock;
+    uint64_t globalFreeResult = 1;
+    if (!expect(rottr::callHostProc(globalFreeProc, guestCpu, guest,
+                                    globalFreeResult) &&
+                        globalFreeResult == guestGlobalBlock,
+                "GlobalFree must reject the bridge-locked block"))
+        return 1;
+    guestCpu.gpr[1] = guestGlobalBlock;
+    uint64_t globalUnlockResult = 1;
+    if (!expect(rottr::callHostProc(
+                    rottr::resolveHostExport("kernel32.dll", "GlobalUnlock",
+                                             0, false),
+                    guestCpu, guest, globalUnlockResult) &&
+                        globalUnlockResult == 0,
+                "GlobalUnlock through the guest bridge must release its lock"))
         return 1;
     rottr_mem_result guestRange{};
     if (!expect(rottr_guest_check(
@@ -225,6 +316,10 @@ int main() {
                 "HeapDestroy must release outstanding guest allocations"))
         return 1;
     rottr_guest_release(guestMemory);
+    if (!expect(host_GlobalLock(guestGlobalBlock, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+                        host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 6,
+                "GlobalAlloc handles backed by destroyed guest memory must be invalid"))
+        return 1;
 
     // S49: 100,000 live small allocations from four threads through the real
     // host bridge; the heap must carve them from arenas instead of spending a

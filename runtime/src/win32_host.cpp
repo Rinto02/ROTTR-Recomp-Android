@@ -1247,6 +1247,13 @@ struct HeapEntry {
 std::mutex g_heapsMutex;
 std::map<uint64_t, std::shared_ptr<HeapEntry>> g_heaps;
 uint64_t g_nextHeapHandle = 0x4845415000000000ULL;
+struct GlobalMemoryBlock {
+    uint32_t lockCount = 0;
+    bool movable = false;
+    rottr_guest_mem* memory = nullptr;
+};
+std::mutex g_globalMemoryMutex;
+std::map<uint64_t, GlobalMemoryBlock> g_globalMemoryBlocks;
 
 uint64_t processHeapHandle() {
     return reinterpret_cast<uint64_t>(static_cast<void*>(&g_heap));
@@ -1274,31 +1281,43 @@ void releaseHeapAllocation(uint64_t address, const HeapAllocation& allocation) {
 
 extern "C" void rottr_heap_release_guest_memory(void* memPtr) {
     rottr_guest_mem* mem = reinterpret_cast<rottr_guest_mem*>(memPtr);
-    std::lock_guard<std::mutex> lk(g_heapsMutex);
-    for (auto& kv : g_heaps) {
-        auto& entry = *kv.second;
-        std::lock_guard<std::mutex> lk2(entry.mutex);
-        // remove allocations backed by this memory
-        for (auto it = entry.allocations.begin(); it != entry.allocations.end(); ) {
-            if (it->second.memory == mem) it = entry.allocations.erase(it);
-            else ++it;
-        }
-        // remove arenas and their free blocks
-        for (auto& arena : entry.arenas) {
-            if (arena.memory != mem) continue;
-            // erase free blocks within arena range
-            for (auto fit = entry.freeBlocks.begin(); fit != entry.freeBlocks.end(); ) {
-                if (fit->first >= arena.base && fit->first < arena.base + arena.size)
-                    fit = entry.freeBlocks.erase(fit);
-                else ++fit;
+    {
+        std::lock_guard<std::mutex> lk(g_heapsMutex);
+        for (auto& kv : g_heaps) {
+            auto& entry = *kv.second;
+            std::lock_guard<std::mutex> lk2(entry.mutex);
+            // remove allocations backed by this memory
+            for (auto it = entry.allocations.begin(); it != entry.allocations.end(); ) {
+                if (it->second.memory == mem) it = entry.allocations.erase(it);
+                else ++it;
             }
+            // remove arenas and their free blocks
+            for (auto& arena : entry.arenas) {
+                if (arena.memory != mem) continue;
+                // erase free blocks within arena range
+                for (auto fit = entry.freeBlocks.begin(); fit != entry.freeBlocks.end(); ) {
+                    if (fit->first >= arena.base && fit->first < arena.base + arena.size)
+                        fit = entry.freeBlocks.erase(fit);
+                    else ++fit;
+                }
+            }
+            entry.arenas.erase(
+                std::remove_if(entry.arenas.begin(), entry.arenas.end(),
+                               [mem](const HeapEntry::ArenaInfo& a) {
+                                   return a.memory == mem;
+                               }),
+                entry.arenas.end());
         }
-        entry.arenas.erase(
-            std::remove_if(entry.arenas.begin(), entry.arenas.end(),
-                           [mem](const HeapEntry::ArenaInfo& a) {
-                               return a.memory == mem;
-                           }),
-            entry.arenas.end());
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+        for (auto it = g_globalMemoryBlocks.begin();
+             it != g_globalMemoryBlocks.end();) {
+            if (it->second.memory == mem)
+                it = g_globalMemoryBlocks.erase(it);
+            else
+                ++it;
+        }
     }
 }
 uint64_t allocateHeapBlock(HeapEntry& heap, uint64_t bytes, uint64_t flags,
@@ -4507,6 +4526,10 @@ void resetGuestHeaps() {
         entry->allocations.clear();
         entry->allocatedBytes = 0;
         if (!entry->processHeap) entry->destroyed = true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+        g_globalMemoryBlocks.clear();
     }
 }
 // ---- Synchronization ----
@@ -10501,17 +10524,81 @@ extern "C" uint64_t host_GetThreadTimes(uint64_t, uint64_t, uint64_t, uint64_t, 
 extern "C" uint64_t host_GetUserGeoID(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     rottrUnimplemented("kernel32.dll", "GetUserGeoID"); return 0;
 }
-extern "C" uint64_t host_GlobalAlloc(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GlobalAlloc"); return 0;
+extern "C" uint64_t host_GlobalAlloc(uint64_t flags, uint64_t bytes, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t) {
+    constexpr uint64_t kMoveable = 0x2;
+    constexpr uint64_t kZeroInit = 0x40;
+    const uint64_t heap = processHeapHandle();
+    const uint64_t block = host_HeapAlloc(heap, (flags & kZeroInit) ? 0x8 : 0,
+                                          bytes, 0, 0, 0, 0, 0);
+    if (block == 0) return 0;
+    GlobalMemoryBlock globalBlock;
+    globalBlock.movable = (flags & kMoveable) != 0;
+    const X64GuestMemory* guest = activeGuestMemory();
+    if (guest != nullptr) globalBlock.memory = guest->allocator;
+    try {
+        std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+        g_globalMemoryBlocks.emplace(block, globalBlock);
+    } catch (const std::bad_alloc&) {
+        host_HeapFree(heap, 0, block, 0, 0, 0, 0, 0);
+        host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return block;
 }
-extern "C" uint64_t host_GlobalFree(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GlobalFree"); return 0;
+extern "C" uint64_t host_GlobalFree(uint64_t block, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    if (block == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+    auto it = g_globalMemoryBlocks.find(block);
+    if (it == g_globalMemoryBlocks.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return block;
+    }
+    if (it->second.movable && it->second.lockCount != 0)
+        return block;
+    if (host_HeapFree(processHeapHandle(), 0, block, 0, 0, 0, 0, 0) == 0)
+        return block;
+    g_globalMemoryBlocks.erase(it);
+    return 0;
 }
-extern "C" uint64_t host_GlobalLock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GlobalLock"); return 0;
+extern "C" uint64_t host_GlobalLock(uint64_t block, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t) {
+    std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+    auto it = g_globalMemoryBlocks.find(block);
+    if (it == g_globalMemoryBlocks.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (it->second.movable) {
+        if (it->second.lockCount == UINT32_MAX) {
+            host_SetLastError(8, 0, 0, 0, 0, 0, 0, 0);
+            return 0;
+        }
+        ++it->second.lockCount;
+    }
+    return block;
 }
-extern "C" uint64_t host_GlobalUnlock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "GlobalUnlock"); return 0;
+extern "C" uint64_t host_GlobalUnlock(uint64_t block, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t) {
+    std::lock_guard<std::mutex> lock(g_globalMemoryMutex);
+    auto it = g_globalMemoryBlocks.find(block);
+    if (it == g_globalMemoryBlocks.end()) {
+        host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!it->second.movable) return 0;
+    if (it->second.lockCount == 0) {
+        host_SetLastError(158, 0, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    --it->second.lockCount;
+    host_SetLastError(0, 0, 0, 0, 0, 0, 0, 0);
+    return it->second.lockCount != 0;
 }
 // InitOnceBeginInitialize(pInitOnce, flags, pfPending, lpContext). pfPending is
 // a BOOL (4 bytes) and lpContext receives the pointer stored by
