@@ -51,6 +51,14 @@ int main() {
     std::printf("probe: built_in=%d d3d11=%d dxgi=%d detail=\"%s\"\n",
                 probe.builtIn ? 1 : 0, probe.d3d11Loaded ? 1 : 0,
                 probe.dxgiLoaded ? 1 : 0, probe.detail.c_str());
+#if !defined(ROTTR_HAVE_DXVK)
+    const rottr::DxvkDeviceCreationProbe deviceProbe =
+            rottr::probeDxvkDeviceCreation();
+    if (!expect(!deviceProbe.attempted && !deviceProbe.succeeded &&
+                        !deviceProbe.detail.empty(),
+                "a host build without DXVK must not claim a D3D11 device attempt"))
+        return 1;
+#endif
 
     // 2. Probe state and probe log lines reach the report as JSON.
     const char* root = std::getenv("ROTTR_TEST_TMP");
@@ -111,8 +119,10 @@ int main() {
         return 1;
     }
     if (!expect(contains(text, "\"dxvk\":") &&
-                        contains(text, "\"library_probe_recorded\": true"),
-                "the report must carry the library probe result")) {
+                        contains(text, "\"library_probe_recorded\": true") &&
+                        contains(text, "\"d3d11_error\":") &&
+                        contains(text, "\"dxgi_error\":"),
+                "the report must carry library paths, errors and the probe result")) {
         std::fprintf(stderr, "  report=\"%s\"\n", text.c_str());
         return 1;
     }

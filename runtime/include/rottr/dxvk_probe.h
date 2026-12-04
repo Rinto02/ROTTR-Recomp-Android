@@ -21,12 +21,22 @@ struct DxvkLibraryProbe {
     // Absolute path the loader reports for each library, empty when absent.
     std::string d3d11Path;
     std::string dxgiPath;
+    std::string d3d11Error;
+    std::string dxgiError;
     // Honest reason when anything above is false.
     std::string detail;
 };
 
-// Queries the dynamic loader. Cheap enough to call per device creation, but the
-// caller typically records it once.
+struct DxvkDeviceCreationProbe {
+    bool attempted = false;
+    bool succeeded = false;
+    uint32_t hr = 0;
+    std::string detail;
+};
+
+// Opens the DXVK libraries and resolves the D3D11/DXGI entry points.
 DxvkLibraryProbe probeDxvkLibraries();
+// Calls D3D11CreateDevice once using the loaded DXVK library.
+DxvkDeviceCreationProbe probeDxvkDeviceCreation();
 
 }  // namespace rottr

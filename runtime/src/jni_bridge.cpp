@@ -501,6 +501,31 @@ std::string attempt_guest_startup(GuestImageState& state,
                                   const std::u16string& commandLineArguments,
                                   rottr::BootReportSession& reportSession,
                                   rottr::BootReportData& reportData) {
+    // R2.1: prove the DXVK libraries and D3D11 device path before executing
+    // any guest DLL entry point. This is a host diagnostic, not BOOT_OK.
+    rottr::logDxvkLoadStart();
+    const rottr::DxvkLibraryProbe dxvkLibraries = rottr::probeDxvkLibraries();
+    rottr::recordDxvkLibraryProbe(dxvkLibraries);
+    if (dxvkLibraries.d3d11EntryResolved) {
+        rottr::logDxvkDeviceCreationStart();
+        const rottr::DxvkDeviceCreationProbe deviceProbe =
+                rottr::probeDxvkDeviceCreation();
+        if (deviceProbe.attempted) {
+            rottr::logDxvkDeviceCreationResult(
+                    deviceProbe.succeeded, deviceProbe.hr);
+        } else {
+            rottr::logBootReport(
+                    ("DXVK D3D11 device probe skipped: " +
+                     deviceProbe.detail).c_str());
+        }
+    } else {
+        const std::string reason = dxvkLibraries.d3d11Error.empty()
+                ? dxvkLibraries.detail : dxvkLibraries.d3d11Error;
+        rottr::logBootReport(
+                ("DXVK D3D11 device probe skipped: " + reason).c_str());
+    }
+    rottr::logDxvkProbeComplete();
+
     rottr::settings_load("settings.ini");
     rottr::settings_set("launch.command_line",
                         utf16_to_utf8(commandLineArguments));

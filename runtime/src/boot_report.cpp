@@ -153,11 +153,13 @@ std::string dxvkProbeJson() {
            << ", \"d3d11_loaded\": "
            << (gDxvkProbe.d3d11Loaded ? "true" : "false")
            << ", \"d3d11_path\": " << jsonString(gDxvkProbe.d3d11Path)
+           << ", \"d3d11_error\": " << jsonString(gDxvkProbe.d3d11Error)
            << ", \"d3d11_entry_resolved\": "
            << (gDxvkProbe.d3d11EntryResolved ? "true" : "false")
            << ", \"dxgi_loaded\": "
            << (gDxvkProbe.dxgiLoaded ? "true" : "false")
            << ", \"dxgi_path\": " << jsonString(gDxvkProbe.dxgiPath)
+           << ", \"dxgi_error\": " << jsonString(gDxvkProbe.dxgiError)
            << ", \"dxgi_entry_resolved\": "
            << (gDxvkProbe.dxgiEntryResolved ? "true" : "false")
            << ", \"detail\": " << jsonString(gDxvkProbe.detail)
@@ -734,10 +736,6 @@ void logDxvkSwapchainCreationResult(bool success) {
 }
 
 void logDxvkDeviceCreationStart() {
-    {
-        std::lock_guard<std::mutex> lock(gProbeLogMutex);
-        gDxvkDeviceAttempted = true;
-    }
     logBootReport("DXVK load probe: D3D11 device creation started");
 }
 
