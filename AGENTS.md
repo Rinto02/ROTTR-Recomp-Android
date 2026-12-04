@@ -123,8 +123,10 @@ Owner decision (2 Dec 2026): the owner debugs on the phone later. Until then, wr
   - The loader records `S43 BINK: bink2w64.dll mapped base=… entry=… tls=… callbacks=…` in `probe_log`, so the phone log shows the mapped image, its entry point and TLS callback count. Frames and audio go through DXVK's D3D11 texture and the WINMM/XAudio2 host modules; the phone must show the intro.
 
 ### Phase H. App, build and final audit
-- [ ] **S44** Keep the game alive in the foreground (audit 2 Dec: wake lock only; no pause/resume test)
-- [ ] **S45** Analyze automatically when needed (audit 2 Dec: manual ANALYZE button only)
+- [ ] **S44** Keep the game alive in the foreground (code done, phone pending)
+  - `GameExecutionService` calls `startForeground` with a `mediaPlayback` service type and `MainActivity.onPause`/`onResume` pause and resume the guest threads. Needs a phone session across screen-off and app switching.
+- [ ] **S45** Analyze automatically when needed (code done, phone pending)
+  - `onPlayPressed` runs the census in a background thread when `census.json` is missing, then continues to the boot screen. Needs a phone run showing the file produced on first Play.
 - [x] **S46** Add a census coverage test
   - Host test: `import_report` classifies registered unsupported exports, lists them as `UNIMPL`, and rejects incomplete coverage.
 - [ ] **S47** Final connection audit (audit tool/test added; findings remain under review)
