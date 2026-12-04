@@ -251,3 +251,46 @@ All in `runtime/src/win32_host.cpp`. Real behaviour only, or a correct Windows e
 
 ## Order that gets the game furthest fastest
 1.1 → 1.2 → 1.5 → 1.4/1.6 → 2.1–2.7 → 5.1 → 5.4 → 3.x as the log names them → 6.x → 7.x.
+
+
+---
+
+## Round 2 TODO (4 Dec 2026, after boot report 20261204_053012)
+
+Done and committed (host build + ctest 83/83 pass): TODO 1.1–1.6, 2.1–2.12, 3.1, TEB-size fix (guest TEB is now `ROTTR_GUEST_TEB_SIZE` = 8 KiB; slots at +0x1480 were past the old 4 KiB page, which made `TlsSetValue` fail and steam_api64 / vcruntime140_1 DllMain return FALSE), `LoadLibraryExW` accepts `LOAD_LIBRARY_SEARCH_*` flags.
+Code only. Build and test on the host. No APK. Skip S32 (needs owner approval).
+
+### R1. Real bugs found from the last phone log
+- [ ] R1.1 `TlsSetValue/TlsGetValue` test with a real guest TEB: allocate exactly `ROTTR_GUEST_TEB_SIZE` through guest memory, set `activeGuestCpu()->gsBase`, call TlsAlloc/TlsSetValue(0..63) and an index >= 64 (expansion block). The old test used a 64 KiB host block, so it could not catch the bug.
+- [ ] R1.2 `InitializeCriticalSectionEx/AndSpinCount/InitializeCriticalSection` (`initializeCriticalSection` in `win32_host.cpp`): re-initialising an address that was never deleted fails with error 87. Windows allows it (stack memory is reused). Replace the old entry instead of failing. Add a test.
+- [ ] R1.3 Census (`census.cpp`): the phone census still marks `movss`, `movsd`, `xorps`, `movd`, `pxor`, `cdq`, `cdqe`, `cwde`, `bsr`, `por`, `pand`, `andps`, `psubusw`, `vzeroupper` as `executor_supported=false`, but `x64_exec.cpp` handles them (e.g. line ~5313 MOVSS). TODO 3.5 did not fix it. Make census ask the executor's real decoder/dispatch table. Add a test that fails if any mnemonic the executor handles is reported unsupported. Also `int3` (1.1M uses, padding) must not count as a problem.
+- [ ] R1.4 Census `unresolved_imports` lists 727 `api-ms-win-*` / `msvcrt.dll` imports that the loader does resolve (boot report says 0). Make census use the same resolver as the loader (api-set mapping + host exports).
+
+### R2. Prove DXVK and the frame without waiting for the game (S33, S36)
+- [ ] R2.1 In the JNI start path, before the guest runs: `dlopen` `libdxvk_d3d11.so` and `libdxvk_dxgi.so`, record the path and `dlerror`, resolve `D3D11CreateDevice` / `CreateDXGIFactory1`, call `D3D11CreateDevice`, record the HRESULT. Fill the existing boot-report `dxvk` block (`library_probe_recorded`, `d3d11_loaded`, `device_creation_attempted`, `device_creation_succeeded`, `device_creation_hr`). Right now every field is false because the game never reached D3D11.
+- [ ] R2.2 After R2.1 works: create a swap chain on the `ANativeWindow`, clear it to a solid colour and present one frame; record `presented_frames` in the boot report (currently `presented_frames=0`). Never print BOOT_OK from this probe.
+- [ ] R2.3 `graphics/d3d11_host.cpp` lines ~278 and ~378 return `E_NOTIMPL`: find which methods and implement them over the Vulkan/DXVK path, or fail with the correct D3D error and `rottrUnimplemented`.
+- [ ] R2.4 S35: write a test or tool step that takes the census's D3D11/DXGI imports and lists every method with no real body.
+
+### R3. Audio, input, video (S39–S43)
+- [ ] R3.1 `audio/xaudio_host.cpp` (E_NOTIMPL at ~165 and ~459), `audio/dsound_host.cpp` (~145, ~363), `audio/wasapi_host.cpp` (~153): replace each `E_NOTIMPL` that the game can reach with a real implementation through `voice_mixer`, or the correct documented HRESULT.
+- [ ] R3.2 `directinput_host.cpp` `E_NOTIMPL` and `dinput8.dll` UNIMPL: implement DirectInput8 device enumeration (gamepad from the Android input bridge) or return `DIERR_*` correctly.
+- [ ] R3.3 S43: Bink (`bink2w64.dll`) frame upload path: connect the decoded frame texture to the swap chain; audio to the mixer.
+
+### R4. Remaining honest stubs (127 UNIMPL functions)
+Counts: ws2_32 34 (mostly ordinals), kernel32 26, wldap32 16, gdi32 12, hid 10, dbghelp 9, msacm32 4, shell32 3, secur32 3, setupapi 2, bcrypt 2, d3d11 2, uxtheme/shlwapi/ole32/normaliz/mswsock/dinput8 1 each.
+- [ ] R4.1 kernel32 (26 left, listed by `grep rottrUnimplemented runtime/src/win32_host.cpp`): implement the ones the game or its DLLs call; every other one must `SetLastError(ERROR_CALL_NOT_IMPLEMENTED)` (120), not return 0 with no error. `DebugBreak` was the only one the phone log named.
+- [ ] R4.2 gdi32: CreateFontW, GetTextExtentPoint32W, SetTextColor, SetBkMode, CreateCompatibleBitmap, BitBlt, StretchBlt, GetObjectW, DeleteDC. Implement a minimal software DC that real callers can use, or return correct failure values.
+- [ ] R4.3 hid.dll (HidD_*, HidP_*): needed only for controller probing. Return `FALSE` with `ERROR_NOT_SUPPORTED`, or back them with the Android input bridge.
+- [ ] R4.4 dbghelp Sym*: return documented failures with the right last-error. secur32, shell32, setupapi, wldap32: same rule.
+- [ ] R4.5 `bcrypt.dll` `BCryptCreateHash` / `BCryptOpenAlgorithmProvider` still UNIMPL for some algorithm ids: implement SHA-1/SHA-256/MD5 and AES via a real library already in the repo, or return `STATUS_NOT_SUPPORTED`.
+- [ ] R4.6 Placeholders: `performance.cpp` `perf_print_report` (log through Android log or delete it); `FormatMessageW` non-system flags (`win32_host.cpp` ~7906) produce a placeholder, implement `FORMAT_MESSAGE_FROM_STRING` and `FROM_HMODULE` properly.
+
+### R5. App side
+- [ ] R5.1 S45: run ANALYZE automatically before the first Play when no census exists for the current game build (Java, `MainActivity`).
+- [ ] R5.2 S44: pause/resume test for the guest thread pause code (host test with fake threads).
+- [ ] R5.3 S12: confirm `saf_set_writer` is called in `jni_bridge.cpp` and a save written by the guest reaches the SAF folder.
+- [ ] R5.4 S47 final audit: run the audit tool, fix every finding it lists, then tick S47.
+
+### R6. Do not tick (phone proof only)
+S33, S36, S37 (BC is supported natively: `textureCompressionBC=1`, so the fallback decoder is not needed on this phone; record that), S38, S39, S40, S41, S43, S48. Mark "(code done, phone pending)".
