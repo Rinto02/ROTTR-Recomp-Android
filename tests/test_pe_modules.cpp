@@ -10,7 +10,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -603,6 +608,56 @@ int main() {
                 "GetProcAddress must resolve a loaded guest DLL export"))
         return 1;
 
+    uint64_t lastError = 0;
+    const char missingExportName[] = "MissingFunc";
+    const uint64_t missingExportAddress = guestBase + 0xff140U;
+    if (!expect(rottr_guest_write(memory, missingExportAddress,
+                                  missingExportName,
+                                  sizeof(missingExportName)) == 0,
+                "write missing export name"))
+        return 1;
+    const char* testRoot = std::getenv("ROTTR_TEST_TMP");
+    const std::string reportDirectory =
+            std::string(testRoot == nullptr ? "/tmp" : testRoot) +
+            "/rottr_getprocaddr_report";
+    std::error_code reportError;
+    std::filesystem::create_directories(reportDirectory, reportError);
+    if (!expect(!reportError, "create GetProcAddress report directory"))
+        return 1;
+    {
+        rottr::BootReportSession reportSession(reportDirectory);
+        if (!expect(reportSession.ready(), reportSession.error().c_str()))
+            return 1;
+        apiCpu.gpr[1] = base->base();
+        apiCpu.gpr[2] = missingExportAddress;
+        uint64_t missingExport = 1;
+        if (!expect(rottr::callHostProc(getProcAddress, apiCpu, guest,
+                                        missingExport) &&
+                            missingExport == 0,
+                    "GetProcAddress must fail for a missing named export"))
+            return 1;
+        if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
+                            lastError == 127,
+                    "missing guest export must report ERROR_PROC_NOT_FOUND"))
+            return 1;
+        rottr::BootReportData report;
+        report.stopReason = "test";
+        if (!expect(reportSession.finish(report),
+                    "write GetProcAddress missing-export diagnostics"))
+            return 1;
+        std::ifstream reportFile(reportSession.reportPath());
+        const std::string reportText{
+                std::istreambuf_iterator<char>(reportFile),
+                std::istreambuf_iterator<char>()};
+        if (!expect(reportText.find("\"base.dll!MissingFunc\"") !=
+                            std::string::npos,
+                    "missing GetProcAddress export must log module and function"))
+            return 1;
+    }
+    std::filesystem::remove_all(reportDirectory, reportError);
+    if (!expect(!reportError, "remove GetProcAddress report directory"))
+        return 1;
+
     apiCpu.gpr[1] = wideName;
     apiCpu.gpr[2] = 0;
     apiCpu.gpr[8] = 0x2;  // LOAD_LIBRARY_AS_DATAFILE
@@ -612,7 +667,6 @@ int main() {
                         rejectedDataFile == 0,
                 "unsupported datafile loading must fail without mapping code"))
         return 1;
-    uint64_t lastError = 0;
     if (!expect(rottr::callHostProc(getLastError, apiCpu, guest, lastError) &&
                         lastError == 50,
                 "datafile loading must report ERROR_NOT_SUPPORTED"))

@@ -2145,6 +2145,14 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
                                         uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     std::string moduleName;
+    std::string functionName;
+    const bool byOrdinal = procName <= 0xffffU;
+    if (byOrdinal) {
+        functionName = "#" + std::to_string(procName);
+    } else if (!copyGuestString(procName, functionName)) {
+        g_lastError = 87;
+        return 0;
+    }
     {
         std::lock_guard<std::mutex> lock(g_loadedHostModulesMutex);
         const auto it = g_loadedHostModuleHandles.find(module);
@@ -2158,29 +2166,25 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
             address = resolveHostExport(moduleName, {},
                                         static_cast<uint16_t>(procName), true);
         } else {
-            std::string functionName;
-            if (!copyGuestString(procName, functionName)) {
-                g_lastError = 87;
-                return 0;
-            }
             address = resolveHostExport(moduleName, functionName, 0, false);
         }
     } else {
-        std::string functionName;
-        const bool byOrdinal = procName <= 0xffffU;
-        if (!byOrdinal && !copyGuestString(procName, functionName)) {
-            g_lastError = 87;
+        PeModuleRegistry* registry = activeGuestModuleRegistry();
+        PeImage* image =
+                registry == nullptr ? nullptr : registry->findModuleByBase(module);
+        if (image == nullptr) {
+            g_lastError = 6;
             return 0;
         }
-        PeModuleRegistry* registry = activeGuestModuleRegistry();
-        if (registry != nullptr)
-            registry->resolveModuleExport(
-                    module, functionName, static_cast<uint16_t>(procName),
-                    byOrdinal, address);
-        else
-            g_lastError = 6;
+        moduleName = registry->moduleName(image);
+        registry->resolveModuleExport(
+                module, functionName, static_cast<uint16_t>(procName),
+                byOrdinal, address);
     }
-    if (address == 0) g_lastError = 127;
+    if (address == 0) {
+        rottrUnimplemented(moduleName.c_str(), functionName.c_str());
+        g_lastError = 127;
+    }
     return address;
 }
 extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
