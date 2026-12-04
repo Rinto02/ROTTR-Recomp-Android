@@ -445,6 +445,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        LogUtils.i(TAG, "onPause");
         if (!NativeBridge.pauseGameExecution())
             LogUtils.e(TAG, "Could not safely pause guest threads before backgrounding");
         if (inputManager != null) {
@@ -501,7 +502,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onPause() { LogUtils.i(TAG, "onPause"); super.onPause(); }
     @Override protected void onStop() { LogUtils.i(TAG, "onStop"); super.onStop(); }
 
     @Override public void onTrimMemory(int level) {

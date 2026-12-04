@@ -200,10 +200,10 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
             case KeyEvent.KEYCODE_A: return 0x0004;
             case KeyEvent.KEYCODE_D: return 0x0008;
             case KeyEvent.KEYCODE_ENTER: return 0x0010;
-            case KeyEvent.KEYCODE_BACKSPACE: return 0x0020;
+            case KeyEvent.KEYCODE_DEL: return 0x0020;
             case KeyEvent.KEYCODE_SPACE: return 0x1000;
-            case KeyEvent.KEYCODE_LEFT_SHIFT: return 0x0100;
-            case KeyEvent.KEYCODE_LEFT_CTRL: return 0x0200;
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return 0x0100;
+            case KeyEvent.KEYCODE_CTRL_LEFT: return 0x0200;
             default: return 0;
         }
     }
