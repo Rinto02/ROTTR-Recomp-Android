@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
@@ -32,9 +34,23 @@ public class MainActivity extends Activity {
     private boolean censusRunning;
     private AlertDialog censusDialog;
     private PowerManager.WakeLock wakeLock;
+    private InputManager inputManager;
+    private final InputManager.InputDeviceListener inputDeviceListener =
+            new InputManager.InputDeviceListener() {
+                @Override public void onInputDeviceAdded(int deviceId) {
+                    refreshPhysicalControllerConnection();
+                }
+                @Override public void onInputDeviceRemoved(int deviceId) {
+                    refreshPhysicalControllerConnection();
+                }
+                @Override public void onInputDeviceChanged(int deviceId) {
+                    refreshPhysicalControllerConnection();
+                }
+            };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        NativeBridge.setVibrationContext(this);
         LogUtils.init(this);
         LogUtils.i(TAG, "onCreate entered; native library loaded=" + NativeBridge.isNativeAvailable());
         if (NativeBridge.isNativeAvailable()) {
@@ -270,6 +286,7 @@ public class MainActivity extends Activity {
     }
 
     private void showBootScreen() {
+        refreshPhysicalControllerConnection();
         acquireWakeLock();
         GameExecutionService.start(this);  // S44: start foreground service
         BootScreen boot = new BootScreen(this, this::showLauncher);
@@ -408,6 +425,12 @@ public class MainActivity extends Activity {
     @Override protected void onStart() { super.onStart(); LogUtils.i(TAG, "onStart"); }
     @Override protected void onResume() {
         super.onResume();
+        if (inputManager == null)
+            inputManager = (InputManager) getSystemService(INPUT_SERVICE);
+        if (inputManager != null) {
+            inputManager.registerInputDeviceListener(inputDeviceListener, null);
+            refreshPhysicalControllerConnection();
+        }
         LogUtils.init(this);
         LogUtils.i(TAG, "onResume");
         if (LogUtils.isRootStorageAvailable()) {
@@ -418,6 +441,34 @@ public class MainActivity extends Activity {
         }
         if (launcher != null) launcher.refreshStatus();
         logMemoryStatus("onResume");
+    }
+
+    @Override protected void onPause() {
+        if (inputManager != null) {
+            inputManager.unregisterInputDeviceListener(inputDeviceListener);
+            inputManager = null;
+        }
+        setPhysicalControllerConnected(false);
+        super.onPause();
+    }
+
+    private void refreshPhysicalControllerConnection() {
+        if (inputManager == null) return;
+        boolean connected = false;
+        for (int deviceId : inputManager.getInputDeviceIds()) {
+            InputDevice device = inputManager.getInputDevice(deviceId);
+            if (device != null && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
+                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK)
+                    || device.supportsSource(InputDevice.SOURCE_DPAD))) {
+                connected = true;
+                break;
+            }
+        }
+        setPhysicalControllerConnected(connected);
+    }
+
+    private void setPhysicalControllerConnected(boolean connected) {
+        NativeBridge.setPhysicalControllerConnected(connected);
     }
 
     private void showRootStoragePrompt() {

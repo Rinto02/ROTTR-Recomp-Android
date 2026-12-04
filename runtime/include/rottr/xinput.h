@@ -13,7 +13,16 @@ void rottr_xinput_set_state(uint16_t buttons, uint8_t leftTrigger,
                             uint8_t rightTrigger, int16_t thumbLX, int16_t thumbLY,
                             int16_t thumbRX, int16_t thumbRY);
 
-// Marks a controller connected or disconnected.
+// Publishes physical Android controller input independently of virtual touch
+// controls. Buttons from both sources are combined; physical axes take priority.
+void rottr_xinput_set_physical_button(uint16_t button, bool pressed);
+void rottr_xinput_set_physical_trigger(bool left, uint8_t value);
+void rottr_xinput_set_physical_axes(uint8_t leftTrigger, uint8_t rightTrigger,
+                                    int16_t thumbLX, int16_t thumbLY,
+                                    int16_t thumbRX, int16_t thumbRY);
+void rottr_xinput_set_physical_connected(bool connected);
+
+// Marks the virtual touch controller connected or disconnected.
 void rottr_xinput_set_connected(bool connected);
 
 }  // namespace rottr

@@ -100,6 +100,9 @@ void log_line(bool isError, const char* message) {
 
 ANativeWindow* g_window = nullptr;
 std::mutex g_wsiWindowMutex;
+std::mutex g_xinputJavaMutex;
+jclass g_nativeBridgeClass = nullptr;
+jmethodID g_vibrationMethod = nullptr;
 // S36: counts replacements of the Android Surface the guest swapchain draws on.
 std::atomic<uint32_t> g_wsiWindowGeneration{0};
 std::unique_ptr<rottr::VulkanRenderer> g_renderer;
@@ -1121,6 +1124,49 @@ extern "C" bool rottr_wsi_android_display(uint32_t* width, uint32_t* height,
 
 extern "C" {
 
+extern "C" void rottr_xinput_vibrate(uint16_t left, uint16_t right) {
+    JavaVM* vm = g_jvm;
+    if (vm == nullptr) {
+        if (left != 0 || right != 0)
+            LOGE("XInput vibration requested before JNI VM initialization");
+        return;
+    }
+
+    JNIEnv* env = nullptr;
+    const jint envResult = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    const bool attached = envResult == JNI_EDETACHED;
+    if (attached && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+        LOGE("Could not attach XInput vibration thread to the Java VM");
+        return;
+    }
+    if (!attached && envResult != JNI_OK) {
+        LOGE("Could not access JNI environment for XInput vibration");
+        return;
+    }
+
+    jclass callbackClass = nullptr;
+    jmethodID callbackMethod = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_xinputJavaMutex);
+        callbackClass = g_nativeBridgeClass;
+        callbackMethod = g_vibrationMethod;
+    }
+    if (callbackClass == nullptr || callbackMethod == nullptr) {
+        if (left != 0 || right != 0)
+            LOGE("XInput vibration callback is not initialized");
+    } else {
+        env->CallStaticVoidMethod(callbackClass, callbackMethod,
+                                  static_cast<jint>(left),
+                                  static_cast<jint>(right));
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            LOGE("Java XInput vibration callback failed");
+        }
+    }
+    if (attached) vm->DetachCurrentThread();
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeX64RuntimeStatus(JNIEnv* env, jclass) {
     const std::string status = rottr::describeWindowsX64ExecutionBackend();
@@ -1631,6 +1677,7 @@ Java_com_rottr_recomp_NativeBridge_nativeReleaseGameImage(JNIEnv*, jclass) {
     if (!stop_guest_execution()) return;
     g_guestSwapchainActive.store(false);
     rottr::rottr_xinput_set_connected(false);
+    rottr::rottr_xinput_set_physical_connected(false);
     std::lock_guard<std::mutex> lock(g_guestImageMutex);
     ++g_guestImageGeneration;
     g_guestImage.reset();
@@ -1735,9 +1782,30 @@ Java_com_rottr_recomp_NativeBridge_nativeReleaseSurface(JNIEnv*, jclass) {
 }
 
 JNIEXPORT void JNICALL
-Java_com_rottr_recomp_NativeBridge_nativeInitTouchControls(JNIEnv*, jclass,
+Java_com_rottr_recomp_NativeBridge_nativeInitTouchControls(JNIEnv* env, jclass clazz,
                                                            jint width, jint height) {
     if (width <= 0 || height <= 0) return;
+    if (g_jvm == nullptr) env->GetJavaVM(&g_jvm);
+    {
+        std::lock_guard<std::mutex> lock(g_xinputJavaMutex);
+        if (g_nativeBridgeClass == nullptr) {
+            jclass globalClass = static_cast<jclass>(env->NewGlobalRef(clazz));
+            if (globalClass == nullptr) {
+                LOGE("Could not retain NativeBridge class for XInput vibration");
+            } else {
+                jmethodID method = env->GetStaticMethodID(
+                        globalClass, "vibrateFromGuest", "(II)V");
+                if (method == nullptr || env->ExceptionCheck()) {
+                    if (env->ExceptionCheck()) env->ExceptionClear();
+                    env->DeleteGlobalRef(globalClass);
+                    LOGE("NativeBridge.vibrateFromGuest(int,int) is unavailable");
+                } else {
+                    g_nativeBridgeClass = globalClass;
+                    g_vibrationMethod = method;
+                }
+            }
+        }
+    }
     touch_controls_init(width, height);
     LOGI("Virtual touch controls connected to guest XInput: %dx%d", width, height);
 }
@@ -1758,6 +1826,46 @@ JNIEXPORT void JNICALL
 Java_com_rottr_recomp_NativeBridge_nativeTouchUp(JNIEnv*, jclass, jint pointerId,
                                                  jint x, jint y) {
     touch_controls_on_touch_up_c(pointerId, x, y);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeGamepadButton(JNIEnv*, jclass, jint button,
+                                                       jboolean pressed) {
+    if (button <= 0 || button > 0xffff) return;
+    const uint16_t mask = static_cast<uint16_t>(button);
+    constexpr uint16_t kXInputButtons = 0xf3ff;
+    if ((mask & static_cast<uint16_t>(~kXInputButtons)) != 0
+            || (mask & static_cast<uint16_t>(mask - 1)) != 0) {
+        LOGW("Ignoring invalid Android gamepad button mask: 0x%x", button);
+        return;
+    }
+    rottr::rottr_xinput_set_physical_button(mask, pressed == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeGamepadTrigger(JNIEnv*, jclass, jboolean left,
+                                                        jboolean pressed) {
+    rottr::rottr_xinput_set_physical_trigger(left == JNI_TRUE,
+                                              pressed == JNI_TRUE ? 255 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeGamepadAxes(JNIEnv*, jclass,
+        jint leftTrigger, jint rightTrigger, jint thumbLX, jint thumbLY,
+        jint thumbRX, jint thumbRY) {
+    rottr::rottr_xinput_set_physical_axes(
+            static_cast<uint8_t>(std::clamp(leftTrigger, 0, 255)),
+            static_cast<uint8_t>(std::clamp(rightTrigger, 0, 255)),
+            static_cast<int16_t>(std::clamp(thumbLX, -32768, 32767)),
+            static_cast<int16_t>(std::clamp(thumbLY, -32768, 32767)),
+            static_cast<int16_t>(std::clamp(thumbRX, -32768, 32767)),
+            static_cast<int16_t>(std::clamp(thumbRY, -32768, 32767)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_rottr_recomp_NativeBridge_nativeSetPhysicalControllerConnected(
+        JNIEnv*, jclass, jboolean connected) {
+    rottr::rottr_xinput_set_physical_connected(connected == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL

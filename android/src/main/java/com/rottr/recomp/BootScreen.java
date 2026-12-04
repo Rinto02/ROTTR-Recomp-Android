@@ -2,6 +2,9 @@ package com.rottr.recomp;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.View;
@@ -30,6 +33,8 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
     public BootScreen(Activity activity, Runnable onBack) {
         super(activity);
         setBackgroundColor(Color.BLACK);
+        setFocusableInTouchMode(true);
+        requestFocus();
 
         surfaceView = new SurfaceView(activity);
         surfaceView.getHolder().addCallback(this);
@@ -114,6 +119,123 @@ public final class BootScreen extends FrameLayout implements SurfaceHolder.Callb
         lines.append(line).append('\n');
         LogUtils.i("ROTTR-Boot", line);
         refresh();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int source = event.getSource();
+        boolean controller = (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (source & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD;
+        int button = xinputButtonForKey(event.getKeyCode());
+        if (!controller && button == 0
+                && event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_L2
+                && event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_R2)
+            return super.dispatchKeyEvent(event);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2
+                || event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_R2) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                NativeBridge.gamepadTrigger(
+                        event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2, true);
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                NativeBridge.gamepadTrigger(
+                        event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2, false);
+                return true;
+            }
+        }
+        if (button == 0) return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            NativeBridge.gamepadButton(button, true);
+            return true;
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            NativeBridge.gamepadButton(button, false);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        int source = event.getSource();
+        boolean controller = (source & InputDevice.SOURCE_JOYSTICK)
+                == InputDevice.SOURCE_JOYSTICK
+                || (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+        InputDevice device = event.getDevice();
+        if (!controller || device == null
+                || (event.getAction() != MotionEvent.ACTION_MOVE
+                    && event.getAction() != MotionEvent.ACTION_HOVER_MOVE)) {
+            return super.dispatchGenericMotionEvent(event);
+        }
+        NativeBridge.setPhysicalControllerConnected(true);
+        int leftX = normalizeStick(event, device, source, MotionEvent.AXIS_X, MotionEvent.AXIS_X);
+        int leftY = -normalizeStick(event, device, source, MotionEvent.AXIS_Y, MotionEvent.AXIS_Y);
+        int rightX = normalizeStick(event, device, source, MotionEvent.AXIS_RX, MotionEvent.AXIS_Z);
+        int rightY = -normalizeStick(event, device, source, MotionEvent.AXIS_RY, MotionEvent.AXIS_RZ);
+        int leftTrigger = normalizeTrigger(event, device, source,
+                MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
+        int rightTrigger = normalizeTrigger(event, device, source,
+                MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
+        NativeBridge.gamepadAxes(leftTrigger, rightTrigger, leftX, leftY, rightX, rightY);
+        return true;
+    }
+
+    private static int xinputButtonForKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP: return 0x0001;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 0x0002;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 0x0004;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 0x0008;
+            case KeyEvent.KEYCODE_BUTTON_START: return 0x0010;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 0x0020;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return 0x0040;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return 0x0080;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 0x0100;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 0x0200;
+            case KeyEvent.KEYCODE_BUTTON_A: return 0x1000;
+            case KeyEvent.KEYCODE_BUTTON_B: return 0x2000;
+            case KeyEvent.KEYCODE_BUTTON_X: return 0x4000;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 0x8000;
+            case KeyEvent.KEYCODE_W: return 0x0001;
+            case KeyEvent.KEYCODE_S: return 0x0002;
+            case KeyEvent.KEYCODE_A: return 0x0004;
+            case KeyEvent.KEYCODE_D: return 0x0008;
+            case KeyEvent.KEYCODE_ENTER: return 0x0010;
+            case KeyEvent.KEYCODE_BACKSPACE: return 0x0020;
+            case KeyEvent.KEYCODE_SPACE: return 0x1000;
+            case KeyEvent.KEYCODE_LEFT_SHIFT: return 0x0100;
+            case KeyEvent.KEYCODE_LEFT_CTRL: return 0x0200;
+            default: return 0;
+        }
+    }
+
+    private static int normalizeStick(MotionEvent event, InputDevice device, int source,
+                                      int primaryAxis, int fallbackAxis) {
+        int axis = device.getMotionRange(primaryAxis, source) != null
+                ? primaryAxis : fallbackAxis;
+        float value = event.getAxisValue(axis);
+        InputDevice.MotionRange range = device.getMotionRange(axis, source);
+        float min = range == null ? -1.0f : range.getMin();
+        float max = range == null ? 1.0f : range.getMax();
+        float center = (min + max) * 0.5f;
+        float halfRange = value >= center ? max - center : center - min;
+        float normalized = halfRange > 0 ? (value - center) / halfRange : 0;
+        if (range != null && range.getFlat() > 0 && halfRange > 0
+                && Math.abs(value - center) <= range.getFlat()) normalized = 0;
+        normalized = Math.max(-1.0f, Math.min(1.0f, normalized));
+        return Math.round(normalized * 32767.0f);
+    }
+
+    private static int normalizeTrigger(MotionEvent event, InputDevice device, int source,
+                                        int primaryAxis, int fallbackAxis) {
+        int axis = device.getMotionRange(primaryAxis, source) != null
+                ? primaryAxis : fallbackAxis;
+        float value = event.getAxisValue(axis);
+        InputDevice.MotionRange range = device.getMotionRange(axis, source);
+        float min = range == null ? 0.0f : range.getMin();
+        float max = range == null ? 1.0f : range.getMax();
+        float normalized = max > min ? (value - min) / (max - min) : 0;
+        normalized = Math.max(0.0f, Math.min(1.0f, normalized));
+        return Math.round(normalized * 255.0f);
     }
 
     private void refresh() {

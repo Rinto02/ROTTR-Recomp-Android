@@ -4,11 +4,18 @@ import android.content.ContentResolver;
 import android.net.Uri;
 import android.util.Log;
 import android.view.Surface;
+import android.content.Context;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 
 /** JNI bridge to the native Vulkan renderer. Call from the UI thread. */
 public final class NativeBridge {
     private static final String TAG = "ROTTR-NativeBridge";
     private static final boolean sNativeAvailable;
+    private static volatile Vibrator sVibrator;
+    private static int sLastVibrationLeft = -1;
+    private static int sLastVibrationRight = -1;
 
     static {
         boolean loaded;
@@ -51,6 +58,48 @@ public final class NativeBridge {
 
     public static void touchUp(int pointerId, int x, int y) {
         if (sNativeAvailable) nativeTouchUp(pointerId, x, y);
+    }
+
+    public static void gamepadButton(int button, boolean pressed) {
+        if (sNativeAvailable) nativeGamepadButton(button, pressed);
+    }
+
+    public static void gamepadTrigger(boolean left, boolean pressed) {
+        if (sNativeAvailable) nativeGamepadTrigger(left, pressed);
+    }
+
+    public static void gamepadAxes(int leftTrigger, int rightTrigger,
+                                   int thumbLX, int thumbLY, int thumbRX, int thumbRY) {
+        if (sNativeAvailable) nativeGamepadAxes(leftTrigger, rightTrigger,
+                thumbLX, thumbLY, thumbRX, thumbRY);
+    }
+
+    public static void setPhysicalControllerConnected(boolean connected) {
+        if (sNativeAvailable) nativeSetPhysicalControllerConnected(connected);
+    }
+
+    public static void setVibrationContext(Context context) {
+        sVibrator = (Vibrator) context.getApplicationContext()
+                .getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    public static synchronized void vibrateFromGuest(int left, int right) {
+        Vibrator vibrator = sVibrator;
+        if (vibrator == null || !vibrator.hasVibrator()) return;
+        left = Math.max(0, Math.min(65535, left));
+        right = Math.max(0, Math.min(65535, right));
+        if (left == sLastVibrationLeft && right == sLastVibrationRight) return;
+        sLastVibrationLeft = left;
+        sLastVibrationRight = right;
+        int amplitude = (int) Math.round(Math.max(left, right) * 255.0 / 65535.0);
+        if (amplitude == 0) {
+            vibrator.cancel();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createWaveform(
+                    new long[] {0, 1000}, new int[] {amplitude, amplitude}, 0));
+        } else {
+            vibrator.vibrate(new long[] {0, 1000}, 0);
+        }
     }
 
     /** Current guest instruction rate, sampled by the boot-screen overlay. */
@@ -137,6 +186,12 @@ public final class NativeBridge {
     private static native void nativeTouchDown(int pointerId, int x, int y);
     private static native void nativeTouchMove(int pointerId, int x, int y);
     private static native void nativeTouchUp(int pointerId, int x, int y);
+    private static native void nativeGamepadButton(int button, boolean pressed);
+    private static native void nativeGamepadTrigger(boolean left, boolean pressed);
+    private static native void nativeGamepadAxes(int leftTrigger, int rightTrigger,
+                                                 int thumbLX, int thumbLY,
+                                                 int thumbRX, int thumbRY);
+    private static native void nativeSetPhysicalControllerConnected(boolean connected);
     private static native void nativeSetStagesDone(int count);
     private static native void nativeTrimMemory(int level);
 }

@@ -729,6 +729,13 @@ target_include_directories(test_s41_waveout PRIVATE runtime/include runtime/src)
 target_compile_options(test_s41_waveout PRIVATE -Wall -Wextra -Werror)
 add_test(NAME s41_waveout COMMAND test_s41_waveout)
 
+add_executable(test_xinput_state tests/test_xinput_state.cpp
+    runtime/src/input/xinput_host.cpp)
+target_link_libraries(test_xinput_state PRIVATE rottr_core)
+target_include_directories(test_xinput_state PRIVATE runtime/include runtime/src)
+target_compile_options(test_xinput_state PRIVATE -Wall -Wextra -Werror)
+add_test(NAME xinput_state COMMAND test_xinput_state)
+
 # S36: swapchain/present policy and presented-frame statistics.
 add_executable(test_s39_audio_mix tests/test_s39_audio_mix.cpp
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src/audio/audio_mix.cpp)
