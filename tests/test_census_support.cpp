@@ -1,6 +1,7 @@
 #include "pe_fixture.h"
 
 #include "rottr/census.h"
+#include "rottr/x64_exec.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -81,6 +82,21 @@ int main() {
             return 1;
         }
     }
+
+    // A3: the coverage query is the decoder-facing API, so it must not depend
+    // on the case of the mnemonic string. An upper-case mnemonic from a
+    // different Zydis revision used to report every handled instruction as
+    // unsupported in census.json.
+    if (!expect(rottr::x64ExecutorSupportsMnemonic("MOVSS") &&
+                        rottr::x64ExecutorSupportsMnemonic("XORPS") &&
+                        rottr::x64ExecutorSupportsMnemonic("MOVAPS") &&
+                        rottr::x64ExecutorSupportsMnemonic("ADC"),
+                "executor coverage must not depend on mnemonic case"))
+        return 1;
+    if (!expect(!rottr::x64ExecutorSupportsMnemonic("MOVSSY") &&
+                        !rottr::x64ExecutorSupportsMnemonic(""),
+                "unknown mnemonics must stay unsupported"))
+        return 1;
 
     // R1.4: API-set contracts must resolve through the same provider mapping
     // as PeModuleRegistry, while app-local CRT DLL exports remain discoverable.

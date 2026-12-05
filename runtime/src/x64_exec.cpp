@@ -10,6 +10,8 @@
 #include "rottr/x64_decode.h"
 #include "rottr/x64_vex_support.h"
 
+#include <cctype>
+
 extern "C" uint64_t host_SetLastError(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" {
 // SoftFloat's headers pick the extFloat80_t field order from LITTLEENDIAN, and
@@ -7262,6 +7264,13 @@ bool x64ExecIsDefaultBackend() {
 
 bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
     if (mnemonic == nullptr) return false;
+    // A3: the census passes Zydis' mnemonic strings, which are lower-case in
+    // the pinned decoder; accept either case so a decoder change cannot turn
+    // every supported instruction into "executor_supported": false.
+    std::string lowered(mnemonic);
+    for (char& c : lowered)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    mnemonic = lowered.c_str();
     if (x64VexMnemonicSupported(mnemonic)) return true;
 
     static const std::unordered_set<std::string> supported = {
