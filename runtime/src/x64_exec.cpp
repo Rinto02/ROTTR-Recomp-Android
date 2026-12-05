@@ -1606,7 +1606,12 @@ Executor::Flow Executor::execMul(bool signedMul, int operands) {
         uint64_t dst = 0;
         if (!load(dstLoc, dst)) return Flow::Fail;
         dst &= maskFor(dstLoc.size);
-        const uint64_t src = rm & maskFor(dstLoc.size);
+        // Two-operand IMUL is dst = dst * ops[1]; ops[0] was loaded above as
+        // the one-operand form's multiplicand and must not be reused here.
+        Loc srcLoc2;
+        uint64_t src = 0;
+        if (!locate(ops[1], srcLoc2) || !load(srcLoc2, src)) return Flow::Fail;
+        src &= maskFor(dstLoc.size);
         __int128 prod = signedMul ? (__int128)signExtend(dst, dstLoc.size) * (__int128)signExtend(src, dstLoc.size)
                                  : (__int128)((unsigned __int128)dst * src);
         const uint64_t result = static_cast<uint64_t>(prod) & maskFor(dstLoc.size);

@@ -46,6 +46,30 @@ int main() {
             return 1;
     }
 
+    // Two-operand IMUL multiplies the destination by the SOURCE operand
+    // (ops[1]); the CRT's calloc relies on it: imul rbx, r8.
+    {
+        constexpr uint8_t code[] = {
+            0x49,0x0f,0xaf,0xd8,       // imul rbx, r8
+            0x6b,0xc9,0xfd,            // imul ecx, ecx, -3
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        cpu.gpr[3] = 1;      // rbx
+        cpu.gpr[8] = 0x3c8;  // r8
+        cpu.gpr[1] = 7;      // rcx
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "imul test must reach HLT") ||
+            !expect(cpu.gpr[3] == 0x3c8,
+                    "imul rbx, r8 must multiply by the source operand") ||
+            !expect((cpu.gpr[1] & 0xffffffffULL) == 0xffffffebULL,
+                    "imul ecx, ecx, -3 must give -21"))
+            return 1;
+    }
+
     // ADC and MOVAPS have real executor handlers and are also reported as
     // supported by the instruction census.
     {
