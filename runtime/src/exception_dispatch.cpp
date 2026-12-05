@@ -71,6 +71,7 @@ bool guestWrite(uint64_t address, const void* src, size_t size) {
 // the raising function's RSP.
 class GuestExceptionScratch {
 public:
+    GuestExceptionScratch() = default;
     ~GuestExceptionScratch() { release(); }
 
     GuestExceptionScratch(const GuestExceptionScratch&) = delete;
