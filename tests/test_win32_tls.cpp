@@ -331,6 +331,56 @@ int main() {
     }
     if (!expect(tlsData == 0x42, "TLS callback must have written 0x42")) return 1;
 
+    // B3: a kernel32 failure must write the guest-visible TEB LastErrorValue
+    // (gs:0x68), not only a host-side fallback. GetModuleHandleW for a missing
+    // module used to leave the TEB value stale.
+    {
+        const uint64_t setLastErrorProc = rottr::resolveHostExport(
+                "kernel32.dll", "SetLastError", 0, false);
+        const uint64_t getLastErrorProc = rottr::resolveHostExport(
+                "kernel32.dll", "GetLastError", 0, false);
+        const uint64_t getModuleHandleProc = rottr::resolveHostExport(
+                "kernel32.dll", "GetModuleHandleW", 0, false);
+        if (!expect(setLastErrorProc != 0 && getLastErrorProc != 0 &&
+                            getModuleHandleProc != 0,
+                    "last-error exports must be registered"))
+            return 1;
+        const uint64_t nameAddress = base + 0x100000 - 0x400;
+        std::vector<uint16_t> wideName;
+        for (const char* p = "definitely_missing_for_error_test.dll"; *p; ++p)
+            wideName.push_back(static_cast<uint8_t>(*p));
+        wideName.push_back(0);
+        if (!expect(rottr_guest_write(memory, nameAddress, wideName.data(),
+                                      wideName.size() * sizeof(uint16_t)) == 0,
+                    "write the missing module name into guest memory"))
+            return 1;
+        uint64_t ignored = 0;
+        dynamicTlsCpu.gpr[1] = 0;
+        if (!expect(rottr::callHostProc(setLastErrorProc, dynamicTlsCpu,
+                                        guest, ignored),
+                    "SetLastError must run"))
+            return 1;
+        dynamicTlsCpu.gpr[1] = nameAddress;
+        uint64_t moduleHandle = 1;
+        if (!expect(rottr::callHostProc(getModuleHandleProc, dynamicTlsCpu,
+                                        guest, moduleHandle) &&
+                            moduleHandle == 0,
+                    "GetModuleHandleW must fail for a missing module"))
+            return 1;
+        uint64_t lastError = 0;
+        if (!expect(rottr::callHostProc(getLastErrorProc, dynamicTlsCpu, guest,
+                                        lastError),
+                    "GetLastError must run"))
+            return 1;
+        if (!expect(lastError == 126,
+                    "a failed kernel32 call must set ERROR_MOD_NOT_FOUND in "
+                    "the guest TEB")) {
+            std::fprintf(stderr, "  last error=%llu\n",
+                         static_cast<unsigned long long>(lastError));
+            return 1;
+        }
+    }
+
     if (!expect(registry.releaseThreadTLS(allocationsA) &&
                 registry.releaseThreadTLS(allocationsB),
                 "release per-thread static TLS blocks") ||

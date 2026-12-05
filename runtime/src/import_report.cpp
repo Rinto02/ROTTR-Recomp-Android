@@ -238,8 +238,11 @@ bool isHostExportUnimplemented(const std::string& module, const std::string& nam
                                uint16_t ordinal, bool byOrdinal) {
     (void)ordinal;
     if (byOrdinal) return false;
+    // Exports that exist only as an UNIMPL + documented failure. ReadConsoleW
+    // used to be one; it now reports ERROR_INVALID_HANDLE like Windows does,
+    // so the class example is the 3D-audio entry that still has no engine.
     static const std::set<std::string> unimplemented = {
-        "kernel32.dll!readconsolew",
+        "x3daudio1_7.dll!x3daudioinitialize",
     };
     return unimplemented.find(lower(module) + "!" + lower(name)) !=
            unimplemented.end();

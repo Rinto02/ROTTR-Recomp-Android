@@ -2122,19 +2122,19 @@ extern "C" uint64_t host_GetModuleHandleA(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     std::string name;
     if (namePtr != 0 && !copyGuestString(namePtr, name)) {
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     if (namePtr == 0) {
         PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
-        if (image == nullptr) g_lastError = 6;
+        if (image == nullptr) setGuestLastError(6);
         return image == nullptr ? 0 : image->base();
     }
     const std::string normalized = normalizeHostModuleName(name);
     if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
     PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
-    if (image == nullptr) g_lastError = 126;
+    if (image == nullptr) setGuestLastError(126);
     return image == nullptr ? 0 : image->base();
 }
 extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
@@ -2142,19 +2142,19 @@ extern "C" uint64_t host_GetModuleHandleW(uint64_t namePtr, uint64_t, uint64_t,
                                           uint64_t, uint64_t) {
     std::string name;
     if (namePtr != 0 && !copyGuestWideString(namePtr, name)) {
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     PeModuleRegistry* registry = activeGuestModuleRegistry();
     if (namePtr == 0) {
         PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
-        if (image == nullptr) g_lastError = 6;
+        if (image == nullptr) setGuestLastError(6);
         return image == nullptr ? 0 : image->base();
     }
     const std::string normalized = normalizeHostModuleName(name);
     if (hasRegisteredHostModule(normalized)) return hostModuleHandle(normalized);
     PeImage* image = registry == nullptr ? nullptr : registry->findModule(name);
-    if (image == nullptr) g_lastError = 126;
+    if (image == nullptr) setGuestLastError(126);
     return image == nullptr ? 0 : image->base();
 }
 extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
@@ -2166,7 +2166,7 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
     if (byOrdinal) {
         functionName = "#" + std::to_string(procName);
     } else if (!copyGuestString(procName, functionName)) {
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     {
@@ -2189,7 +2189,7 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
         PeImage* image =
                 registry == nullptr ? nullptr : registry->findModuleByBase(module);
         if (image == nullptr) {
-            g_lastError = 6;
+            setGuestLastError(6);
             return 0;
         }
         moduleName = registry->moduleName(image);
@@ -2199,7 +2199,7 @@ extern "C" uint64_t host_GetProcAddress(uint64_t module, uint64_t procName,
     }
     if (address == 0) {
         rottrUnimplemented(moduleName.c_str(), functionName.c_str());
-        g_lastError = 127;
+        setGuestLastError(127);
     }
     return address;
 }
@@ -2208,7 +2208,7 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
                                       uint64_t, uint64_t) {
     std::string name;
     if (namePtr == 0 || !copyGuestString(namePtr, name)) {
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     std::string loadName = name;
@@ -2216,7 +2216,7 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
     if (normalized.rfind("api-ms-win-", 0) == 0 ||
         normalized.rfind("ext-ms-win-", 0) == 0) {
         const std::string realModule = rottr::resolveApiSetModuleName(normalized);
-        if (realModule.empty()) { g_lastError = 126; return 0; }
+        if (realModule.empty()) { setGuestLastError(126); return 0; }
         loadName = realModule;
     }
     const std::string normalizedLoad = normalizeHostModuleName(loadName);
@@ -2225,11 +2225,11 @@ extern "C" uint64_t host_LoadLibraryA(uint64_t namePtr, uint64_t, uint64_t,
     std::string error;
     PeImage* image = registry == nullptr ? nullptr : registry->loadModule(loadName, &error);
     if (image == nullptr) {
-        g_lastError = 126;
+        setGuestLastError(126);
         return 0;
     }
     if (!initializeLoadedGuestModule(registry, image)) {
-        g_lastError = 1114;
+        setGuestLastError(1114);
         return 0;
     }
     return image->base();
@@ -2244,7 +2244,7 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
                       "LoadLibraryW failed: bad name pointer 0x%llx",
                       static_cast<unsigned long long>(namePtr));
         logBootReport(line);
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     std::string loadName = name;
@@ -2258,7 +2258,7 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
                           "LoadLibraryW failed for \"%s\": unknown api-set",
                           name.c_str());
             logBootReport(line);
-            g_lastError = 126;
+            setGuestLastError(126);
             return 0;
         }
         loadName = realModule;
@@ -2275,7 +2275,7 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
                       "LoadLibraryW failed for \"%s\": %s",
                       name.c_str(), error.empty() ? "module not found" : error.c_str());
         logBootReport(line);
-        g_lastError = 126;
+        setGuestLastError(126);
         return 0;
     }
     if (!initializeLoadedGuestModule(registry, image)) {
@@ -2283,7 +2283,7 @@ extern "C" uint64_t host_LoadLibraryW(uint64_t namePtr, uint64_t, uint64_t,
         std::snprintf(line, sizeof(line),
                       "LoadLibraryW init failed for \"%s\"", name.c_str());
         logBootReport(line);
-        g_lastError = 1114;
+        setGuestLastError(1114);
         return 0;
     }
     return image->base();
@@ -2293,7 +2293,7 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
                                         uint64_t, uint64_t, uint64_t) {
     if (fileHandle != 0) {
         logBootReport("LoadLibraryExW failed: file handle not supported");
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     // LOAD_LIBRARY_SEARCH_* (0x100..0x1000) and SAFE_CURRENT_DIRS (0x2000) only
@@ -2308,7 +2308,7 @@ extern "C" uint64_t host_LoadLibraryExW(uint64_t namePtr, uint64_t fileHandle,
                       static_cast<unsigned long long>(flags));
         logBootReport(line);
         rottrUnimplemented("kernel32.dll", "LoadLibraryExW(flags)");
-        g_lastError = 50;
+        setGuestLastError(50);
         return 0;
     }
     return host_LoadLibraryW(namePtr, 0, 0, 0, 0, 0, 0, 0);
@@ -2318,7 +2318,7 @@ extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
                                         uint64_t, uint64_t, uint64_t) {
     std::string name;
     if (namePtr == 0 || !copyGuestString(namePtr, name)) {
-        g_lastError = 87;
+        setGuestLastError(87);
         return 0;
     }
     std::string loadName = name;
@@ -2326,7 +2326,7 @@ extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
     if (normalized.rfind("api-ms-win-", 0) == 0 ||
         normalized.rfind("ext-ms-win-", 0) == 0) {
         const std::string realModule = rottr::resolveApiSetModuleName(normalized);
-        if (realModule.empty()) { g_lastError = 126; return 0; }
+        if (realModule.empty()) { setGuestLastError(126); return 0; }
         loadName = realModule;
     }
     const std::string normalizedLoad = normalizeHostModuleName(loadName);
@@ -2336,11 +2336,11 @@ extern "C" uint64_t host_LoadLibraryExA(uint64_t namePtr, uint64_t,
     PeImage* image =
             registry == nullptr ? nullptr : registry->loadModule(loadName, &error);
     if (image == nullptr) {
-        g_lastError = 126;  // ERROR_MOD_NOT_FOUND
+        setGuestLastError(126);  // ERROR_MOD_NOT_FOUND
         return 0;
     }
     if (!initializeLoadedGuestModule(registry, image)) {
-        g_lastError = 1114;  // ERROR_DLL_INIT_FAILED
+        setGuestLastError(1114);  // ERROR_DLL_INIT_FAILED
         return 0;
     }
     return image->base();
@@ -2353,7 +2353,7 @@ extern "C" uint64_t host_FreeLibrary(uint64_t module, uint64_t, uint64_t,
                              ? nullptr
                              : registry->findModuleByBase(module);
     if (image == nullptr) {
-        g_lastError = 6;  // ERROR_INVALID_HANDLE
+        setGuestLastError(6);  // ERROR_INVALID_HANDLE
         return 0;
     }
     rottr_cpu* cpu = activeGuestCpu();
@@ -2372,14 +2372,14 @@ extern "C" uint64_t host_GetModuleHandleExW(uint64_t flags, uint64_t namePtr,
         PeModuleRegistry* registry = activeGuestModuleRegistry();
         PeImage* image = registry == nullptr ? nullptr : registry->mainModule();
         if (image == nullptr) {
-            g_lastError = 6;
+            setGuestLastError(6);
             return 0;
         }
         base = image->base();
     } else {
         std::string name;
         if (!copyGuestWideString(namePtr, name)) {
-            g_lastError = 87;
+            setGuestLastError(87);
             return 0;
         }
         const std::string normalized = normalizeHostModuleName(name);
@@ -2390,7 +2390,7 @@ extern "C" uint64_t host_GetModuleHandleExW(uint64_t flags, uint64_t namePtr,
             PeImage* image =
                     registry == nullptr ? nullptr : registry->findModule(name);
             if (image == nullptr) {
-                g_lastError = 126;
+                setGuestLastError(126);
                 return 0;
             }
             base = image->base();
@@ -2423,33 +2423,33 @@ extern "C" uint64_t host_SetDefaultDllDirectories(uint64_t, uint64_t, uint64_t,
 }
 extern "C" uint64_t host_FindResourceA(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    setGuestLastError(1815);  // ERROR_RESOURCE_TYPE_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_FindResourceW(uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = 1815;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    setGuestLastError(1815);  // ERROR_RESOURCE_TYPE_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_LoadResource(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = 1812;  // ERROR_RESOURCE_DATA_NOT_FOUND
+    setGuestLastError(1812);  // ERROR_RESOURCE_DATA_NOT_FOUND
     return 0;
 }
 extern "C" uint64_t host_LockResource(uint64_t res, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)res;
-    g_lastError = 1812;
+    setGuestLastError(1812);
     return 0;
 }
 extern "C" uint64_t host_SizeofResource(uint64_t, uint64_t, uint64_t, uint64_t,
                                         uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = 1812;
+    setGuestLastError(1812);
     return 0;
 }
 extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t) {
-    g_lastError = 1812;
+    setGuestLastError(1812);
     return 0;
 }
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
@@ -4302,8 +4302,10 @@ extern "C" uint64_t host_ReadConsoleA(uint64_t, uint64_t, uint64_t, uint64_t,
 }
 extern "C" uint64_t host_ReadConsoleW(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    rottrUnimplemented("kernel32.dll", "ReadConsoleW");
-    host_SetLastError(50, 0, 0, 0, 0, 0, 0, 0);
+    // B2: there is no console input handle in an Android app. Windows reports
+    // an invalid handle for exactly this call, so return FALSE and set it
+    // rather than pretending success or leaving a stale error behind.
+    host_SetLastError(6, 0, 0, 0, 0, 0, 0, 0);  // ERROR_INVALID_HANDLE
     return 0;
 }
 extern "C" uint64_t host_SetFileAttributesW(uint64_t pathPtr,

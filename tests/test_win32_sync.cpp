@@ -88,6 +88,8 @@ uint64_t host_ReadConsoleInputA(uint64_t, uint64_t, uint64_t, uint64_t,
 uint64_t host_FlushConsoleInputBuffer(uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t);
+uint64_t host_ReadConsoleW(uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_IsDebuggerPresent(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t host_MulDiv(uint64_t numerator, uint64_t multiplier,
@@ -323,6 +325,11 @@ bool unsupportedConsoleApisReportErrors() {
         rottr::host_FlushConsoleInputBuffer(
                 0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
         !unsupported())
+        return false;
+    // B2: ReadConsoleW has no input handle to read from, so it must fail with
+    // ERROR_INVALID_HANDLE instead of claiming success with empty data.
+    if (rottr::host_ReadConsoleW(0, 0, 0, 0, 0, 0, 0, 0) != 0 ||
+        rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 6)
         return false;
     return rottr::host_GetConsoleWindow(0, 0, 0, 0, 0, 0, 0, 0) == 0 &&
            rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) == 0;

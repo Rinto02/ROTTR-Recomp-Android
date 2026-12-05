@@ -46,16 +46,18 @@ std::vector<uint8_t> importFixture() {
     text(builder.file, 0x1422, "DefinitelyMissing");
     put<uint16_t>(builder.file, 0x1450, 0);
     text(builder.file, 0x1452, "SleepConditionVariableCS");
-    // Second descriptor: ReadConsoleW is registered but not available on the
-    // host, so it must be reported as an explicit unsupported export.
+    // Second descriptor: X3DAudioInitialize is registered but has no engine on
+    // the host (UNIMPL), so it must be reported as an explicit unsupported
+    // export. ReadConsoleW is no longer in this class: it now reports
+    // ERROR_INVALID_HANDLE like Windows.
     put<uint32_t>(builder.file, 0x1014, 0x2500U);
     put<uint32_t>(builder.file, 0x1020, 0x2260U);
     put<uint32_t>(builder.file, 0x1024, 0x2510U);
-    text(builder.file, 0x1260, "kernel32.dll");
+    text(builder.file, 0x1260, "x3daudio1_7.dll");
     put<uint64_t>(builder.file, 0x1500, 0x2480U);
     put<uint64_t>(builder.file, 0x1508, 0);
     put<uint16_t>(builder.file, 0x1480, 0);
-    text(builder.file, 0x1482, "ReadConsoleW");
+    text(builder.file, 0x1482, "X3DAudioInitialize");
     builder.directory(1, 0x2000, 40);
     return builder.build();
 }
@@ -97,8 +99,8 @@ int main() {
                 "unknown ordinal import must be classified missing"))
         return 1;
     const rottr::ImportEntry& unimplemented = report.entries[5];
-    if (!expect(unimplemented.function.module == "kernel32.dll" &&
-                    unimplemented.function.name == "ReadConsoleW" &&
+    if (!expect(unimplemented.function.module == "x3daudio1_7.dll" &&
+                    unimplemented.function.name == "X3DAudioInitialize" &&
                     unimplemented.status == rottr::ImportStatus::Unimplemented,
                 "registered unsupported export must be classified unimplemented"))
         return 1;
@@ -112,14 +114,16 @@ int main() {
     if (!expect(text.find("2 missing") != std::string::npos &&
                     text.find("KERNEL32.dll!DefinitelyMissing") != std::string::npos &&
                     text.find("KERNEL32.dll!#23") != std::string::npos &&
-                    text.find("UNIMPL kernel32.dll!ReadConsoleW") != std::string::npos,
+                    text.find("UNIMPL x3daudio1_7.dll!X3DAudioInitialize") !=
+                            std::string::npos,
                 "formatted report must list both missing and unimplemented imports"))
         return 1;
     rottr::ImportReport unsupportedOnly;
     unsupportedOnly.entries.push_back(unimplemented);
     unsupportedOnly.unimplemented = 1;
     if (!expect(rottr::formatImportReport(unsupportedOnly).find(
-                    "UNIMPL kernel32.dll!ReadConsoleW") != std::string::npos,
+                    "UNIMPL x3daudio1_7.dll!X3DAudioInitialize") !=
+                            std::string::npos,
                 "formatted report must list unimplemented imports without missing imports"))
         return 1;
 
@@ -136,9 +140,13 @@ int main() {
                                          false) == 0,
                 "unknown export must resolve to no address"))
         return 1;
-    if (!expect(rottr::isHostExportUnimplemented("KERNEL32.DLL",
-                                                  "ReadConsoleW", 0, false),
+    if (!expect(rottr::isHostExportUnimplemented("X3DAUDIO1_7.DLL",
+                                                  "X3DAudioInitialize", 0, false),
                 "unimplemented export classification is case insensitive"))
+        return 1;
+    if (!expect(!rottr::isHostExportUnimplemented("kernel32.dll",
+                                                  "ReadConsoleW", 0, false),
+                "ReadConsoleW reports a real Windows error, not UNIMPL"))
         return 1;
 
     // Truncated input is rejected, not silently reported as zero imports.
