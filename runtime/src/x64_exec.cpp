@@ -5473,6 +5473,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -5579,6 +5583,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -5658,6 +5666,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -5730,6 +5742,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -6026,6 +6042,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -6224,6 +6244,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -6349,7 +6373,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 memcpy(&count, srcb, 8);
                 if (k <= 28) {  // PSLLW/D/Q
                     const int e = k - 26;
-                    const int esz = 1 << e;
+                    const int esz = 2 << e;  // W=2, D=4, Q=8 bytes
                     const int lanes = 16 / esz;
                     for (int j = 0; j < lanes; ++j) {
                         const int off = j * esz;
@@ -6371,7 +6395,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                     }
                 } else if (k <= 31) {  // PSRLW/D/Q
                     const int e = k - 29;
-                    const int esz = 1 << e;
+                    const int esz = 2 << e;  // W=2, D=4, Q=8 bytes
                     const int lanes = 16 / esz;
                     for (int j = 0; j < lanes; ++j) {
                         const int off = j * esz;
@@ -6561,6 +6585,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -6630,6 +6658,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -6839,6 +6871,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;
@@ -7090,6 +7126,10 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             const int si = xmmIdx(1);
             if (si >= 0) {
                 if (!loadXmm(1, srcb)) return Flow::Fail;
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // PSLLW/D/Q, PSRLW/D/Q, PSRAW/D xmm, imm8 (0F 71/72/73 groups).
+                const uint64_t count = ops[1].imm.value.u & 0xffU;
+                memcpy(srcb, &count, sizeof(count));
             } else {
                 Loc loc;
                 if (!locate(ops[1], loc)) return Flow::Fail;

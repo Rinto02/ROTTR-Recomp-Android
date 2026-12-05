@@ -115,6 +115,41 @@ int main() {
             return 1;
     }
 
+    // Shifts by an immediate: psrlq xmm3, 0x34 (66 0F 73 D3 34) stopped the
+    // phone boot inside ucrtbase; psllq/psrld/pslld/psrlw use the same form.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x73,0xd3,0x34,   // psrlq xmm3, 0x34
+            0x66,0x0f,0x73,0xf4,0x04,   // psllq xmm4, 4
+            0x66,0x0f,0x72,0xd5,0x08,   // psrld xmm5, 8
+            0x66,0x0f,0x71,0xf6,0x04,   // psllw xmm6, 4
+            0x66,0x0f,0x71,0xd7,0x04,   // psrlw xmm7, 4
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const uint64_t q = 0x8040201008040201ULL;
+        std::memcpy(cpu.xmm[3], &q, 8); std::memcpy(cpu.xmm[3] + 8, &q, 8);
+        std::memcpy(cpu.xmm[4], &q, 8); std::memcpy(cpu.xmm[4] + 8, &q, 8);
+        const uint32_t d = 0xff000001U;
+        for (int i = 0; i < 4; ++i) std::memcpy(cpu.xmm[5] + 4 * i, &d, 4);
+        const uint16_t w = 0x0f01U;
+        for (int i = 0; i < 8; ++i) { std::memcpy(cpu.xmm[6] + 2 * i, &w, 2); std::memcpy(cpu.xmm[7] + 2 * i, &w, 2); }
+        const auto result = rottr::runX64Exec(cpu, guest, 10);
+        uint16_t r6[8], r7[8]; std::memcpy(r6, cpu.xmm[6], 16); std::memcpy(r7, cpu.xmm[7], 16);
+        uint64_t r3[2], r4[2]; uint32_t r5[4];
+        std::memcpy(r3, cpu.xmm[3], 16); std::memcpy(r4, cpu.xmm[4], 16); std::memcpy(r5, cpu.xmm[5], 16);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "shift-by-immediate must execute") ||
+            !expect(r3[0] == (q >> 0x34) && r3[1] == (q >> 0x34), "psrlq xmm, 0x34") ||
+            !expect(r4[0] == (q << 4) && r4[1] == (q << 4), "psllq xmm, 4") ||
+            !expect(r5[0] == 0x00ff0000U && r5[3] == 0x00ff0000U, "psrld xmm, 8") ||
+            !expect(r6[0] == 0xf010U && r6[7] == 0xf010U, "psllw xmm, 4 shifts 16-bit lanes") ||
+            !expect(r7[0] == 0x00f0U && r7[7] == 0x00f0U, "psrlw xmm, 4 shifts 16-bit lanes"))
+            return 1;
+    }
+
     // ADC and MOVAPS have real executor handlers and are also reported as
     // supported by the instruction census.
     {
