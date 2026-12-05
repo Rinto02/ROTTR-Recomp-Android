@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <vector>
 #include "rottr/x64_runtime.h"
 
 #include <cstdint>
@@ -25,4 +26,6 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic);
 // S31 performance test.
 uint64_t x64ExecFusedBranchCount();
 
+// Last guest RIPs executed on the calling thread (oldest first, at most 32).
+std::vector<uint64_t> recentGuestRips();
 }  // namespace rottr

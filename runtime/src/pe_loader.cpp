@@ -1253,12 +1253,26 @@ std::vector<PeImage*> PeModuleRegistry::initializationOrder() const {
         if (visited[index] != 0 || active[index] != 0) return;
         active[index] = 1;
         for (const std::string& dependency : modules_[index].dependencies) {
+            // api-ms-win-crt-*.dll and friends are virtual names. The real
+            // module (ucrtbase.dll, kernel32.dll, ...) must initialize before
+            // its dependents, so look for the resolved name as well.
+            const std::string mapped = resolveApiSetModule(dependency);
+            size_t found = modules_.size();
             for (size_t i = 0; i < modules_.size(); ++i) {
                 if (modules_[i].name == dependency) {
-                    visit(i);
+                    found = i;
                     break;
                 }
             }
+            if (found == modules_.size() && !mapped.empty()) {
+                for (size_t i = 0; i < modules_.size(); ++i) {
+                    if (modules_[i].name == mapped) {
+                        found = i;
+                        break;
+                    }
+                }
+            }
+            if (found != modules_.size()) visit(found);
         }
         active[index] = 0;
         visited[index] = 1;

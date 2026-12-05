@@ -145,7 +145,7 @@ static std::vector<uint8_t> buildDynamicallyLoadedDll() {
 }
 
 // Build "dep.dll" importing "BaseFunc" from base.dll.
-static std::vector<uint8_t> buildDepDll() {
+static std::vector<uint8_t> buildDepDll(const char* importedDll = "BaSe.DlL") {
     Builder builder(0x140000000ULL, 0x5000, 0x4000);
     builder.dll(true);
     builder.entry(0x1000);
@@ -158,7 +158,7 @@ static std::vector<uint8_t> buildDepDll() {
     put<uint32_t>(builder.file, 0x400, 0x2100U);   // lookup table RVA
     put<uint32_t>(builder.file, 0x40c, 0x2200U);   // DLL name RVA
     put<uint32_t>(builder.file, 0x410, 0x2300U);   // IAT RVA
-    text(builder.file, 0x600, "BaSe.DlL");          // DLL name at RVA 0x2200
+    text(builder.file, 0x600, importedDll);         // DLL name at RVA 0x2200
     put<uint64_t>(builder.file, 0x500, 0x2400U);   // by-name thunk at RVA 0x2100
     put<uint64_t>(builder.file, 0x508, 0ULL);      // end of lookup table
     put<uint16_t>(builder.file, 0x800, 0U);        // hint at RVA 0x2400
@@ -233,7 +233,43 @@ static std::vector<uint8_t> buildCycBDll() {
     return builder.build();
 }
 
+
+// A DLL that imports through an API-set name (api-ms-win-crt-*) depends on the
+// module that implements it. ucrtbase.dll must therefore run DllMain first;
+// the dependent reads CRT state that only ucrtbase's start-up creates.
+static bool testApiSetInitializationOrder() {
+    rottr_guest_mem* memory = rottr_guest_reserve(32ULL << 20U);
+    if (!expect(memory != nullptr, "api-set order: guest reserve")) return false;
+    rottr::PeModuleRegistry registry(memory);
+    const std::vector<uint8_t> dependent =
+            buildDepDll("api-ms-win-crt-runtime-l1-1-0.dll");
+    const std::vector<uint8_t> ucrt = buildBaseDll();
+    registry.setFileOpener([&](const std::string& name,
+                               std::vector<uint8_t>& bytes) -> bool {
+        if (name == "dependent.dll") { bytes = dependent; return true; }
+        if (name == "ucrtbase.dll") { bytes = ucrt; return true; }
+        return false;
+    });
+    std::string error;
+    rottr::PeImage* dep = registry.loadModule("dependent.dll", &error);
+    rottr::PeImage* crt = registry.findModule("ucrtbase.dll");
+    if (!expect(dep != nullptr && crt != nullptr,
+                "api-set order: dependent and ucrtbase must both load")) {
+        std::fprintf(stderr, "  %s\n", error.c_str());
+        return false;
+    }
+    size_t depIdx = 99, crtIdx = 99, i = 0;
+    for (rottr::PeImage* image : registry.initializationOrder()) {
+        if (image == dep) depIdx = i;
+        if (image == crt) crtIdx = i;
+        ++i;
+    }
+    return expect(crtIdx < depIdx,
+                  "ucrtbase.dll must initialize before a DLL importing api-ms-win-crt-*");
+}
+
 int main() {
+    if (!testApiSetInitializationOrder()) return 1;
     rottr_guest_mem* memory = rottr_guest_reserve(32ULL << 20U);
     if (!expect(memory != nullptr, "guest reserve")) return 1;
 

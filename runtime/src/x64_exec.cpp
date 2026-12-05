@@ -39,6 +39,24 @@ extern "C" {
 
 namespace rottr {
 namespace {
+// Last guest RIPs executed on this thread, oldest overwritten first. A guest
+// jump into garbage leaves its caller here, which the fault registers alone
+// cannot show.
+constexpr size_t kRipRing = 32;
+thread_local uint64_t t_ripRing[kRipRing];
+thread_local uint64_t t_ripCount = 0;
+inline void recordGuestRip(uint64_t rip) { t_ripRing[t_ripCount++ % kRipRing] = rip; }
+}  // namespace
+
+std::vector<uint64_t> recentGuestRips() {
+    std::vector<uint64_t> out;
+    const uint64_t n = t_ripCount < kRipRing ? t_ripCount : kRipRing;
+    for (uint64_t i = t_ripCount - n; i < t_ripCount; ++i)
+        out.push_back(t_ripRing[i % kRipRing]);
+    return out;
+}
+
+namespace {
 
 constexpr uint64_t kFlagCarry = 1ULL << 0;
 constexpr uint64_t kFlagParity = 1ULL << 2;
@@ -2793,6 +2811,7 @@ X64RunResult Executor::run(uint64_t budget) {
             break;
         }
         start_ = cpu_.rip;
+        recordGuestRip(start_);
         if (start_ == kGuestReturnSentinel) {
             result.reason = X64StopReason::Returned;
             break;
