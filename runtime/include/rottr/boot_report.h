@@ -30,6 +30,10 @@ struct BootReportData {
     uint32_t exitCode = 0;
     uint64_t faultAddress = 0;
     std::string ripModuleRva;
+    // A1: the last 32 guest RIPs of the stopped thread as module!rva (or
+    // unmapped_guest!<rip>), oldest first. A jump into garbage then shows in the
+    // boot report which code made the jump.
+    std::vector<std::string> recentGuestRips;
     std::array<uint8_t, 15> opcodeBytes{};
     size_t opcodeByteCount = 0;
     std::vector<std::string> unresolvedImportsHit;

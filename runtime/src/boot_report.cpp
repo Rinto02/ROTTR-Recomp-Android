@@ -1,5 +1,6 @@
 #include "rottr/boot_report.h"
 #include "rottr/x64_bridge.h"
+#include "rottr/x64_exec.h"
 
 #include <algorithm>
 #include <atomic>
@@ -204,6 +205,12 @@ std::string serializeReport(const BootReportData& report,
            << ",\n"
            << "  \"rip_module_rva\": "
            << jsonString(report.ripModuleRva) << ",\n"
+           << "  \"recent_guest_rips\": [";
+    for (size_t i = 0; i < report.recentGuestRips.size(); ++i) {
+        if (i != 0) stream << ',';
+        stream << jsonString(report.recentGuestRips[i]);
+    }
+    stream << "],\n"
            << "  \"opcode_bytes\": [";
     for (size_t i = 0; i < report.opcodeByteCount; ++i) {
         if (i != 0) stream << ',';
@@ -616,6 +623,23 @@ void captureBootReportGuestState(BootReportData& report,
     report.opcodeByteCount = 0;
     report.modules.clear();
     const std::vector<PeImage*> images = modules.initializationOrder();
+    // A1: name the call path that led to the stopped RIP. recentGuestRips() is
+    // thread-local, and captureBootReportGuestState runs on the stopped thread.
+    report.recentGuestRips.clear();
+    for (const uint64_t rip : recentGuestRips()) {
+        std::string description;
+        for (const PeImage* image : images) {
+            if (image == nullptr) continue;
+            if (rip < image->base() || rip - image->base() >= image->imageSize())
+                continue;
+            description = modules.moduleName(image) + "!" +
+                          hexValue(rip - image->base());
+            break;
+        }
+        if (description.empty())
+            description = "unmapped_guest!" + hexValue(rip);
+        report.recentGuestRips.push_back(description);
+    }
     for (const PeImage* image : images) {
         if (image == nullptr) continue;
         const std::string name = modules.moduleName(image);

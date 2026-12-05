@@ -8,7 +8,7 @@ chk(){ if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 # Key files the plan depends on
 REQUIRED="CMakeLists.txt android/build.gradle android/gradlew android/run_boot.sh .github/workflows/build-android.yml tools/test_all.sh"
 for f in $REQUIRED; do chk "exists: $f" "[ -e '$f' ]"; done
-chk "only the three .md files" '[ "$(git ls-files | grep -iE "\.(md|markdown)$" | grep -v "^third_party/" | LC_ALL=C sort | tr "\n" " ")" = "AGENTS.md IMPLEMENTATION_STEPS.md ROTTR_MASTER_PLAN.md " ]'
+chk "only the project .md files" '[ "$(git ls-files | grep -iE "\.(md|markdown)$" | grep -v "^third_party/" | LC_ALL=C sort | tr "\n" " ")" = "AGENTS.md IMPLEMENTATION_STEPS.md REMAINING.md ROTTR_MASTER_PLAN.md " ]'
 PLAN_MD="ROTTR_MASTER_PLAN.md"
 chk "plan md present"  '[ -f "$PLAN_MD" ]'
 chk "no AI-tool refs" '! git grep -Iiq -E "cod[e]x|chatgp[t]|opena[i]" -- . ":!ROTTR_MASTER_PLAN.md" ":!third_party"'

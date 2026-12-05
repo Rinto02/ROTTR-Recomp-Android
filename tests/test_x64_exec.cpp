@@ -2,6 +2,8 @@
 // The other x64 tests reach the same backend through runX64ForTest; these
 // direct cases keep the device instruction, partial registers, ALU and
 // unsupported-instruction report independently pinned to runX64Exec.
+#include "rottr/boot_report.h"
+#include "rottr/pe_loader.h"
 #include "rottr/x64_bridge.h"
 #include "rottr/x64_exec.h"
 #include "rottr/x64_runtime.h"
@@ -347,6 +349,44 @@ int main() {
                             rottr::X64StopReason::UnsupportedInstruction)) ==
                             "unsupported instruction",
                     "unsupported instructions must be named"))
+            return 1;
+    }
+
+    // A1: the boot report names the last executed RIPs of the stopped thread,
+    // resolved to module!rva (or unmapped_guest!<rip>), so a jump into garbage
+    // shows the call path that made it.
+    {
+        constexpr uint8_t code[] = {
+            0x48,0xb8,0x11,0,0,0,0,0,0,0,  // mov rax, 0x11
+            0x48,0x83,0xc0,0x02,           // add rax, 2
+            0xf4                           // hlt
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "the RIP-ring program must halt"))
+            return 1;
+        rottr::PeModuleRegistry registry(nullptr);  // no images in this test
+        rottr::BootReportData report;
+        rottr::captureBootReportGuestState(report, cpu, guest, registry);
+        if (!expect(!report.recentGuestRips.empty(),
+                    "the boot report must carry the thread's recent guest RIPs"))
+            return 1;
+        // The last recorded RIP is the HLT at 0x100e (unmapped: no modules here).
+        if (!expect(report.recentGuestRips.back() ==
+                            "unmapped_guest!0x000000000000100e",
+                    "the newest recent RIP must be the stopped instruction")) {
+            std::fprintf(stderr, "  last=%s\n",
+                         report.recentGuestRips.back().c_str());
+            return 1;
+        }
+        bool sawMove = false;
+        for (const std::string& entry : report.recentGuestRips) {
+            if (entry == "unmapped_guest!0x0000000000001000") sawMove = true;
+        }
+        if (!expect(sawMove, "the ring must keep earlier RIPs, not only the last"))
             return 1;
     }
 
