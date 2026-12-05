@@ -26,6 +26,10 @@ std::atomic<int> g_lastStopReason{-1};
 std::atomic<uint64_t> g_lastStopRip{0};
 std::atomic<uint64_t> g_lastStopFaultAddress{0};
 
+// A2: guest instructions executed across every backend call, so a report that
+// stops inside a DLL entry point still shows the real total.
+std::atomic<uint64_t> g_totalGuestInstructions{0};
+
 // ---- K3.3: safe points and stop-the-world ----
 struct SafepointThread {
     std::atomic<bool> parked{false};
@@ -224,10 +228,20 @@ bool pollX64ExecutionControl(const rottr_cpu& cpu, uint64_t instructionsExecuted
 X64RunResult runX64Backend(rottr_cpu& cpu, const X64GuestMemory& memory,
                            uint64_t instructionBudget) {
     X64RunResult result = runOnActiveCpuBackend(cpu, memory, instructionBudget);
+    g_totalGuestInstructions.fetch_add(result.instructionsExecuted,
+                                      std::memory_order_relaxed);
     g_lastStopReason.store(static_cast<int>(result.reason));
     g_lastStopRip.store(cpu.rip);
     g_lastStopFaultAddress.store(result.faultAddress);
     return result;
+}
+
+uint64_t totalGuestInstructionsExecuted() {
+    return g_totalGuestInstructions.load(std::memory_order_relaxed);
+}
+
+void resetGuestInstructionCount() {
+    g_totalGuestInstructions.store(0, std::memory_order_relaxed);
 }
 
 const char* describeX64StopReason(X64StopReason reason) {

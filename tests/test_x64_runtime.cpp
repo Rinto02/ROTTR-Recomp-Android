@@ -46,9 +46,35 @@ int main() {
     rottr::X64GuestMemory memory{0x1000, code.data(), code.size(), true, true};
     rottr_cpu cpu{};
     rottr_cpu_reset(&cpu, memory.base, memory.base + memory.size);
+    rottr::resetGuestInstructionCount();
     const rottr::X64RunResult result = rottr::runX64Backend(cpu, memory, 8);
     if (result.reason != rottr::X64StopReason::Halted || cpu.gpr[0] != 42) {
         std::puts("Production x64 backend dispatch failed its smoke test");
+        return 1;
+    }
+    // A2: the process-wide total accumulates every backend call. The report
+    // used to print only the last run, which is 0 when boot stops in a DLL.
+    if (result.instructionsExecuted != 2 ||
+        rottr::totalGuestInstructionsExecuted() != 2) {
+        std::printf("FAIL: total instruction count %llu, run %llu\n",
+                    static_cast<unsigned long long>(
+                            rottr::totalGuestInstructionsExecuted()),
+                    static_cast<unsigned long long>(
+                            result.instructionsExecuted));
+        return 1;
+    }
+    rottr_cpu_reset(&cpu, memory.base, memory.base + memory.size);
+    const rottr::X64RunResult second = rottr::runX64Backend(cpu, memory, 8);
+    if (second.instructionsExecuted != 2 ||
+        rottr::totalGuestInstructionsExecuted() != 4) {
+        std::printf("FAIL: the total must accumulate across calls (got %llu)\n",
+                    static_cast<unsigned long long>(
+                            rottr::totalGuestInstructionsExecuted()));
+        return 1;
+    }
+    rottr::resetGuestInstructionCount();
+    if (rottr::totalGuestInstructionsExecuted() != 0) {
+        std::puts("FAIL: resetGuestInstructionCount must clear the total");
         return 1;
     }
     std::puts("OK");

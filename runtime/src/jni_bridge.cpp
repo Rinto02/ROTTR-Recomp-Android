@@ -808,6 +808,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     cpu.gsBase = tebAddress;
 
     rottr::resetExitRequest();
+    rottr::resetGuestInstructionCount();
     reportSession.beginGuestExecution(cpu, guest, *state.modules);
     if (!state.modules->callEntryPoints(cpu, guest)) {
         reportSession.endGuestExecution();
@@ -865,7 +866,8 @@ std::string attempt_guest_startup(GuestImageState& state,
         reportData.detail += " One or more guest-created threads could not be joined.";
     if (!detachSucceeded)
         reportData.detail += " One or more DLL_PROCESS_DETACH/TLS callbacks failed.";
-    reportData.instructionsExecuted = result.instructionsExecuted;
+    reportData.instructionsExecuted =
+            rottr::totalGuestInstructionsExecuted();
     reportData.faultAddress = result.faultAddress;
     if (rottr::isExitRequested()) {
         reportData.hasExitCode = true;
@@ -877,7 +879,7 @@ std::string attempt_guest_startup(GuestImageState& state,
     rottr::captureBootReportGuestState(reportData, cpu, guest, *state.modules);
     std::string report =
             "Guest execution stopped after " +
-            std::to_string(result.instructionsExecuted) +
+            std::to_string(rottr::totalGuestInstructionsExecuted()) +
             " x86-64 instructions; stop reason=" +
             std::string(stop_reason_name(result.reason)) + ", RIP=0x";
     char rip[32];

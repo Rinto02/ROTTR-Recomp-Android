@@ -26,7 +26,7 @@ With these, every DLL in the game folder completes DllMain on the host. The last
 ## Step 2: code that is still open (in this order)
 A. Boot report improvements (so the next log names the blocker)
 - [x] Put `recentGuestRips()` (rva plus module name) into the boot report for the stopped thread. `BootReportData::recentGuestRips` resolves each RIP to `module!rva` (or `unmapped_guest!<rip>`) and the report serializes it as `recent_guest_rips`; `test_x64_exec` runs a program on the executor, captures the report and asserts the newest entry is the stopped instruction and an earlier RIP is kept.
-- [ ] `instructions_executed` shows 0 in every report: count the real number.
+- [x] `instructions_executed` shows 0 in every report: count the real number. `runX64Backend` now adds every call to a process-wide total (`totalGuestInstructionsExecuted`, reset at boot); `captureBootReportGuestState` reports that total, so the DLL-entry failure path also carries the real count. `test_x64_runtime` proves accumulation and reset; `test_x64_exec` checks the captured report.
 - [ ] Census: `executor_supported=false` for instructions the executor handles (`movss`, `xorps`, `movaps`, `adc`...). Ask the real decoder table.
 - [ ] `unimplemented_called` already lists `GetCurrentPackageId` and `GetSystemTimePreciseAsFileTime`: implement both (precise time = `clock_gettime`; package id = `APPMODEL_ERROR_NO_PACKAGE` 15700).
 

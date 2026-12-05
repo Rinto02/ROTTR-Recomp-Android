@@ -88,6 +88,13 @@ bool resumeGuestThread(uint64_t token);
 bool hasX64InstructionInterpreter();
 
 // A CPU interpreter alone is not a complete Windows x86-64 execution runtime.
+// Total guest instructions executed through runX64Backend since the last
+// resetGuestInstructionCount(). The boot report used to print only the final
+// run's count (0 when the stop happened in a DLL entry point), so the real
+// work was invisible.
+uint64_t totalGuestInstructionsExecuted();
+void resetGuestInstructionCount();
+
 bool hasWindowsX64ExecutionBackend();
 std::string describeWindowsX64ExecutionBackend();
 

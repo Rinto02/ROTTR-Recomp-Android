@@ -364,7 +364,8 @@ int main() {
         memory.fill(0);
         std::memcpy(memory.data(), code, sizeof(code));
         rottr_cpu_reset(&cpu, 0x1000, 0x1080);
-        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        rottr::resetGuestInstructionCount();
+        const auto result = rottr::runX64Backend(cpu, guest, 8);
         if (!expect(result.reason == rottr::X64StopReason::Halted,
                     "the RIP-ring program must halt"))
             return 1;
@@ -388,6 +389,13 @@ int main() {
         }
         if (!expect(sawMove, "the ring must keep earlier RIPs, not only the last"))
             return 1;
+        if (!expect(report.instructionsExecuted >= 3,
+                    "the boot report must count the guest instructions really run")) {
+            std::fprintf(stderr, "  count=%llu\n",
+                         static_cast<unsigned long long>(
+                                 report.instructionsExecuted));
+            return 1;
+        }
     }
 
     std::puts("OK");

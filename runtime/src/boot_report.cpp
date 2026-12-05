@@ -619,6 +619,9 @@ void captureBootReportGuestState(BootReportData& report,
                                  const PeModuleRegistry& modules) {
     report.cpu = cpu;
     report.hasGuestState = true;
+    // A2: the report's count is every guest instruction since boot, not only
+    // the last runX64Backend call.
+    report.instructionsExecuted = totalGuestInstructionsExecuted();
     report.ripModuleRva.clear();
     report.opcodeByteCount = 0;
     report.modules.clear();
