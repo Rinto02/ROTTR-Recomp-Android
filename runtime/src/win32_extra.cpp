@@ -1329,7 +1329,8 @@ extern "C" uint64_t host_waveInClose(uint64_t, uint64_t, uint64_t, uint64_t,
 // ---- imm32 ----
 extern "C" uint64_t host_ImmGetContext(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                        uint64_t, uint64_t, uint64_t) {
-    return 1;
+    // No IME is attached to any window: NULL, per the documented contract.
+    return 0;
 }
 extern "C" uint64_t host_ImmReleaseContext(uint64_t, uint64_t, uint64_t, uint64_t,
                                            uint64_t, uint64_t, uint64_t, uint64_t) {
@@ -1354,7 +1355,8 @@ extern "C" uint64_t host_DwmIsCompositionEnabled(uint64_t, uint64_t, uint64_t, u
 extern "C" uint64_t host_DwmSetWindowAttribute(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t) {
-    return 0;
+    // 0 is S_OK; there is no compositor window to apply an attribute to.
+    return 0x80004001u;  // E_NOTIMPL
 }
 extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,

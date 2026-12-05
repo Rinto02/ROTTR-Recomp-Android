@@ -7,6 +7,7 @@
 #include "rottr/x64_bridge.h"
 #include "rottr/guest_mem.h"
 #include "rottr/win32_host.h"
+#include "rottr/boot_report.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -1032,7 +1033,10 @@ extern "C" uint64_t host_WaitMessage(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_SendInput(uint64_t cInputs, uint64_t pInputs, uint64_t cbSize,
                                    uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
     (void)cInputs; (void)pInputs; (void)cbSize;
-    return cInputs;
+    // Nothing is injected: reporting cInputs would be a fake success.
+    rottr::rottrUnimplemented("user32.dll", "SendInput");
+    setGuestLastError(50);  // ERROR_NOT_SUPPORTED
+    return 0;
 }
 extern "C" uint64_t host_GetMessageW(uint64_t lpMsg, uint64_t hWnd, uint64_t wMsgFilterMin,
                                      uint64_t wMsgFilterMax, uint64_t, uint64_t, uint64_t,

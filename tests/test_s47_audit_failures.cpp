@@ -17,6 +17,13 @@ extern "C" uint64_t host_DwmIsCompositionEnabled(uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_DwmGetWindowAttribute(uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t, uint64_t,
                                                uint64_t, uint64_t);
+extern "C" uint64_t host_DwmSetWindowAttribute(uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t);
+extern "C" uint64_t host_SendInput(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_ImmGetContext(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_EnableThemeDialogTexture(uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t, uint64_t,
                                                   uint64_t, uint64_t);
@@ -92,6 +99,13 @@ int main() {
     expect(rottr::host_DwmGetWindowAttribute(0, 0, 0, 0, 0, 0, 0, 0) ==
                    kE_NOTIMPL,
            "DwmGetWindowAttribute must not claim S_OK without writing the value");
+    expect(rottr::host_DwmSetWindowAttribute(0, 0, 0, 0, 0, 0, 0, 0) ==
+                   kE_NOTIMPL,
+           "DwmSetWindowAttribute must not claim S_OK without a compositor");
+    expect(rottr::host_SendInput(2, 0, 0, 0, 0, 0, 0, 0) == 0,
+           "SendInput must not report inputs it never injected");
+    expect(rottr::host_ImmGetContext(0, 0, 0, 0, 0, 0, 0, 0) == 0,
+           "ImmGetContext must report that no IME context exists");
     expect(rottr::host_EnableThemeDialogTexture(0, 0, 0, 0, 0, 0, 0, 0) ==
                    kE_NOTIMPL,
            "EnableThemeDialogTexture must report the missing theme engine");
