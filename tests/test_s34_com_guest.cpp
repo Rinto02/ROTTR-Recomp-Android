@@ -20,6 +20,8 @@
 
 namespace {
 
+void writeGuest(uintptr_t address, const void* source, size_t size);
+
 bool expect(bool condition, const char* message) {
     if (!condition) std::fprintf(stderr, "FAIL: %s\n", message);
     return condition;
@@ -40,6 +42,116 @@ uint64_t g_queryOut = 0;
 uint64_t g_childSurrogate = 0;
 uint64_t g_addRefResult = 0;
 uint64_t g_releaseResult = 0;
+
+// C1: a host object that returns another interface from one of its methods.
+// The guest must receive a proxy for the returned object, never the raw host
+// pointer.
+struct FakeHostObject {
+    void** vtable;
+};
+FakeHostObject g_fakeTexture{};
+FakeHostObject g_fakeDevice{};
+uint64_t g_fakeTextureIid[2];
+uint64_t g_fakeTextureRefs = 1;
+
+bool fakeTextureMatches(const void* iid) {
+    return iid != nullptr &&
+           std::memcmp(iid, &g_fakeTextureIid[0], 16) == 0;
+}
+
+uint64_t fakeTextureQueryInterface(uint64_t self, uint64_t iid, uint64_t out) {
+    if (!fakeTextureMatches(reinterpret_cast<const void*>(iid)))
+        return 0x80004002u;  // E_NOINTERFACE
+    *reinterpret_cast<uint64_t*>(out) = self;
+    return 0;
+}
+
+uint64_t fakeTextureAddRef(uint64_t, uint64_t, uint64_t) {
+    return ++g_fakeTextureRefs;
+}
+
+uint64_t fakeTextureRelease(uint64_t, uint64_t, uint64_t) {
+    return --g_fakeTextureRefs;
+}
+
+uint64_t fakeDeviceQueryInterface(uint64_t, uint64_t iid, uint64_t out) {
+    if (fakeTextureMatches(reinterpret_cast<const void*>(iid))) {
+        *reinterpret_cast<uint64_t*>(out) =
+                reinterpret_cast<uint64_t>(&g_fakeTexture);
+        return 0;
+    }
+    *reinterpret_cast<uint64_t*>(out) = 0;
+    return 0x80004002u;  // E_NOINTERFACE
+}
+
+uint64_t fakeDeviceAddRef(uint64_t, uint64_t, uint64_t) { return 1; }
+uint64_t fakeDeviceRelease(uint64_t, uint64_t, uint64_t) { return 0; }
+
+uint64_t fakeCreateTexture2D(uint64_t, uint64_t, uint64_t, uint64_t out) {
+    *reinterpret_cast<uint64_t*>(out) =
+            reinterpret_cast<uint64_t>(&g_fakeTexture);
+    return 0;
+}
+
+void* g_fakeDeviceVtable[4];
+void* g_fakeTextureVtable[3];
+
+// Wraps a host object's returned interface out-parameter and checks what the
+// guest received. Runs after the guest run, with guest memory still bound.
+bool checkHostInterfaceOut(uintptr_t data) {
+    for (size_t i = 0; i < rottr::kComIfaceIidCount; ++i) {
+        if (std::strcmp(rottr::kComIfaceIids[i].iface, "ID3D11Texture2D") == 0)
+            std::memcpy(g_fakeTextureIid, rottr::kComIfaceIids[i].bytes, 16);
+    }
+    g_fakeTextureVtable[0] = reinterpret_cast<void*>(&fakeTextureQueryInterface);
+    g_fakeTextureVtable[1] = reinterpret_cast<void*>(&fakeTextureAddRef);
+    g_fakeTextureVtable[2] = reinterpret_cast<void*>(&fakeTextureRelease);
+    g_fakeTexture.vtable = g_fakeTextureVtable;
+    g_fakeTextureRefs = 1;
+    g_fakeDeviceVtable[0] = reinterpret_cast<void*>(&fakeDeviceQueryInterface);
+    g_fakeDeviceVtable[1] = reinterpret_cast<void*>(&fakeDeviceAddRef);
+    g_fakeDeviceVtable[2] = reinterpret_cast<void*>(&fakeDeviceRelease);
+    g_fakeDeviceVtable[3] = reinterpret_cast<void*>(&fakeCreateTexture2D);
+    g_fakeDevice.vtable = g_fakeDeviceVtable;
+
+    uint32_t createSlot = 0xffffffffu;
+    for (size_t i = 0; i < rottr::kComMethodCount; ++i) {
+        const rottr::ComMethodMeta& meta = rottr::kComMethodTable[i];
+        if (std::strcmp(meta.iface, "ID3D11Device") == 0 &&
+            std::strcmp(meta.name, "CreateTexture2D") == 0)
+            createSlot = meta.slot;
+    }
+    if (!expect(createSlot != 0xffffffffu,
+                "the generated table must contain ID3D11Device::CreateTexture2D"))
+        return false;
+
+    const uint64_t deviceProxy = rottr::com_proxy_create(
+            &g_fakeDevice, rottr::kIface_ID3D11Device);
+    if (!expect(deviceProxy != 0, "the host device must get a guest proxy"))
+        return false;
+    const uint64_t outSlot = data + 0x300;
+    const uint64_t zero = 0;
+    writeGuest(outSlot, &zero, sizeof(zero));
+    const uint64_t hr = rottr::rottr_com_dispatch(
+            rottr::kIface_ID3D11Device, createSlot, deviceProxy,
+            /*r1=*/0x1234, /*r2=*/0, /*r3=*/outSlot,
+            /*r4..r15=*/0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            /*xmm0..3=*/0, 0, 0, 0);
+    uint64_t returned = 0;
+    std::memcpy(&returned, reinterpret_cast<const void*>(outSlot),
+                sizeof(returned));
+    if (!expect(hr == 0, "CreateTexture2D must report S_OK"))
+        return false;
+    if (!expect(returned != 0, "CreateTexture2D must return an interface"))
+        return false;
+    if (!expect(returned != reinterpret_cast<uint64_t>(&g_fakeTexture),
+                "the raw host pointer must never reach the guest"))
+        return false;
+    if (!expect(rottr::com_proxy_host_object(returned) == &g_fakeTexture,
+                "the guest pointer must proxy the returned host texture"))
+        return false;
+    return true;
+}
 
 // Host code that calls the guest-implemented interfaces. Runs inside a guest
 // call (active guest CPU/memory are set by callHostProc).
@@ -231,6 +343,9 @@ int main() {
         return 1;
     }
 
-    std::puts("OK (guest ID3DInclude/ID3D11DeviceChild called from host code)");
+    if (!checkHostInterfaceOut(data)) return 1;
+
+    std::puts("OK (guest ID3DInclude/ID3D11DeviceChild called from host code, "
+              "host interface out-parameter wrapped)");
     return 0;
 }

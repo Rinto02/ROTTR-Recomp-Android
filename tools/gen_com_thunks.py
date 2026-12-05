@@ -85,12 +85,22 @@ def classify(param):
         p = p.split("=", 1)[0].strip()
     low = p.lower()
     is_const = "const" in low
+    # `T* *p` and `T * *p` mean the same as `T **p`; normalise before the
+    # double-pointer tests below.
+    p = re.sub(r"\*\s+\*", "**", p)
     # String pointer types.
     if any(t in p for t in ("LPCSTR", "LPCWSTR", "LPSTR", "LPWSTR", "char *", "char*", "WCHAR *", "WCHAR*")):
         return K_STRING
-    # Interface pointer out: <Iface> ** or void **.
+    # Interface pointer out: only a real COM interface (<Iface> **). A plain
+    # void ** or T ** is an ordinary out parameter (for example
+    # ID3D11DeviceContext::Map's void **ppData) and must not be wrapped as an
+    # interface by the COM proxy.
     if "**" in p:
-        return K_IFACE_OUT
+        if re.search(
+                r"\b(?:IUnknown|IClassFactory|IStream|ID3D\w*|IDXGI\w*)\s*\*\s*\*",
+                p):
+            return K_IFACE_OUT
+        return K_OUT
     # COM interface pointers are input objects unless passed by double pointer.
     if "*" in p and re.search(
             r"\b(?:IUnknown|IClassFactory|IStream|ID3D\w*|IDXGI\w*)\s*\*",
@@ -107,6 +117,11 @@ def classify(param):
     if "float" in low:
         return K_FLOAT
     return K_VALUE
+
+
+def classify_argument(param):
+    """Public helper used by tests/test_com_gen.py."""
+    return classify(param)
 
 
 def parse_header(path):

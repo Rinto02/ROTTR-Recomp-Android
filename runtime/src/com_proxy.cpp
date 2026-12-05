@@ -134,6 +134,95 @@ bool callAapcs64Method(void* function, const ComMethodMeta& method,
     return true;
 }
 
+// C1: a method that returns an interface (CreateTexture2D, GetImmediateContext,
+// IDXGIFactory::CreateSwapChain, ...) must hand the guest a proxy. The raw host
+// pointer would be an AAPCS64 vtable that the guest calls with the Win64
+// convention. QueryInterface is special-cased by the dispatch path, so here we
+// probe the returned object for each generated IID to learn what it implements.
+uint64_t wrapReturnedHostInterface(uint64_t hostInterface) {
+    if (hostInterface == 0) return 0;
+    void** vtbl = *reinterpret_cast<void***>(hostInterface);
+    if (vtbl == nullptr || vtbl[0] == nullptr) return 0;
+    for (size_t i = 0; i < kComIfaceIidCount; ++i) {
+        const uint32_t ifaceId = ifaceIdForName(kComIfaceIids[i].iface);
+        if (ifaceId == kUnknownIfaceId) continue;
+        std::array<uint64_t, 8> gpArgs{};
+        std::array<uint64_t, 8> fpArgs{};
+        std::array<uint64_t, 1> stackArgs{};
+        uint64_t queried = 0;
+        gpArgs[0] = hostInterface;
+        gpArgs[1] = reinterpret_cast<uint64_t>(kComIfaceIids[i].bytes);
+        gpArgs[2] = reinterpret_cast<uint64_t>(&queried);
+        const uint64_t hr = rottr_call_aapcs64(
+                vtbl[0], gpArgs.data(), fpArgs.data(), stackArgs.data(), 0);
+        if (static_cast<int32_t>(hr) < 0 || queried == 0) continue;
+
+        bool alreadyWrapped = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            const auto hostEntry = g_hostIfaceToProxy.find(queried);
+            alreadyWrapped = hostEntry != g_hostIfaceToProxy.end() &&
+                    hostEntry->second.count(ifaceId) != 0;
+        }
+        const uint64_t proxy = com_proxy_create(
+                reinterpret_cast<void*>(queried), ifaceId);
+        if (proxy == 0) {
+            releaseHostInterface(queried);
+            continue;
+        }
+        if (alreadyWrapped) {
+            // An existing proxy already owns a reference; drop the one
+            // QueryInterface added.
+            releaseHostInterface(queried);
+        }
+        return proxy;
+    }
+    return 0;
+}
+
+// Rewrites every COM_ARG_IFACE_OUT slot of a successful call from a host
+// pointer to a guest proxy. Returns false (and turns the result into
+// E_NOINTERFACE) when a returned object implements no generated interface.
+bool wrapInterfaceOutArguments(const ComMethodMeta& method,
+                               const std::array<uint64_t, 15>& win64Args,
+                               uint64_t& result) {
+    bool ok = true;
+    const uint32_t limit = method.argCount < 16 ? method.argCount : 16;
+    for (uint32_t i = 1; i < limit; ++i) {
+        if (method.argKinds[i] != COM_ARG_IFACE_OUT) continue;
+        const uint64_t slotAddress = win64Args[i - 1];
+        if (slotAddress == 0) continue;
+        uint64_t hostInterface = 0;
+        if (!guestRead(slotAddress, &hostInterface, sizeof(hostInterface)))
+            continue;
+        if (hostInterface == 0) continue;
+
+        const uint64_t proxy = wrapReturnedHostInterface(hostInterface);
+        // The method handed over one reference. When a new proxy took the QI
+        // reference this releases the method's; when the object was already
+        // wrapped only the method's reference is left, so the same call is
+        // correct.
+        releaseHostInterface(hostInterface);
+        if (proxy == 0) {
+            const uint64_t nullInterface = 0;
+            guestWrite(slotAddress, &nullInterface, sizeof(nullInterface));
+            std::string message = method.iface;
+            message += "::";
+            message += method.name;
+            message += " (returned interface is not in the generated table)";
+            rottrUnimplemented("com", message.c_str());
+            result = 0x80004002u;  // E_NOINTERFACE
+            ok = false;
+            continue;
+        }
+        if (!guestWrite(slotAddress, &proxy, sizeof(proxy))) {
+            result = 0x80004005u;  // E_FAIL
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 // ---- S34: host surrogates for guest-implemented COM objects ----
 //
 // A guest object that implements an interface (for example ID3DInclude) can be
@@ -405,6 +494,12 @@ uint64_t rottr_com_dispatch(uint32_t ifaceId, uint32_t slot, uint64_t thisPtr,
     if (!callAapcs64Method(vtbl[slot], kComMethodTable[methodIndex],
                            host, win64Args, xmmArgs, result))
         return 0x80004005u;  // E_FAIL
+
+    // C1: interface out-parameters are host pointers until they are wrapped.
+    if (static_cast<int32_t>(result) >= 0 &&
+        !wrapInterfaceOutArguments(kComMethodTable[methodIndex], win64Args,
+                                   result))
+        return result;
 
     if (slot == 1) {  // AddRef: keep the guest proxy count in step.
         std::lock_guard<std::mutex> lk(g_mu);
