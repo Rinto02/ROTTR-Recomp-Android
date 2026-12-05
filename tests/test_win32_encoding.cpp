@@ -109,6 +109,36 @@ int main() {
                 "invalid UTF-8 must set ERROR_NO_UNICODE_TRANSLATION"))
         return 1;
 
+    // The CRT start-up converts a single-byte code page with MB_PRECOMPOSED (1).
+    {
+        const uint8_t ansi[] = {'A', 0xe9, 'z'};
+        std::memcpy(data.data() + 0x1c0, ansi, sizeof(ansi));
+        if (!expect(invoke("MultiByteToWideChar",
+                           {1252, 0x1, base + 0x1c0, sizeof(ansi), wideOutput, 8, 0, 0},
+                           result) && result == 3,
+                    "MultiByteToWideChar(1252, MB_PRECOMPOSED) must convert, not fail with 87"))
+            return 1;
+        // A -1 count with garbage in the upper register half still means
+        // "NUL terminated": the CRT passes int -1 in a 64-bit register.
+        if (!expect(invoke("MultiByteToWideChar",
+                           {1252, 0x1, base + 0x1c0, 0xabcd0000ffffffffULL, 0, 0, 0, 0},
+                           result) && result == 4,
+                    "count -1 with dirty upper bits must read up to the terminator"))
+            return 1;
+        // The count registers are C ints: upper register bits are garbage.
+        if (!expect(invoke("MultiByteToWideChar",
+                           {1252, 0x1, base + 0x1c0, 0xdead00000003ULL, 0,
+                            0x0010001000000000ULL, 0, 0},
+                           result) && result == 3,
+                    "count arguments must be read as 32-bit ints (size query)"))
+            return 1;
+        if (!expect(invoke("MultiByteToWideChar",
+                           {1252, 0x3, base + 0x1c0, sizeof(ansi), wideOutput, 8, 0, 0},
+                           result) && result == 0,
+                    "PRECOMPOSED|COMPOSITE together must be rejected"))
+            return 1;
+    }
+
     if (!expect(invoke("WideCharToMultiByte",
                        {65001, 0, wideOutput, 2, narrowOutput, 1, 0, 0},
                        result) && result == 0,

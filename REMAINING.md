@@ -64,3 +64,7 @@ To check a game DLL's start-up on the host, load it through `PeModuleRegistry` i
 
 ## Done means
 The boot report shows `stop_reason` past `dll_entry_point_failed`, `ROTTR.exe` entry reached, presented frames above 1, Bink frames, and then the menu on screen. Until a phone log shows each, do not mark it done.
+
+## Update 5 Dec evening: phone log 194621
+`ucrtbase.dll` DllMain returned FALSE on the phone. Cause found with the host harness once guest memory sat above 4 GiB like on the phone (the harness base is `mmap` hint 0x10000000; block it to get high addresses): the CRT passes `int` counts in 64-bit registers with garbage in the upper half (`MultiByteToWideChar` destination count 0x0010001000000000) and a flag value MB_PRECOMPOSED (1) that the host rejected with error 87. Fixed: `readGuestInput` and `MultiByteToWideChar`/`WideCharToMultiByte` now read counts as 32-bit ints; single-byte code pages accept the MB_* flags. Rule for new code: every Win32 `int`/`DWORD` parameter must be truncated to 32 bits before use.
+- [ ] Audit the other host APIs for 32-bit parameters compared as 64-bit (search for `uint64_t` params named count/length/flags that are compared against limits).

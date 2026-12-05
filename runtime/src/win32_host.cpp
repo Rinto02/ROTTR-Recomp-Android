@@ -400,14 +400,14 @@ bool guestInputLength(uint64_t address, uint32_t unitSize, size_t& length) {
 bool readGuestInput(uint64_t address, uint64_t rawCount, uint32_t unitSize,
                     std::vector<uint8_t>& bytes) {
     size_t length = 0;
-    if (rawCount == 0xffffffffULL || rawCount == UINT64_MAX) {
+    // The Win32 count parameters are C ints. Only the low 32 bits of the
+    // register are defined; the compiler may leave anything in the upper half.
+    const int32_t count = static_cast<int32_t>(rawCount);
+    if (count == -1) {
         if (!guestInputLength(address, unitSize, length)) return false;
     } else {
-        if (rawCount == 0 || rawCount > static_cast<uint64_t>(
-                std::numeric_limits<int32_t>::max()) ||
-            rawCount > std::numeric_limits<size_t>::max() / unitSize)
-            return false;
-        length = static_cast<size_t>(rawCount) * unitSize;
+        if (count <= 0) return false;
+        length = static_cast<size_t>(count) * unitSize;
     }
     if (length > 16U * 1024U * 1024U) return false;
     uint8_t* source = nullptr;
@@ -2830,13 +2830,25 @@ extern "C" uint64_t host_GetFileAttributesW(uint64_t pathPtr, uint64_t,
 }
 extern "C" uint64_t host_MultiByteToWideChar(
         uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
-        uint64_t sourceCountArg, uint64_t destinationPtr,
-        uint64_t destinationCountArg, uint64_t, uint64_t) {
+        uint64_t sourceCountRaw, uint64_t destinationPtr,
+        uint64_t destinationCountRaw, uint64_t, uint64_t) {
+    // cchMultiByte/cchWideChar are C ints: only the low 32 bits of the register
+    // are defined, and compilers leave the upper half as garbage.
+    const uint64_t sourceCountArg = static_cast<uint64_t>(
+        static_cast<int64_t>(static_cast<int32_t>(sourceCountRaw)));
+    const uint64_t destinationCountArg = static_cast<uint64_t>(
+        static_cast<int64_t>(static_cast<int32_t>(destinationCountRaw)));
     const uint32_t codePage = static_cast<uint32_t>(codePageArg);
     const uint32_t flags = static_cast<uint32_t>(flagsArg);
     const bool utf8 = codePage == 65001;
     const bool ansi = codePage == 0 || codePage == 1252;
-    if ((!utf8 && !ansi) || (utf8 ? (flags & ~0x8U) != 0 : flags != 0) ||
+    // Single-byte code pages accept MB_PRECOMPOSED (1), MB_COMPOSITE (2),
+    // MB_USEGLYPHCHARS (4) and MB_ERR_INVALID_CHARS (8); PRECOMPOSED and
+    // COMPOSITE together are invalid. The CRT start-up passes MB_PRECOMPOSED.
+    // Windows-1252 has no composed forms, so the flags do not change output.
+    if ((!utf8 && !ansi) ||
+        (utf8 ? (flags & ~0x8U) != 0
+              : ((flags & ~0xfU) != 0 || (flags & 0x3U) == 0x3U)) ||
         destinationCountArg > static_cast<uint64_t>(
             std::numeric_limits<int32_t>::max())) {
         host_SetLastError(87, 0, 0, 0, 0, 0, 0, 0); // ERROR_INVALID_PARAMETER
@@ -2884,9 +2896,15 @@ extern "C" uint64_t host_MultiByteToWideChar(
 }
 extern "C" uint64_t host_WideCharToMultiByte(
         uint64_t codePageArg, uint64_t flagsArg, uint64_t sourcePtr,
-        uint64_t sourceCountArg, uint64_t destinationPtr,
-        uint64_t destinationCountArg, uint64_t defaultCharPtr,
+        uint64_t sourceCountRaw, uint64_t destinationPtr,
+        uint64_t destinationCountRaw, uint64_t defaultCharPtr,
         uint64_t usedDefaultPtr) {
+    // cchMultiByte/cchWideChar are C ints: only the low 32 bits of the register
+    // are defined, and compilers leave the upper half as garbage.
+    const uint64_t sourceCountArg = static_cast<uint64_t>(
+        static_cast<int64_t>(static_cast<int32_t>(sourceCountRaw)));
+    const uint64_t destinationCountArg = static_cast<uint64_t>(
+        static_cast<int64_t>(static_cast<int32_t>(destinationCountRaw)));
     const uint32_t codePage = static_cast<uint32_t>(codePageArg);
     const uint32_t flags = static_cast<uint32_t>(flagsArg);
     const bool utf8 = codePage == 65001;
