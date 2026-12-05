@@ -94,6 +94,39 @@ int main() {
             return 1;
     }
 
+    // CVTTPD2DQ stopped the phone boot in a game DLL after the heap fix.
+    // Both packed double->int32 conversions write two dwords and zero the
+    // upper half; only CVTTPD2DQ truncates while CVTPD2DQ rounds to nearest.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0xe6,0xc2,       // cvttpd2dq xmm0, xmm2
+            0xf2,0x0f,0xe6,0xca,       // cvtpd2dq  xmm1, xmm2
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        const double values[2] = {-1.9, 2.9};
+        std::memcpy(cpu.xmm[2], values, sizeof(values));
+        std::memset(cpu.xmm[0], 0xff, 16);
+        std::memset(cpu.xmm[1], 0xff, 16);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        int32_t truncated[4] = {};
+        int32_t rounded[4] = {};
+        std::memcpy(truncated, cpu.xmm[0], sizeof(truncated));
+        std::memcpy(rounded, cpu.xmm[1], sizeof(rounded));
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "cvttpd2dq/cvtpd2dq must execute") ||
+            !expect(truncated[0] == -1 && truncated[1] == 2,
+                    "cvttpd2dq must truncate toward zero") ||
+            !expect(rounded[0] == -2 && rounded[1] == 3,
+                    "cvtpd2dq must round to nearest") ||
+            !expect(truncated[2] == 0 && truncated[3] == 0 &&
+                    rounded[2] == 0 && rounded[3] == 0,
+                    "packed double->int32 must zero the upper 64 bits"))
+            return 1;
+    }
+
     // MOVD/MOVQ from an XMM register to a GPR or memory read operand 1.
     {
         constexpr uint8_t code[] = {

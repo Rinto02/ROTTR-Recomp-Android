@@ -429,6 +429,12 @@ target_include_directories(test_se_unwind PRIVATE tests)
 target_compile_options(test_se_unwind PRIVATE -Wall -Wextra -Werror)
 add_test(NAME se_unwind COMMAND test_se_unwind)
 
+add_executable(test_seh_dispatch tests/test_seh_dispatch.cpp)
+target_link_libraries(test_seh_dispatch PRIVATE rottr_core)
+target_include_directories(test_seh_dispatch PRIVATE tests)
+target_compile_options(test_seh_dispatch PRIVATE -Wall -Wextra -Werror)
+add_test(NAME seh_dispatch COMMAND test_seh_dispatch)
+
 add_executable(test_runtime tests/test_runtime.cpp)
 target_link_libraries(test_runtime PRIVATE rottr_core)
 target_compile_options(test_runtime PRIVATE -Wall -Wextra -Werror)

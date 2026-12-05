@@ -2455,11 +2455,14 @@ extern "C" uint64_t host_LoadStringW(uint64_t, uint64_t, uint64_t, uint64_t,
 extern "C" uint64_t host_VirtualAlloc(uint64_t addr, uint64_t size,
                                       uint64_t allocType, uint64_t prot,
                                       uint64_t, uint64_t, uint64_t, uint64_t) {
-    // Route through the guest memory manager
+    // Route through the guest memory manager. Windows callers rely on
+    // GetLastError after a failed VirtualAlloc (ROTTR's heap reports the
+    // failure), so the manager's error must reach the guest TEB.
     void* result = rottr_VirtualAlloc(reinterpret_cast<void*>(addr),
                                        static_cast<size_t>(size),
                                        static_cast<uint32_t>(allocType),
                                        static_cast<uint32_t>(prot));
+    setGuestLastError(rottr_GetLastError());
     return reinterpret_cast<uint64_t>(result);
 }
 extern "C" uint64_t host_VirtualFree(uint64_t addr, uint64_t size,
@@ -6334,7 +6337,12 @@ extern "C" uint64_t host_RaiseException(uint64_t code, uint64_t flags,
         rottr_guest_read(rottr_guest_default_mem(),
                          static_cast<uintptr_t>(args + 8), &info1,
                          sizeof(info1));
-    raiseGuestException(*cpu, *memory, code, flags, cpu->rip, info0, info1);
+    if (raiseGuestException(*cpu, *memory, code, flags, cpu->rip, info0, info1,
+                            2, true)) {
+        // A frame handler moved the guest to its __except body; the normal
+        // host-call epilogue would overwrite that with the return address.
+        setHostCallRedirect(cpu->rip);
+    }
     return 0;
 }
 extern "C" uint64_t host_AddVectoredExceptionHandler(uint64_t first,
@@ -6624,7 +6632,8 @@ extern "C" uint64_t host_NtRaiseException(uint64_t exceptionRecordPtr,
                          &info0, sizeof(info0));
     }
     (void)firstChance;
-    raiseGuestException(*cpu, *memory, code, 0, address, info0, 0);
+    if (raiseGuestException(*cpu, *memory, code, 0, address, info0, 0, 2, true))
+        setHostCallRedirect(cpu->rip);
     return 0;
 }
 extern "C" uint64_t host_NtTerminateProcess(uint64_t processHandle,

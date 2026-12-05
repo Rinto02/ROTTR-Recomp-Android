@@ -5790,7 +5790,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
     }
 
     // B4.3 conversions (CVTSI2SS/SD, CVT*2SI, CVTPS2DQ, CVTDQ2PS, CVTSS2SD,
-    // CVTSD2SS, CVTPD2PS, CVTPS2PD, CVTDQ2PD, CVTPD2DQ).
+    // CVTSD2SS, CVTPD2PS, CVTPS2PD, CVTDQ2PD, CVTPD2DQ, CVTTPD2DQ).
     {
         auto convKind = [](ZydisMnemonic mm) -> int {
             switch (mm) {
@@ -5809,6 +5809,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 case ZYDIS_MNEMONIC_CVTPS2PD: return 12;
                 case ZYDIS_MNEMONIC_CVTDQ2PD: return 13;
                 case ZYDIS_MNEMONIC_CVTPD2DQ: return 14;
+                case ZYDIS_MNEMONIC_CVTTPD2DQ: return 15;
                 default: return -1;
             }
         };
@@ -5951,7 +5952,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 return Flow::Next;
             }
             // packed double<->float / int<->double
-            if (ck >= 11 && ck <= 14) {
+            if (ck >= 11 && ck <= 15) {
                 uint8_t srcb[16];
                 memset(srcb, 0, 16);
                 const int si = xmmIdx(1);
@@ -5989,11 +5990,14 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                         const double d = static_cast<double>(iv);
                         memcpy(dst + lane * 8, &d, 8);
                     }
-                } else {  // CVTPD2DQ: 2 double -> 2 int32 (low 8)
+                } else {  // CVTPD2DQ / CVTTPD2DQ: 2 double -> 2 int32 (low 8)
+                    const bool truncate = (ck == 15);
                     for (int lane = 0; lane < 2; ++lane) {
                         double d = 0.0;
                         memcpy(&d, srcb + lane * 8, 8);
-                        const int32_t iv = static_cast<int32_t>(std::lrint(d));
+                        const int32_t iv = truncate
+                                ? static_cast<int32_t>(d)
+                                : static_cast<int32_t>(std::lrint(d));
                         memcpy(dst + lane * 4, &iv, 4);
                     }
                 }
@@ -7420,7 +7424,7 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
         "ucomisd", "cvtsi2ss", "cvtsi2sd", "cvtss2si", "cvttss2si",
         "cvtsd2si", "cvttsd2si", "cvtps2dq", "cvttps2dq", "cvtdq2ps",
         "cvtss2sd", "cvtsd2ss", "cvtpd2ps", "cvtps2pd", "cvtdq2pd",
-        "cvtpd2dq", "shufps", "shufpd", "pshufd", "pshufhw", "pshuflw",
+        "cvtpd2dq", "cvttpd2dq", "shufps", "shufpd", "pshufd", "pshufhw", "pshuflw",
         "unpcklps", "unpckhps", "unpcklpd", "unpckhpd", "punpcklbw",
         "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq",
         "punpcklqdq", "punpckhqdq", "packsswb", "packssdw", "packuswb",

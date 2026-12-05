@@ -312,6 +312,54 @@ int main(void)
                    info.State == ROTTR_REGION_FREE);
     }
 
+    /* Windows only requires page alignment for MEM_COMMIT, and rounds the
+     * size to a page. ROTTR's heap reserves 3 GB and commits at
+     * reservation+0x1000; the old 64 KB rule rejected that and the game
+     * reported "Out of memory". */
+    printf("step 9: page-aligned commit inside a reservation\n");
+    {
+        const uint64_t reservation = 0x200000;
+        const uint64_t commitSize = 0x111000;
+        void *r = rottr_VirtualAlloc(NULL, reservation, ROTTR_MEM_RESERVE,
+                                     ROTTR_PAGE_READWRITE);
+        check_fail("reserve 2 MB", r != NULL &&
+                   rottr_GetLastError() == ROTTR_ERROR_SUCCESS);
+        check_fail("commit first 64 bytes at reservation base",
+                   rottr_VirtualAlloc(r, 0x40, ROTTR_MEM_COMMIT,
+                                      ROTTR_PAGE_READWRITE) == r);
+        void *c = rottr_VirtualAlloc((void *)((uintptr_t)r + 0x1000),
+                                     commitSize, ROTTR_MEM_COMMIT,
+                                     ROTTR_PAGE_READWRITE);
+        check_fail("page-aligned commit one page into reservation",
+                   c == (void *)((uintptr_t)r + 0x1000) &&
+                   rottr_GetLastError() == ROTTR_ERROR_SUCCESS);
+        check_fail("committed sub-range is writable and zeroed",
+                   c != NULL &&
+                   rottr_guest_write(rottr_guest_default_mem(),
+                                     (uintptr_t)c + commitSize - 8,
+                                     wbuf, 8) == 0 &&
+                   rottr_guest_read(rottr_guest_default_mem(),
+                                    (uintptr_t)c + commitSize - 8,
+                                    buf, 8) == 0 &&
+                   memcmp(buf, wbuf, 8) == 0);
+        check_fail("commit address must be page aligned",
+                   rottr_VirtualAlloc((void *)((uintptr_t)r + 0x1001), 0x1000,
+                                      ROTTR_MEM_COMMIT,
+                                      ROTTR_PAGE_READWRITE) == NULL &&
+                   rottr_GetLastError() == ROTTR_ERROR_INVALID_PARAMETER);
+        check_fail("commit outside the reservation fails with invalid address",
+                   rottr_VirtualAlloc((void *)((uintptr_t)r + reservation),
+                                      0x1000, ROTTR_MEM_COMMIT,
+                                      ROTTR_PAGE_READWRITE) == NULL &&
+                   rottr_GetLastError() == 487);
+        check_fail("commit without an address is rejected",
+                   rottr_VirtualAlloc(NULL, 0x1000, ROTTR_MEM_COMMIT,
+                                      ROTTR_PAGE_READWRITE) == NULL &&
+                   rottr_GetLastError() == ROTTR_ERROR_INVALID_PARAMETER);
+        check_fail("release the reservation",
+                   rottr_VirtualFree(r, 0, ROTTR_MEM_RELEASE) == 1);
+    }
+
     rottr_guest_release(mem);
     printf("%s\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED");
     return failures == 0 ? 0 : 1;

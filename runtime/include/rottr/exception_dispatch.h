@@ -29,7 +29,8 @@ uint64_t getUnhandledExceptionFilter();
 bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
                          uint64_t code, uint64_t flags,
                          uint64_t exceptionAddress, uint64_t info0 = 0,
-                         uint64_t info1 = 0, uint32_t numberParameters = 2);
+                         uint64_t info1 = 0, uint32_t numberParameters = 2,
+                         bool fromHostCall = false);
 
 // NtContinue: reload the CPU state from a guest CONTEXT. Returns false on a
 // fault reading the CONTEXT.

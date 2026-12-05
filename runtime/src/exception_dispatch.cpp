@@ -162,6 +162,102 @@ uint64_t callHandler(uint64_t guestAddress, rottr_cpu& cpu,
     return result;
 }
 
+// Walks guest frames with the .pdata unwind tables and runs the language
+// handler's scope table, the way RtlDispatchException does. MSVC compiles
+// __try/__except to a __C_specific_handler scope record whose handler address
+// is EXCEPTION_EXECUTE_HANDLER (1); the record's jump target is the __except
+// body. Without this walk RaiseException(0x406D1388), the SetThreadName
+// idiom, was treated as unhandled and terminated the boot.
+bool dispatchGuestFrames(rottr_cpu& cpu, const X64GuestMemory& memory,
+                         uint64_t pointersAddress, uint64_t frameRsp) {
+    PeModuleRegistry* registry = activeGuestModuleRegistry();
+    if (registry == nullptr) return false;
+
+    rottr_cpu frame = cpu;
+    frame.gpr[4] = frameRsp;
+    for (int depth = 0; depth < 64; ++depth) {
+        const uint64_t controlPc = frame.rip;
+        PeImage* image = nullptr;
+        for (PeImage* candidate : registry->initializationOrder()) {
+            if (candidate == nullptr || !candidate->loaded()) continue;
+            if (controlPc >= candidate->base() &&
+                controlPc < candidate->base() + candidate->imageSize()) {
+                image = candidate;
+                break;
+            }
+        }
+        if (image == nullptr) return false;
+        PeUnwindTable* table = image->unwindTable();
+        if (table == nullptr) return false;
+        SeRuntimeFunction function;
+        if (!table->lookup(controlPc, function)) return false;
+        SeUnwindInfo info;
+        if (!table->decode(function, info)) return false;
+
+        if (info.hasExceptionHandler && info.exceptionHandlerRva != 0) {
+            std::vector<SeScopeRecord> records;
+            const uint64_t pc = controlPc > image->base() ? controlPc - 1
+                                                          : controlPc;
+            // Handler data for C++ EH is a FuncInfo structure whose first dword
+            // is the 0x19930520 magic, not a scope table.
+            uint32_t handlerDataMagic = 0;
+            const bool isScopeData =
+                    info.handlerDataRva != 0 &&
+                    guestRead(image->base() + info.handlerDataRva,
+                              &handlerDataMagic, sizeof(handlerDataMagic)) &&
+                    handlerDataMagic != 0x19930520U;
+            if (isScopeData && table->scopeTable(info, records)) {
+                for (const SeScopeRecord& record : records) {
+                    if (pc < image->base() + record.beginAddress ||
+                        pc >= image->base() + record.endAddress)
+                        continue;
+                    const uint64_t handler = record.handlerAddress;
+                    bool execute = false;
+                    if (handler == 1) {  // EXCEPTION_EXECUTE_HANDLER
+                        execute = true;
+                    } else if (handler != 0) {
+                        // A filter function: (ExceptionPointers, EstablisherFrame).
+                        rottr_cpu saved = frame;
+                        uint64_t disposition = 0;
+                        const bool ok = callGuestProc(
+                                registerGuestCallback(image->base() + handler),
+                                frame, memory, pointersAddress, frame.gpr[4],
+                                0, 0, disposition);
+                        if (ok) {
+                            frame = saved;
+                            if (disposition == kContinueExecution) {
+                                cpu = saved;
+                                return true;
+                            }
+                            execute = disposition == 1;
+                        } else {
+                            frame = saved;
+                        }
+                    }
+                    if (execute) {
+                        frame.rip = image->base() + record.jumpTarget;
+                        cpu = frame;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        SeContext se;
+        se.rip = frame.rip;
+        se.rsp = frame.gpr[4];
+        for (int i = 0; i < 16; ++i) se.gpr[i] = frame.gpr[i];
+        SeStackReader reader = [](uint64_t address, void* dst, size_t size) {
+            return guestRead(address, dst, size);
+        };
+        if (!table->virtualUnwind(function, info, se, reader)) return false;
+        frame.rip = se.rip;
+        frame.gpr[4] = se.rsp;
+        for (int i = 0; i < 16; ++i) frame.gpr[i] = se.gpr[i];
+    }
+    return false;
+}
+
 }  // namespace
 
 uint64_t addVectoredExceptionHandler(uint64_t first, uint64_t guestAddress) {
@@ -212,8 +308,20 @@ void raiseFailFast(rottr_cpu& cpu, uint64_t code) {
 bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
                          uint64_t code, uint64_t flags,
                          uint64_t exceptionAddress, uint64_t info0,
-                         uint64_t info1, uint32_t parameterCount) {
+                         uint64_t info1, uint32_t parameterCount,
+                         bool fromHostCall) {
     const uint64_t rsp = cpu.gpr[4];
+    // A host import is entered with the guest return address pushed by CALL.
+    // The guest CPU still reports the CALL itself, but the exception context
+    // (and EXCEPTION_CONTINUE_EXECUTION resume point) is that return address.
+    if (fromHostCall) {
+        uint64_t returnAddress = 0;
+        if (guestRead(rsp, &returnAddress, sizeof(returnAddress)) &&
+            returnAddress != 0) {
+            cpu.rip = returnAddress;
+            exceptionAddress = returnAddress;
+        }
+    }
     const uint64_t scratch = (rsp - (kRecordSize + kContextSize + 0x10)) &
                              ~0xfULL;
     const uint64_t recordAddress = scratch;
@@ -244,6 +352,10 @@ bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
     // Run handlers on a stack that grows below the record/context so their
     // frames cannot clobber it. The original RSP is preserved in the CONTEXT.
     cpu.gpr[4] = scratch;
+    // The dispatcher must start from the raising frame, not the scratch area
+    // carved for the exception record. A host import was entered through a
+    // guest CALL whose return address is at [rsp], so its frame base is rsp+8.
+    const uint64_t frameRsp = rsp + (fromHostCall ? 8 : 0);
 
     std::vector<VectoredEntry> snapshot;
     {
@@ -258,16 +370,24 @@ bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
             if (callHandler(entry.guestAddress, cpu, memory, pointersAddress) ==
                 kContinueExecution) {
                 loadContext(cpu, contextAddress);
+                // The CONTEXT keeps the host-call return slot on RSP; the
+                // caller expects the frame base when the raise resumes.
+                if (fromHostCall) cpu.gpr[4] += 8;
                 return true;
             }
         }
     }
+
+    // Frame-based SEH: .pdata + __C_specific_handler scope tables.
+    if (dispatchGuestFrames(cpu, memory, pointersAddress, frameRsp))
+        return true;
 
     const uint64_t filter = getUnhandledExceptionFilter();
     if (filter != 0 &&
         callHandler(filter, cpu, memory, pointersAddress) ==
                 kContinueExecution) {
         loadContext(cpu, contextAddress);
+        if (fromHostCall) cpu.gpr[4] += 8;
         return true;
     }
 

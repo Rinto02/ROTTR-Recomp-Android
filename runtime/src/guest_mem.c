@@ -1034,12 +1034,26 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
         rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (addr != NULL &&
-        ((uintptr_t)addr & (ROTTR_ALLOC_GRANULARITY - 1)) != 0) {
+    /* Windows requires 64 KB granularity only for MEM_RESERVE addresses.
+     * MEM_COMMIT inside an existing reservation is page-aligned; the game's
+     * default heap commits at reservation + 0x1000, which a 64 KB check
+     * rejected and turned into a fatal out-of-memory. */
+    if (addr != NULL) {
+        const uintptr_t alignment =
+                reserve ? ROTTR_ALLOC_GRANULARITY : ROTTR_GUEST_PAGE_SIZE;
+        if (((uintptr_t)addr & (alignment - 1)) != 0) {
+            rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+    }
+    /* A commit without a reservation and without an address names no memory. */
+    if (commit && !reserve && addr == NULL) {
         rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    alloc_size = align_up64k(size);
+    alloc_size = reserve ? align_up64k(size)
+                         : ((size + ROTTR_GUEST_PAGE_SIZE - 1) &
+                            ~(size_t)(ROTTR_GUEST_PAGE_SIZE - 1));
     if (alloc_size == 0 || alloc_size < size) {
         rottr_SetLastError(ROTTR_ERROR_INVALID_PARAMETER);
         return NULL;
@@ -1109,12 +1123,11 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
         if (!reserve && commit && inside >= 0) {
             uintptr_t rb = (uintptr_t)mem->regions[inside].BaseAddress;
             uintptr_t re = rb + mem->regions[inside].RegionSize;
-            if (region_base >= rb && size <= re - region_base &&
-                (region_base & (ROTTR_GUEST_PAGE_SIZE - 1)) == 0 &&
-                (size & (ROTTR_GUEST_PAGE_SIZE - 1)) == 0) {
+            if (region_base >= rb && alloc_size <= re - region_base &&
+                (region_base & (ROTTR_GUEST_PAGE_SIZE - 1)) == 0) {
                 uintptr_t off = region_base - (uintptr_t)mem->base;
                 size_t first = off / ROTTR_GUEST_PAGE_SIZE;
-                size_t last = first + size / ROTTR_GUEST_PAGE_SIZE - 1;
+                size_t last = first + alloc_size / ROTTR_GUEST_PAGE_SIZE - 1;
                 size_t i;
                 for (i = first; i <= last; i++) {
                     mem->state[i] = ROTTR_REGION_COMMITTED;
@@ -1123,11 +1136,16 @@ static void * rottr_VirtualAlloc_unlocked(void *addr, size_t size, uint32_t flAl
                     }
                 }
                 apply_mprotect(mem, first, last, ROTTR_MEM_READ | ROTTR_MEM_WRITE);
-                memset((void *)((uintptr_t)mem->base + off), 0, size);
+                memset((void *)((uintptr_t)mem->base + off), 0, alloc_size);
                 apply_mprotect(mem, first, last, prot);
                 rottr_SetLastError(ROTTR_ERROR_SUCCESS);
                 return (void *)region_base;
             }
+        }
+        /* A bare MEM_COMMIT must target memory reserved earlier. */
+        if (!reserve && commit) {
+            rottr_SetLastError(487); /* ERROR_INVALID_ADDRESS */
+            return NULL;
         }
     }
     {
