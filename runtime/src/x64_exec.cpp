@@ -7274,8 +7274,8 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         }
         return Flow::Next;
     }
-    if (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPESTRM ||
-        m == ZYDIS_MNEMONIC_PCMPISTRI || m == ZYDIS_MNEMONIC_PCMPISTRM) {
+    if (m == ZYDIS_MNEMONIC_PCMPISTRI || m == ZYDIS_MNEMONIC_PCMPISTRM) {
+        materialize();
         uint8_t a[16];
         uint8_t b[16];
         if (!loadXmm(0, a)) return Flow::Fail;
@@ -7284,90 +7284,179 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         if (!locate(ops[2], ploc)) return Flow::Fail;
         const uint64_t imm = ploc.imm;
         const bool words = (imm & 1u) != 0;
-        const bool explicitLen = (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPESTRM);
-        const bool indexForm = (m == ZYDIS_MNEMONIC_PCMPESTRI || m == ZYDIS_MNEMONIC_PCMPISTRI);
+        const bool signedMode = (imm & 2u) != 0;
         const int esz = words ? 2 : 1;
         const int n = 16 / esz;
-        const int mode = (imm >> 2) & 3u;
-        const int polarity = (imm >> 4) & 3u;
+        const int mode = (imm >> 2) & 3u;       // 0 equal any, 1 ranges, 2 equal each, 3 equal ordered
+        const int polarity = (imm >> 4) & 3u;    // 0 pos, 1 neg, 2 masked pos, 3 masked neg
+        const bool bit6 = (imm & 0x40u) != 0;   // I: first/last index; M: bit/byte mask
+        const bool indexForm = (m == ZYDIS_MNEMONIC_PCMPISTRI);
+
+        auto readElem = [&](const uint8_t* p, int i) -> uint32_t {
+            if (words) {
+                uint16_t v = 0;
+                std::memcpy(&v, p + i * 2, 2);
+                return v;
+            }
+            return p[i];
+        };
+        auto toSigned = [&](uint32_t v) -> int32_t {
+            if (!signedMode) return (int32_t)v;
+            if (words) return (int32_t)(int16_t)v;
+            return (int32_t)(int8_t)v;
+        };
+
+        // implicit lengths: index of first null element (null is invalid)
         int lenA = n;
         int lenB = n;
-        if (explicitLen) {
-            uint64_t la = 0;
-            uint64_t lb = 0;
-            if (!readReg(ZYDIS_REGISTER_EAX, la)) return Flow::Fail;
-            if (!readReg(ZYDIS_REGISTER_EDX, lb)) return Flow::Fail;
-            if (!words) { la = static_cast<uint32_t>(la); lb = static_cast<uint32_t>(lb); }
-            else { la = static_cast<uint16_t>(la); lb = static_cast<uint16_t>(lb); }
-            lenA = static_cast<int>(la < static_cast<uint64_t>(n) ? la : static_cast<uint64_t>(n));
-            lenB = static_cast<int>(lb < static_cast<uint64_t>(n) ? lb : static_cast<uint64_t>(n));
-        } else {
-            lenA = n;
-            lenB = n;
-            for (int i = 0; i < n; ++i) {
-                if (a[i * esz] == 0) { lenA = i; break; }
-                if (b[i * esz] == 0) { lenB = i; break; }
-            }
+        for (int i = 0; i < n; ++i) {
+            if (readElem(a, i) == 0) { lenA = i; break; }
         }
-        uint16_t mask = 0;
-        auto elemEq = [&](int i) -> bool {
-            if (mode == 0) return memcmp(a + i * esz, b + i * esz, esz) == 0;
-            if (mode == 1) {
-                // ranges: a[i] in [b[2i], b[2i+1]] OR b[i] in [a...]
+        for (int i = 0; i < n; ++i) {
+            if (readElem(b, i) == 0) { lenB = i; break; }
+        }
+
+        auto aValid = [&](int i) -> bool { return i >= 0 && i < n && i < lenA; };
+        auto bValid = [&](int i) -> bool { return i >= 0 && i < n && i < lenB; };
+        auto cmpElem = [&](int bIdx, int aIdx) -> bool {
+            // BoolRes for the given aggregation is computed by caller; this handles
+            // the raw arithmetic comparison for equality/ranges.
+            uint32_t av = (aIdx >= 0 && aIdx < n) ? readElem(a, aIdx) : 0u;
+            uint32_t bv = (bIdx >= 0 && bIdx < n) ? readElem(b, bIdx) : 0u;
+            if (mode == 1) { // ranges: a provides bounds [2k,2k+1]
+                if (aIdx % 2 == 0) {
+                    return toSigned(bv) >= toSigned(av);
+                } else {
+                    return toSigned(bv) <= toSigned(av);
+                }
+            }
+            return av == bv;
+        };
+        auto overrideCmp = [&](bool rawCmp, bool aV, bool bV) -> bool {
+            if (!aV && !bV) {
+                // invalid/invalid
+                if (mode == 2 || mode == 3) return true; // equal each / equal ordered force true
                 return false;
             }
-            if (mode == 2) return memcmp(a + i * esz, b + i * esz, esz) == 0;
-            return false;
+            if (!aV && bV) {
+                if (mode == 3) return true; // equal ordered
+                return false;
+            }
+            if (aV && !bV) {
+                return false;
+            }
+            return rawCmp;
         };
-        for (int i = 0; i < n; ++i) {
-            bool eq = false;
-            if (mode == 0 || mode == 2) {
-                if (i < lenA && i < lenB) eq = elemEq(i);
-            } else {
-                // ranges (mode 1/3): check a[i] within b[2i]..b[2i+1]
-                if (i < lenA && (2 * i + 1) < lenB) {
-                    if (esz == 1) {
-                        const uint8_t av = a[i];
-                        const uint8_t lo = b[2 * i];
-                        const uint8_t hi = b[2 * i + 1];
-                        eq = (av >= lo && av <= hi);
-                    } else {
-                        uint16_t av = 0;
-                        uint16_t lo = 0;
-                        uint16_t hi = 0;
-                        memcpy(&av, a + i * 2, 2);
-                        memcpy(&lo, b + 2 * i * 2, 2);
-                        memcpy(&hi, b + (2 * i + 1) * 2, 2);
-                        eq = (av >= lo && av <= hi);
+
+        // Aggregate into IntRes1 (per b index, for modes 0/1/3; per index for mode 2)
+        std::vector<uint8_t> intRes1(n, 0);
+        if (mode == 0) { // equal any: b[j] equals any a[i]
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    bool raw = cmpElem(j, i);
+                    if (overrideCmp(raw, aValid(i), bValid(j))) {
+                        intRes1[j] = 1;
+                        break;
                     }
                 }
             }
-            if (eq) mask |= static_cast<uint16_t>(1u << i);
+        } else if (mode == 1) { // ranges: b[j] in any [a[2k], a[2k+1]]
+            for (int j = 0; j < n; ++j) {
+                for (int k = 0; k + 1 < n; k += 2) {
+                    bool rawLo = cmpElem(j, k);   // b >= a[k]
+                    bool rawHi = cmpElem(j, k + 1); // b <= a[k+1]
+                    bool aV = aValid(k) && aValid(k + 1);
+                    bool bV = bValid(j);
+                    bool raw = rawLo && rawHi;
+                    if (overrideCmp(raw, aV, bV)) {
+                        intRes1[j] = 1;
+                        break;
+                    }
+                }
+            }
+        } else if (mode == 2) { // equal each
+            for (int i = 0; i < n; ++i) {
+                bool raw = cmpElem(i, i);
+                intRes1[i] = overrideCmp(raw, aValid(i), bValid(i)) ? 1 : 0;
+            }
+        } else { // mode 3 equal ordered: substring search a in b
+            for (int j = 0; j < n; ++j) {
+                int res = 1;
+                for (int i = 0; i <= n - 1 - j; ++i) {
+                    int k = j + i;
+                    bool raw = cmpElem(k, i);
+                    if (!overrideCmp(raw, aValid(i), bValid(k))) {
+                        res = 0;
+                        break;
+                    }
+                }
+                intRes1[j] = (uint8_t)res;
+            }
         }
-        // polarity
-        if (polarity == 1) mask = static_cast<uint16_t>(~mask & ((1u << n) - 1));
-        else if (polarity == 2) mask = static_cast<uint16_t>((mask == 0) ? ((1u << n) - 1) : 0);
-        else if (polarity == 3) mask = static_cast<uint16_t>((mask != 0) ? 0 : ((1u << n) - 1));
+
+        // Polarity -> IntRes2
+        uint16_t intRes2 = 0;
+        for (int i = 0; i < n; ++i) {
+            uint8_t bit = intRes1[i];
+            if (polarity == 1) {
+                bit ^= 1;
+            } else if (polarity == 3) {
+                if (bValid(i)) bit ^= 1;
+            }
+            if (bit) intRes2 |= (uint16_t)(1u << i);
+        }
+
+        // flags
+        uint64_t f = cpu_.rflags & ~kArithmeticFlags;
+        if (intRes2 != 0) f |= kFlagCarry;
+        if (lenB < n) f |= kFlagZero;
+        if (lenA < n) f |= kFlagSign;
+        if (intRes2 & 1u) f |= kFlagOverflow;
+        // AF/PF cleared (not set)
+
         if (indexForm) {
             uint64_t idx = 0;
-            if (mask == 0) idx = n;
-            else {
+            if (intRes2 == 0) {
+                idx = (uint64_t)n;
+            } else if (bit6) { // most significant set bit
+                int t = n - 1;
+                while (t >= 0 && ((intRes2 >> t) & 1u) == 0) --t;
+                idx = (t < 0) ? (uint64_t)n : (uint64_t)t;
+            } else { // least significant set bit
                 int t = 0;
-                while (((mask >> t) & 1u) == 0) ++t;
-                idx = static_cast<uint64_t>(t);
+                while (t < n && ((intRes2 >> t) & 1u) == 0) ++t;
+                idx = (t >= n) ? (uint64_t)n : (uint64_t)t;
             }
-            if ((imm & 0x40u) != 0) {
-                if (!writeReg(ZYDIS_REGISTER_EDI, idx)) return Flow::Fail;
-            } else {
-                if (!writeReg(ZYDIS_REGISTER_ECX, idx)) return Flow::Fail;
+            if (!writeReg(ZYDIS_REGISTER_ECX, idx)) {
+                cpu_.rflags = f;
+                return Flow::Fail;
             }
+            cpu_.rflags = f;
+            return Flow::Next;
         } else {
             uint8_t out[16];
-            memset(out, 0, 16);
-            memcpy(out, &mask, 2);
-            if (!storeXmm(0, out)) return Flow::Fail;
+            std::memset(out, 0, 16);
+            if (!bit6) {
+                std::memcpy(out, &intRes2, 2);
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    if (intRes2 & (1u << i)) {
+                        if (words) {
+                            uint16_t v = 0xFFFFu;
+                            std::memcpy(out + i * 2, &v, 2);
+                        } else {
+                            out[i] = 0xFFu;
+                        }
+                    }
+                }
+            }
+            if (!storeXmm(0, out)) {
+                cpu_.rflags = f;
+                return Flow::Fail;
+            }
+            cpu_.rflags = f;
+            return Flow::Next;
         }
-        return Flow::Next;
     }
 
     // For anything else SSE, return unsupported
@@ -7443,8 +7532,8 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
         "roundpd", "roundss", "roundsd", "extractps", "insertps", "pextrb",
         "pextrw", "pextrd", "pextrq", "pinsrb", "pinsrw", "pinsrd", "pinsrq",
         "pmuldq", "pminsb", "pminsd", "pmaxsb", "pmaxsd", "pmpsadbw",
-        "phminposuw", "protb", "protw", "protd", "protq", "crc32", "pcmpestri",
-        "pcmpestrm", "pcmpistri", "pcmpistrm",
+        "phminposuw", "protb", "protw", "protd", "protq", "crc32", "pcmpistri",
+        "pcmpistrm",
         // B1: handlers that existed but were missing from the decoder-facing
         // set, so the census reported them unsupported.
         "andps", "andpd", "andnps", "andnpd", "orps", "orpd", "bsf", "movq",

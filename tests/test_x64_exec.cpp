@@ -688,5 +688,96 @@ int main() {
         }
     }
 
+    // PCMPISTRI (SSE4.2) must execute the forms used by stream_engine.dll.
+    // Equal-any (0x40): find a byte from the set in xmm0 within the string in xmm1.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x3a,0x63,0xc1,0x40, // pcmpistri xmm0, xmm1, 0x40
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0, 16);
+        cpu.xmm[0][0] = 'c';
+        std::memset(cpu.xmm[1], 0, 16);
+        const char* s = "abxcd";
+        std::memcpy(cpu.xmm[1], s, 5);
+        cpu.xmm[1][5] = 0;
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "pcmpistri 0x40 must execute") ||
+            !expect(cpu.gpr[1] == 3, "pcmpistri 0x40 must report index 3"))
+            return 1;
+    }
+
+    // PCMPISTRI 0x40 with no match reports ECX = 16 and clears CF.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x3a,0x63,0xc1,0x40,
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0, 16);
+        cpu.xmm[0][0] = 'z';
+        std::memset(cpu.xmm[1], 0, 16);
+        const char* s = "abcde";
+        std::memcpy(cpu.xmm[1], s, 5);
+        cpu.xmm[1][5] = 0;
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "pcmpistri 0x40 no-match must execute") ||
+            !expect(cpu.gpr[1] == 16, "pcmpistri 0x40 no-match must report 16"))
+            return 1;
+    }
+
+    // PCMPISTRI 0x0c: equal-ordered (substring) search, least-significant index.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x3a,0x63,0xc1,0x0c, // pcmpistri xmm0, xmm1, 0x0c
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0, 16);
+        cpu.xmm[0][0] = 'b'; cpu.xmm[0][1] = 'c'; cpu.xmm[0][2] = 0;
+        std::memset(cpu.xmm[1], 0, 16);
+        const char* s = "aabc";
+        std::memcpy(cpu.xmm[1], s, 4);
+        cpu.xmm[1][4] = 0;
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "pcmpistri 0x0c must execute") ||
+            !expect(cpu.gpr[1] == 2, "pcmpistri 0x0c must report index 2"))
+            return 1;
+    }
+
+    // PCMPISTRI 0x15: word ranges, negative polarity (0x15), least-significant index.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x3a,0x63,0xc1,0x15, // pcmpistri xmm0, xmm1, 0x15
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[0], 0, 16);
+        // range A-Z in the first word slot pair
+        cpu.xmm[0][0] = 0x41; cpu.xmm[0][2] = 0x5a;
+        cpu.xmm[0][4] = 0; // null terminator word
+        std::memset(cpu.xmm[1], 0, 16);
+        // b[0] = '0' (outside range) as a word
+        cpu.xmm[1][0] = 0x30;
+        cpu.xmm[1][2] = 0; // null terminator word
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "pcmpistri 0x15 must execute") ||
+            !expect(cpu.gpr[1] == 0, "pcmpistri 0x15 negative polarity must report 0"))
+            return 1;
+    }
+
     return 0;
 }
