@@ -1,0 +1,66 @@
+# REMAINING.md: what is left to boot ROTTR to the menu
+
+Updated 5 Dec 2026 (main `c018b60`). Goal: on the Xiaomi 25053RT47C (Android 17, Adreno 825) the game boots, shows the logo and movies, and reaches the menu, offline, from the user's own extracted Steam folder.
+`IMPLEMENTATION_STEPS.md` stays the long history; this file is the short list of what still stands between the repo and the menu.
+
+## Rules (unchanged)
+- No fake stubs, no fake success. Steam/EOS/DRM checks stay intact; the HG-1 report stays honest. No DllMain forcing, no patching game DLLs.
+- Never commit or upload game files (DLLs, EXE, assets). Tests use synthetic fixtures only.
+- Push with `[skip ci]`; build an APK only when the owner asks. Verify every push with `git ls-remote origin main`.
+- A boot-report line or log line is the proof. A step is not done until a phone log shows it.
+
+## Where the boot stands
+Proven on the phone: Vulkan renderer, first presented frame, DXVK `D3D11CreateDevice` hr=0, BC textures, AAudio, bink2w64 mapped.
+Fixed on 5 Dec (host-proven by running the owner's real DLLs through a local harness, not yet seen on the phone):
+- two-operand `imul` used the destination as its source (broke Steam's CRT `calloc`, caused the `steam_api64` abort);
+- DllMain order did not follow `api-ms-win-crt-*` imports, so `msvcp140` ran before `ucrtbase` (jump to garbage);
+- `PMOVMSKB`, `MOVMSKPS`, `MOVD`/`MOVQ` (xmm to GPR) read the wrong operand (stopped `stream_engine` and `EOSSDK`).
+With these, every DLL in the game folder completes DllMain on the host. The last phone log (before the fixes) stopped at `msvcp140.dll`.
+`recentGuestRips()` records the last 32 guest RIPs per thread.
+
+## Step 1: get the next phone log (do this first)
+1. Owner asks for an APK build (`gh workflow run build-android.yml --ref main`, about 4 minutes) and installs it.
+2. Owner sends: both `boot_report_*.json` files, `census.json`, `missing_imports.txt`, `next_actions.txt`, `ROTTR_*.log`.
+3. Read `stop_reason`, `rip`/`rip_module_rva`, `opcode_bytes`, `failed_dll_entry_api_calls`, `unimplemented_called`. The next missing instruction or API is the next fix.
+
+## Step 2: code that is still open (in this order)
+A. Boot report improvements (so the next log names the blocker)
+- [ ] Put `recentGuestRips()` (rva plus module name) into the boot report for the stopped thread.
+- [ ] `instructions_executed` shows 0 in every report: count the real number.
+- [ ] Census: `executor_supported=false` for instructions the executor handles (`movss`, `xorps`, `movaps`, `adc`...). Ask the real decoder table.
+- [ ] `unimplemented_called` already lists `GetCurrentPackageId` and `GetSystemTimePreciseAsFileTime`: implement both (precise time = `clock_gettime`; package id = `APPMODEL_ERROR_NO_PACKAGE` 15700).
+
+B. After the DLLs: ROTTR.exe entry and CRT start-up
+- [ ] Expect the next stops to be unsupported SSE/AVX instructions or Win32 APIs. Fix each from the log, with a synthetic-byte test in `tests/test_x64_exec.cpp` (look for the same operand-index bug class: any handler that loads operand 0 where the source is operand 1).
+- [ ] `ReadConsoleW` is UNIMPL (listed in `missing_imports.txt`): return `ERROR_INVALID_HANDLE` with a real last error (no console in the app).
+- [ ] Remaining kernel32 `rottrUnimplemented` stubs (R4.1): each must set a correct Windows error, never return 0 silently.
+
+C. Graphics to the menu
+- [ ] Guest COM callbacks and every D3D11/DXGI method the game calls (S34/S35): the census lists them; replace any `E_NOTIMPL`.
+- [ ] Swap chain to the Android surface: `Present`, `ResizeBuffers`, surface lost and rotate (S36). Phone proof needed.
+- [ ] BC6H/BC7 path if a device lacks `textureCompressionBC` (Adreno 825 has it; keep the decoder as fallback).
+
+D. Movies, audio, input
+- [ ] Bink output to the swap chain and Bink audio to the mixer (S43).
+- [ ] XAudio2, DirectSound, WASAPI: replace reachable `E_NOTIMPL` with `voice_mixer` backed code (R3.1).
+- [ ] DirectInput8 / XInput: gamepad and touch from the Android input bridge (R3.2).
+
+E. App side
+- [ ] Run ANALYZE automatically before the first Play when no census exists (R5.1).
+- [ ] Confirm `saf_set_writer` is called so saves reach the folder the owner picked (R5.3).
+- [ ] Pause/resume host test for guest threads (R5.2).
+
+F. Last
+- [ ] S47 final audit: run the audit tool, fix every finding, tick S47.
+- [ ] S31 interpreter speed and S32 FEXCore: not needed to reach the menu. FEXCore is not in the APK (`fexcore_library=none`); `libFEXCore.a` builds in a manual CI job, but `CreateNewContext` still crashes on bionic and the adapter does not register guest memory yet. Treat it as optional performance work after the menu works.
+
+## How to test code changes without a phone
+```
+cmake --build build/audit -j8 -- -k
+ROTTR_TEST_TMP=$(mktemp -d) ctest --test-dir build/audit --timeout 300 -j2
+```
+85 tests, 8 skipped (arm64 x6, harness, lifted). `s27_http` is occasionally flaky in a loaded sandbox; rerun it alone before blaming a change.
+To check a game DLL's start-up on the host, load it through `PeModuleRegistry` in a throwaway harness kept outside the repo (set `activeGuestMemory` with the `allocator` field, `setGuestModuleRegistry`, a command line and a TEB of `ROTTR_GUEST_TEB_SIZE`), then call `callEntryPoints` and print `recentGuestRips()` plus `recentApiCalls()` on failure.
+
+## Done means
+The boot report shows `stop_reason` past `dll_entry_point_failed`, `ROTTR.exe` entry reached, presented frames above 1, Bink frames, and then the menu on screen. Until a phone log shows each, do not mark it done.
