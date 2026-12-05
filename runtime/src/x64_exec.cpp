@@ -6175,13 +6175,26 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 case ZYDIS_MNEMONIC_PMOVMSKB: return 38;
                 case ZYDIS_MNEMONIC_MOVMSKPS: return 39;
                 case ZYDIS_MNEMONIC_MOVMSKPD: return 40;
+                case ZYDIS_MNEMONIC_PADDSB: return 41;
+                case ZYDIS_MNEMONIC_PADDSW: return 42;
+                case ZYDIS_MNEMONIC_PADDUSB: return 43;
+                case ZYDIS_MNEMONIC_PADDUSW: return 44;
+                case ZYDIS_MNEMONIC_PSUBSB: return 45;
+                case ZYDIS_MNEMONIC_PSUBSW: return 46;
+                case ZYDIS_MNEMONIC_PSUBUSB: return 47;
+                case ZYDIS_MNEMONIC_PMULHW: return 48;
+                case ZYDIS_MNEMONIC_PMULHUW: return 49;
+                case ZYDIS_MNEMONIC_PMULUDQ: return 50;
+                case ZYDIS_MNEMONIC_PMINSW: return 51;
+                case ZYDIS_MNEMONIC_PMAXSW: return 52;
                 default: return -1;
             }
         };
         const int k = intKind(m);
         if (k >= 0) {
-            // MOVMSKPS/MOVMSKPD/PMOVMSKB write a GPR.
-            if (k >= 38) {
+            // MOVMSKPS/MOVMSKPD/PMOVMSKB write a GPR. The later packed
+            // arithmetic kinds (41+) must fall through to their own branch.
+            if (k >= 38 && k <= 40) {
                 // Operand 0 is the destination GPR; the XMM source is operand 1.
                 uint8_t srcb[16];
                 if (!loadXmm(1, srcb)) return Flow::Fail;
@@ -6430,6 +6443,79 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                 }
                 memset(out, 0, 8);
                 memcpy(out + 8, &sum, 8);
+            } else if (k >= 41 && k <= 47) {  // saturating byte/word add/sub
+                const bool words = (k == 42 || k == 44 || k == 46);
+                const bool subtract = (k >= 45);
+                const bool isSigned = (k == 41 || k == 42 || k == 45 || k == 46);
+                const int esz = words ? 2 : 1;
+                const int lanes = 16 / esz;
+                for (int j = 0; j < lanes; ++j) {
+                    const int off = j * esz;
+                    long long av = 0;
+                    long long bv = 0;
+                    if (esz == 1) {
+                        av = isSigned ? static_cast<int8_t>(dst[off]) : dst[off];
+                        bv = isSigned ? static_cast<int8_t>(srcb[off]) : srcb[off];
+                    } else {
+                        int16_t rawA = 0, rawB = 0;
+                        memcpy(&rawA, dst + off, 2);
+                        memcpy(&rawB, srcb + off, 2);
+                        av = isSigned ? rawA : static_cast<uint16_t>(rawA);
+                        bv = isSigned ? rawB : static_cast<uint16_t>(rawB);
+                    }
+                    long long r = subtract ? av - bv : av + bv;
+                    if (isSigned) {
+                        const long long lo = esz == 1 ? -128 : -32768;
+                        const long long hi = esz == 1 ? 127 : 32767;
+                        if (r < lo) r = lo;
+                        if (r > hi) r = hi;
+                    } else {
+                        const long long hi = esz == 1 ? 255 : 65535;
+                        if (r < 0) r = 0;
+                        if (r > hi) r = hi;
+                    }
+                    if (esz == 1) {
+                        out[off] = static_cast<uint8_t>(r);
+                    } else {
+                        const uint16_t v = static_cast<uint16_t>(r);
+                        memcpy(out + off, &v, 2);
+                    }
+                }
+            } else if (k == 48 || k == 49) {  // PMULHW/PMULHUW: high 16 of product
+                const bool isSigned = (k == 48);
+                for (int j = 0; j < 8; ++j) {
+                    const int off = j * 2;
+                    int16_t rawA = 0, rawB = 0;
+                    memcpy(&rawA, dst + off, 2);
+                    memcpy(&rawB, srcb + off, 2);
+                    int32_t r = 0;
+                    if (isSigned) {
+                        r = (static_cast<int32_t>(rawA) * static_cast<int32_t>(rawB)) >> 16;
+                    } else {
+                        r = static_cast<int32_t>((static_cast<uint32_t>(static_cast<uint16_t>(rawA)) *
+                                                  static_cast<uint32_t>(static_cast<uint16_t>(rawB))) >> 16);
+                    }
+                    const uint16_t v = static_cast<uint16_t>(r);
+                    memcpy(out + off, &v, 2);
+                }
+            } else if (k == 50) {  // PMULUDQ: two 32x32 -> 64 products
+                for (int j = 0; j < 2; ++j) {
+                    uint32_t av = 0, bv = 0;
+                    memcpy(&av, dst + j * 8, 4);
+                    memcpy(&bv, srcb + j * 8, 4);
+                    const uint64_t r = static_cast<uint64_t>(av) * bv;
+                    memcpy(out + j * 8, &r, 8);
+                }
+            } else if (k == 51 || k == 52) {  // PMINSW/PMAXSW (signed words)
+                const bool isMax = (k == 52);
+                for (int j = 0; j < 8; ++j) {
+                    const int off = j * 2;
+                    int16_t av = 0, bv = 0;
+                    memcpy(&av, dst + off, 2);
+                    memcpy(&bv, srcb + off, 2);
+                    const int16_t r = isMax ? (av > bv ? av : bv) : (av < bv ? av : bv);
+                    memcpy(out + off, &r, 2);
+                }
             }
             if (!storeXmm(0, out)) return Flow::Fail;
             return Flow::Next;
@@ -7315,6 +7401,17 @@ bool x64ExecutorSupportsMnemonic(const char* mnemonic) {
         "pmuldq", "pminsb", "pminsd", "pmaxsb", "pmaxsd", "pmpsadbw",
         "phminposuw", "protb", "protw", "protd", "protq", "crc32", "pcmpestri",
         "pcmpestrm", "pcmpistri", "pcmpistrm",
+        // B1: handlers that existed but were missing from the decoder-facing
+        // set, so the census reported them unsupported.
+        "andps", "andpd", "andnps", "andnpd", "orps", "orpd", "bsf", "movq",
+        "mpsadbw", "ldmxcsr", "stmxcsr", "mfence", "lfence", "sfence", "pause",
+        "hlt", "cbw", "cwd", "cmpsb", "cmpsw", "cmpsd", "cmpsq", "lodsb",
+        "lodsw", "lodsd", "lodsq", "movsb", "movsw", "movsq", "scasb",
+        "scasw", "scasd", "scasq", "stosb", "stosw", "stosd", "stosq",
+        "fninit", "fnclex",
+        // SSE2 saturating / high-half multiply / signed word min-max.
+        "paddsb", "paddsw", "paddusb", "paddusw", "psubsb", "psubsw",
+        "psubusb", "pmulhw", "pmulhuw", "pmuludq", "pminsw", "pmaxsw",
         "fld", "fild", "fst", "fstp", "fist", "fistp", "fadd", "faddp",
         "fsub", "fsubp", "fmul", "fmulp", "fdiv", "fdivp", "fchs", "fabs",
         "fsqrt", "fxch", "fucomp", "fucompp", "fcomi", "fucomi", "fnstcw",

@@ -398,6 +398,188 @@ int main() {
         }
     }
 
+    // B1: SSE2 packed-integer instructions that game code emits and the
+    // census reported as unsupported. Each case builds the instruction with
+    // distinct destination and source registers, so a handler that reads
+    // operand 0 as its source cannot pass.
+    {
+        auto runPacked = [&](uint8_t opcode, const uint8_t* a,
+                             const uint8_t* b, uint8_t* out) {
+            uint8_t program[64];
+            size_t n = 0;
+            const uint64_t dataAddr = 0x1080;
+            program[n++] = 0x48;
+            program[n++] = 0xb8;
+            std::memcpy(program + n, &dataAddr, 8);
+            n += 8;                                        // mov rax, data
+            program[n++] = 0x66; program[n++] = 0x0f;
+            program[n++] = 0x6f; program[n++] = 0x00;      // movdqa xmm0, [rax]
+            program[n++] = 0x66; program[n++] = 0x0f;
+            program[n++] = 0x6f; program[n++] = 0x48;
+            program[n++] = 0x10;                           // movdqa xmm1, [rax+16]
+            program[n++] = 0x66; program[n++] = 0x0f;
+            program[n++] = opcode; program[n++] = 0xc1;    // op xmm0, xmm1
+            program[n++] = 0x66; program[n++] = 0x0f;
+            program[n++] = 0x7f; program[n++] = 0x40;
+            program[n++] = 0x20;                           // [rax+32], xmm0
+            program[n++] = 0xf4;
+            memory.fill(0);
+            std::memcpy(memory.data(), program, n);
+            std::memcpy(memory.data() + 0x80, a, 16);
+            std::memcpy(memory.data() + 0x90, b, 16);
+            rottr_cpu_reset(&cpu, 0x1000, 0x10f0);
+            const auto result = rottr::runX64Backend(cpu, guest, 16);
+            if (result.reason != rottr::X64StopReason::Halted) return false;
+            std::memcpy(out, memory.data() + 0xa0, 16);
+            return true;
+        };
+        auto expectOut = [&](const char* what, const uint8_t* got,
+                             const uint8_t* want) {
+            if (std::memcmp(got, want, 16) == 0) return true;
+            std::fprintf(stderr, "FAIL: %s\n  got  ", what);
+            for (int i = 0; i < 16; ++i) std::fprintf(stderr, "%02x", got[i]);
+            std::fprintf(stderr, "\n  want ");
+            for (int i = 0; i < 16; ++i) std::fprintf(stderr, "%02x", want[i]);
+            std::fprintf(stderr, "\n");
+            return false;
+        };
+
+        const uint8_t a[16] = {0x7f, 0x80, 0x01, 0xff, 0x10, 0xf0, 0x00, 0x7f,
+                               0x40, 0xc0, 0x05, 0xfb, 0x20, 0xe0, 0x03, 0xfd};
+        const uint8_t b[16] = {0x01, 0xff, 0x7f, 0x02, 0xf0, 0x10, 0x80, 0x80,
+                               0x40, 0x40, 0xfb, 0x05, 0x20, 0x20, 0xfd, 0x03};
+        uint8_t got[16];
+        uint8_t want[16];
+
+        auto satByte = [](int v, bool isSigned) {
+            int lo = isSigned ? -128 : 0;
+            int hi = isSigned ? 127 : 255;
+            if (v < lo) v = lo;
+            if (v > hi) v = hi;
+            return static_cast<uint8_t>(v);
+        };
+        // kind: 0 signed add, 1 signed sub, 2 unsigned add, 3 unsigned sub.
+        auto byteTest = [&](uint8_t opcode, const char* what, int kind) {
+            const bool isSigned = (kind < 2);
+            const bool subtract = (kind == 1 || kind == 3);
+            for (int i = 0; i < 16; ++i) {
+                const int av = isSigned ? static_cast<int8_t>(a[i])
+                                        : static_cast<int>(a[i]);
+                const int bv = isSigned ? static_cast<int8_t>(b[i])
+                                        : static_cast<int>(b[i]);
+                want[i] = satByte(subtract ? av - bv : av + bv, isSigned);
+            }
+            if (!expect(runPacked(opcode, a, b, got), "packed byte op must execute"))
+                return false;
+            return expectOut(what, got, want);
+        };
+        if (!byteTest(0xec, "PADDSB saturates signed byte add", 0)) return 1;
+        if (!byteTest(0xe8, "PSUBSB saturates signed byte sub", 1)) return 1;
+        if (!byteTest(0xdc, "PADDUSB saturates unsigned byte add", 2)) return 1;
+        if (!byteTest(0xd8, "PSUBUSB saturates unsigned byte sub", 3)) return 1;
+
+        auto wordBytes = [](uint16_t value, uint8_t* out, int lane) {
+            out[lane * 2] = static_cast<uint8_t>(value);
+            out[lane * 2 + 1] = static_cast<uint8_t>(value >> 8);
+        };
+        auto wordTest = [&](uint8_t opcode, const char* what,
+                            int signedOp) {
+            for (int lane = 0; lane < 8; ++lane) {
+                uint16_t rawA = 0, rawB = 0;
+                std::memcpy(&rawA, a + lane * 2, 2);
+                std::memcpy(&rawB, b + lane * 2, 2);
+                const bool isSigned = (signedOp >= 1);
+                long long av = isSigned ? static_cast<int16_t>(rawA) : rawA;
+                long long bv = isSigned ? static_cast<int16_t>(rawB) : rawB;
+                long long r = signedOp >= 2 ? av - bv : av + bv;
+                const long long lo = isSigned ? -32768 : 0;
+                const long long hi = isSigned ? 32767 : 65535;
+                if (r < lo) r = lo;
+                if (r > hi) r = hi;
+                wordBytes(static_cast<uint16_t>(r), want, lane);
+            }
+            if (!expect(runPacked(opcode, a, b, got), "packed word op must execute"))
+                return false;
+            return expectOut(what, got, want);
+        };
+        if (!wordTest(0xed, "PADDSW saturates signed word add", 1)) return 1;
+        if (!wordTest(0xe9, "PSUBSW saturates signed word sub", 2)) return 1;
+        if (!wordTest(0xdd, "PADDUSW saturates unsigned word add", 0)) return 1;
+
+        // PMULHW/PMULHUW keep the high 16 bits of each 16x16 product.
+        for (int lane = 0; lane < 8; ++lane) {
+            int16_t rawA = 0, rawB = 0;
+            std::memcpy(&rawA, a + lane * 2, 2);
+            std::memcpy(&rawB, b + lane * 2, 2);
+            wordBytes(static_cast<uint16_t>((static_cast<int32_t>(rawA) * rawB) >> 16),
+                      want, lane);
+        }
+        if (!expect(runPacked(0xe5, a, b, got), "PMULHW must execute") ||
+            !expectOut("PMULHW keeps the signed high half", got, want))
+            return 1;
+        for (int lane = 0; lane < 8; ++lane) {
+            uint16_t rawA = 0, rawB = 0;
+            std::memcpy(&rawA, a + lane * 2, 2);
+            std::memcpy(&rawB, b + lane * 2, 2);
+            wordBytes(static_cast<uint16_t>(
+                              (static_cast<uint32_t>(rawA) * rawB) >> 16),
+                      want, lane);
+        }
+        if (!expect(runPacked(0xe4, a, b, got), "PMULHUW must execute") ||
+            !expectOut("PMULHUW keeps the unsigned high half", got, want))
+            return 1;
+
+        // PMULUDQ multiplies dword lanes 0 and 2 into two qwords.
+        for (int lane = 0; lane < 2; ++lane) {
+            uint32_t rawA = 0, rawB = 0;
+            std::memcpy(&rawA, a + lane * 8, 4);
+            std::memcpy(&rawB, b + lane * 8, 4);
+            const uint64_t r = static_cast<uint64_t>(rawA) * rawB;
+            std::memcpy(want + lane * 8, &r, 8);
+        }
+        if (!expect(runPacked(0xf4, a, b, got), "PMULUDQ must execute") ||
+            !expectOut("PMULUDQ multiplies lanes 0 and 2", got, want))
+            return 1;
+
+        // PMINSW/PMAXSW compare signed words.
+        for (int lane = 0; lane < 8; ++lane) {
+            int16_t rawA = 0, rawB = 0;
+            std::memcpy(&rawA, a + lane * 2, 2);
+            std::memcpy(&rawB, b + lane * 2, 2);
+            wordBytes(static_cast<uint16_t>(rawA < rawB ? rawA : rawB), want, lane);
+        }
+        if (!expect(runPacked(0xea, a, b, got), "PMINSW must execute") ||
+            !expectOut("PMINSW picks the signed minimum", got, want))
+            return 1;
+        for (int lane = 0; lane < 8; ++lane) {
+            int16_t rawA = 0, rawB = 0;
+            std::memcpy(&rawA, a + lane * 2, 2);
+            std::memcpy(&rawB, b + lane * 2, 2);
+            wordBytes(static_cast<uint16_t>(rawA > rawB ? rawA : rawB), want, lane);
+        }
+        if (!expect(runPacked(0xee, a, b, got), "PMAXSW must execute") ||
+            !expectOut("PMAXSW picks the signed maximum", got, want))
+            return 1;
+
+        constexpr const char* advertised[] = {
+            "paddsb", "paddsw", "paddusb", "paddusw", "psubsb", "psubsw",
+            "psubusb", "pmulhw", "pmulhuw", "pmuludq", "pminsw", "pmaxsw",
+            "andpd", "andnps", "orps", "orpd", "bsf", "movq", "mpsadbw",
+            "ldmxcsr", "stmxcsr", "mfence", "lfence", "sfence", "pause",
+            "hlt", "cbw", "cwd", "cmpsb", "cmpsw", "cmpsd", "cmpsq",
+            "lodsb", "lodsw", "lodsd", "lodsq", "movsb", "movsw", "movsq",
+            "scasb", "scasw", "scasd", "scasq", "stosb", "stosw", "stosd",
+            "stosq", "fninit", "fnclex"
+        };
+        for (const char* mnemonic : advertised) {
+            if (!expect(rottr::x64ExecutorSupportsMnemonic(mnemonic),
+                        "executor mnemonics must be advertised to the census")) {
+                std::fprintf(stderr, "  missing=%s\n", mnemonic);
+                return 1;
+            }
+        }
+    }
+
     std::puts("OK");
     // int 29h is the Windows fast-fail (ECX = FAST_FAIL_* code). With no guest
     // handler it must stop the executor and record the code, so a failed DLL
