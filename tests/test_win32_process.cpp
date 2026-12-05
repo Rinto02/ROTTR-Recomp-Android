@@ -30,6 +30,9 @@ extern "C" uint64_t host_GetCurrentThreadId(uint64_t, uint64_t, uint64_t, uint64
                                             uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_GetLastError(uint64_t, uint64_t, uint64_t, uint64_t,
                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern "C" uint64_t host_GetCurrentPackageId(uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t);
 extern "C" uint64_t host_CloseHandle(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t host_FlushProcessWriteBuffers(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -297,6 +300,28 @@ int main() {
         rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 6) {
         std::fprintf(stderr, "process barriers or unsupported APIs returned wrong results\n");
         return 1;
+    }
+
+    // A4: the app is not packaged, so GetCurrentPackageId must return
+    // APPMODEL_ERROR_NO_PACKAGE (15700), zero the length and set LastError;
+    // success here would let a caller wait for package data that cannot exist.
+    {
+        uint32_t packageLength = 0x7fffffffU;
+        uint8_t packageBuffer[64] = {};
+        const uint64_t result = rottr::host_GetCurrentPackageId(
+                reinterpret_cast<uint64_t>(&packageLength),
+                reinterpret_cast<uint64_t>(packageBuffer), 0, 0, 0, 0, 0, 0);
+        if (result != 15700) {
+            std::fprintf(stderr, "GetCurrentPackageId returned %llu\n",
+                         static_cast<unsigned long long>(result));
+            return 1;
+        }
+        if (packageLength != 0 ||
+            rottr::host_GetLastError(0, 0, 0, 0, 0, 0, 0, 0) != 15700) {
+            std::fprintf(stderr, "GetCurrentPackageId must clear the length "
+                                 "and set APPMODEL_ERROR_NO_PACKAGE\n");
+            return 1;
+        }
     }
 
     std::puts("PASS: GetCommandLineA/W expose and clear guest process command lines");

@@ -18,6 +18,11 @@ uint64_t host_QueryPerformanceFrequency(uint64_t freqPtr, uint64_t, uint64_t,
                                         uint64_t);
 uint64_t host_Sleep(uint64_t ms, uint64_t, uint64_t, uint64_t,
                     uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GetSystemTimeAsFileTime(uint64_t, uint64_t, uint64_t, uint64_t,
+                                      uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t host_GetSystemTimePreciseAsFileTime(uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t, uint64_t,
+                                             uint64_t, uint64_t);
 }  // namespace rottr
 }
 
@@ -68,6 +73,32 @@ int main() {
         if (!expect(now >= last, "GetTickCount must never go backward")) return 1;
         last = now;
     }
+
+    // ---- A4: GetSystemTimePreciseAsFileTime is a real clock ----
+    // The second-resolution GetSystemTimeAsFileTime cannot move inside one
+    // second; the precise API must, and both must agree on the epoch.
+    uint64_t coarse = 0;
+    rottr::host_GetSystemTimeAsFileTime(reinterpret_cast<uint64_t>(&coarse),
+                                        0, 0, 0, 0, 0, 0, 0);
+    uint64_t precise = 0;
+    rottr::host_GetSystemTimePreciseAsFileTime(
+            reinterpret_cast<uint64_t>(&precise), 0, 0, 0, 0, 0, 0, 0);
+    // 1601-01-01 to 2020-01-01 is 132.2 billion seconds = 1.322e18 ticks.
+    if (!expect(precise > 132200000000000000ULL,
+                "precise FILETIME must use the 1601 epoch, not a small counter"))
+        return 1;
+    const uint64_t coarseSeconds = coarse / 10000000ULL;
+    const uint64_t preciseSeconds = precise / 10000000ULL;
+    if (!expect(preciseSeconds >= coarseSeconds &&
+                        preciseSeconds - coarseSeconds <= 2,
+                "precise and coarse FILETIME must describe the same instant"))
+        return 1;
+    uint64_t preciseAfter = 0;
+    rottr::host_GetSystemTimePreciseAsFileTime(
+            reinterpret_cast<uint64_t>(&preciseAfter), 0, 0, 0, 0, 0, 0, 0);
+    if (!expect(preciseAfter >= precise,
+                "precise FILETIME must never go backward"))
+        return 1;
 
     // ---- Sleep actually blocks for roughly the requested time ----
     auto start = std::chrono::steady_clock::now();

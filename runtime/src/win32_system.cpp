@@ -2,13 +2,16 @@
 // or from documented defaults; no call blocks on the network.
 
 #include "rottr/x64_bridge.h"
+#include "rottr/win32_host.h"
 
+#include <cerrno>
 #include <map>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <time.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
@@ -259,6 +262,45 @@ extern "C" uint64_t host_GetSystemTimeAsFileTime(uint64_t fileTimePtr, uint64_t,
     return 0;
 }
 
+// A4: the precise variant reads the host's realtime clock instead of the
+// second-resolution `time()` that GetSystemTimeAsFileTime uses. FILETIME is
+// 100 ns ticks since 1601-01-01; clock_gettime supplies nanoseconds, so the
+// value still moves between two calls inside the same second.
+extern "C" uint64_t host_GetSystemTimePreciseAsFileTime(
+        uint64_t fileTimePtr, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+        uint64_t, uint64_t) {
+    if (fileTimePtr == 0) return 0;
+    struct timespec now{};
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+        // No host clock: leave the guest buffer untouched rather than claiming
+        // a timestamp it did not read.
+        return 0;
+    }
+    const uint64_t value =
+            (static_cast<uint64_t>(now.tv_sec) + 11644473600ULL) * 10000000ULL +
+            static_cast<uint64_t>(now.tv_nsec) / 100ULL;
+    writeU64(reinterpret_cast<uint8_t*>(fileTimePtr), 0, value);
+    return 0;
+}
+
+// A4: the app has no MSIX/package identity, so the documented result is
+// APPMODEL_ERROR_NO_PACKAGE (15700) and a zero buffer length. Returning success
+// or a fabricated package id would hide that from the guest.
+extern "C" uint64_t host_GetCurrentPackageId(uint64_t bufferLengthPtr,
+                                            uint64_t /*buffer*/, uint64_t,
+                                            uint64_t, uint64_t, uint64_t,
+                                            uint64_t, uint64_t) {
+    if (bufferLengthPtr != 0) {
+        const uint32_t zero = 0;
+        std::memcpy(reinterpret_cast<void*>(bufferLengthPtr), &zero,
+                    sizeof(zero));
+    }
+    // SetLastError so a guest that checks GetLastError after the return code
+    // sees the same value.
+    setGuestLastError(15700);  // APPMODEL_ERROR_NO_PACKAGE
+    return 15700;
+}
+
 extern "C" uint64_t host_GetTimeZoneInformation(uint64_t infoPtr, uint64_t,
                                                 uint64_t, uint64_t, uint64_t,
                                                 uint64_t, uint64_t, uint64_t) {
@@ -482,6 +524,9 @@ void registerSystemHostModule() {
         {"GetSystemTime", reinterpret_cast<uint64_t>(&host_GetSystemTime)},
         {"GetLocalTime", reinterpret_cast<uint64_t>(&host_GetLocalTime)},
         {"GetSystemTimeAsFileTime", reinterpret_cast<uint64_t>(&host_GetSystemTimeAsFileTime)},
+        {"GetSystemTimePreciseAsFileTime",
+         reinterpret_cast<uint64_t>(&host_GetSystemTimePreciseAsFileTime)},
+        {"GetCurrentPackageId", reinterpret_cast<uint64_t>(&host_GetCurrentPackageId)},
         {"GetTimeZoneInformation", reinterpret_cast<uint64_t>(&host_GetTimeZoneInformation)},
         {"GetDriveTypeA", reinterpret_cast<uint64_t>(&host_GetDriveTypeA)},
         {"GetDiskFreeSpaceExA", reinterpret_cast<uint64_t>(&host_GetDiskFreeSpaceExA)},
