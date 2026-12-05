@@ -70,6 +70,49 @@ int main() {
             return 1;
     }
 
+    // PMOVMSKB / MOVMSKPS read their XMM source (operand 1) into a GPR; the
+    // string scanners in stream_engine.dll depend on PMOVMSKB.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0xd7,0xc1,       // pmovmskb eax, xmm1
+            0x0f,0x50,0xd1,            // movmskps edx, xmm1
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        std::memset(cpu.xmm[1], 0, 16);
+        cpu.xmm[1][0] = 0x80; cpu.xmm[1][3] = 0xff;   // bytes 0 and 3 negative
+        cpu.xmm[1][7] = 0x81; cpu.xmm[1][15] = 0x80;  // dword 1 and dword 3 sign
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "pmovmskb/movmskps must execute") ||
+            !expect(cpu.gpr[0] == 0x8089ULL, "pmovmskb mask must be 0x8089") ||
+            !expect(cpu.gpr[2] == 0xbULL, "movmskps mask must be 0xb"))
+            return 1;
+    }
+
+    // MOVD/MOVQ from an XMM register to a GPR or memory read operand 1.
+    {
+        constexpr uint8_t code[] = {
+            0x66,0x0f,0x7e,0xc8,                   // movd eax, xmm1
+            0x66,0x48,0x0f,0x7e,0xca,              // movq rdx, xmm1
+            0xf4
+        };
+        memory.fill(0);
+        std::memcpy(memory.data(), code, sizeof(code));
+        rottr_cpu_reset(&cpu, 0x1000, 0x1080);
+        for (int i = 0; i < 16; ++i) cpu.xmm[1][i] = static_cast<uint8_t>(0x11 * (i + 1) & 0xff);
+        const auto result = rottr::runX64Exec(cpu, guest, 8);
+        if (!expect(result.reason == rottr::X64StopReason::Halted,
+                    "movd/movq xmm->gpr must execute") ||
+            !expect((cpu.gpr[0] & 0xffffffffULL) == 0x44332211ULL,
+                    "movd eax, xmm1 must copy the low dword") ||
+            !expect(cpu.gpr[2] == 0x8877665544332211ULL,
+                    "movq rdx, xmm1 must copy the low qword"))
+            return 1;
+    }
+
     // ADC and MOVAPS have real executor handlers and are also reported as
     // supported by the instruction census.
     {

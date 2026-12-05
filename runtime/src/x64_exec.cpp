@@ -5300,7 +5300,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             return Flow::Next;
         } else {
             // r32/m32 = xmm
-            uint8_t buf[16]; if (!loadXmm(0, buf)) return Flow::Fail;
+            uint8_t buf[16]; if (!loadXmm(1, buf)) return Flow::Fail;  // source XMM is operand 1
             uint32_t v; memcpy(&v, buf, 4);
             if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
                 Loc l; if (!locate(ops[0], l)) return Flow::Fail;
@@ -5328,7 +5328,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             if (!storeXmm(0, buf)) return Flow::Fail;
             return Flow::Next;
         } else {
-            uint8_t buf[16]; if (!loadXmm(0, buf)) return Flow::Fail; // src xmm is ops[1]? 
+            uint8_t buf[16]; if (!loadXmm(1, buf)) return Flow::Fail;  // source XMM is operand 1
             // MOVQ r64/m64, xmm
             uint64_t v; memcpy(&v, buf, 8);
             if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
@@ -6180,8 +6180,9 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
         if (k >= 0) {
             // MOVMSKPS/MOVMSKPD/PMOVMSKB write a GPR.
             if (k >= 38) {
+                // Operand 0 is the destination GPR; the XMM source is operand 1.
                 uint8_t srcb[16];
-                if (!loadXmm(0, srcb)) return Flow::Fail;
+                if (!loadXmm(1, srcb)) return Flow::Fail;
                 uint64_t r = 0;
                 if (k == 38) {
                     for (int j = 0; j < 16; ++j)
