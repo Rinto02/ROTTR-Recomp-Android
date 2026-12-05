@@ -65,6 +65,48 @@ bool guestWrite(uint64_t address, const void* src, size_t size) {
                              static_cast<uintptr_t>(address), src, size) == 0;
 }
 
+// Exception records must not live in a guest callback's shadow space. A
+// Windows x64 callee may freely use the 32-byte home area, which otherwise
+// overlaps the EXCEPTION_POINTERS object when it is placed immediately below
+// the raising function's RSP.
+class GuestExceptionScratch {
+public:
+    ~GuestExceptionScratch() { release(); }
+
+    GuestExceptionScratch(const GuestExceptionScratch&) = delete;
+    GuestExceptionScratch& operator=(const GuestExceptionScratch&) = delete;
+
+    bool allocate() {
+        memory_ = rottr_guest_default_mem();
+        if (memory_ == nullptr) return false;
+        address_ = rottr_guest_reserve_region(
+                memory_, nullptr, ROTTR_GUEST_PAGE_SIZE);
+        if (address_ == nullptr) return false;
+        if (rottr_guest_commit_pages(
+                    memory_, reinterpret_cast<uintptr_t>(address_),
+                    ROTTR_GUEST_PAGE_SIZE) != 0) {
+            release();
+            return false;
+        }
+        return true;
+    }
+
+    uint64_t address() const {
+        return reinterpret_cast<uintptr_t>(address_);
+    }
+
+private:
+    void release() {
+        if (memory_ != nullptr && address_ != nullptr)
+            rottr_guest_release_region(memory_, address_, 0);
+        address_ = nullptr;
+        memory_ = nullptr;
+    }
+
+    rottr_guest_mem* memory_ = nullptr;
+    void* address_ = nullptr;
+};
+
 struct VectoredEntry {
     uint64_t guestAddress = 0;
     bool first = false;
@@ -322,9 +364,13 @@ bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
             exceptionAddress = returnAddress;
         }
     }
-    const uint64_t scratch = (rsp - (kRecordSize + kContextSize + 0x10)) &
-                             ~0xfULL;
-    const uint64_t recordAddress = scratch;
+    GuestExceptionScratch scratch;
+    if (!scratch.allocate()) {
+        setExitCode(static_cast<uint32_t>(code));
+        requestX64ExecutionStop();
+        return false;
+    }
+    const uint64_t recordAddress = scratch.address();
     const uint64_t contextAddress = recordAddress + kRecordSize;
     const uint64_t pointersAddress = contextAddress + kContextSize;
 
@@ -349,12 +395,11 @@ bool raiseGuestException(rottr_cpu& cpu, const X64GuestMemory& memory,
     guestWrite(pointersAddress, &recordPtr, 8);
     guestWrite(pointersAddress + 8, &contextPtr, 8);
 
-    // Run handlers on a stack that grows below the record/context so their
-    // frames cannot clobber it. The original RSP is preserved in the CONTEXT.
-    cpu.gpr[4] = scratch;
-    // The dispatcher must start from the raising frame, not the scratch area
-    // carved for the exception record. A host import was entered through a
-    // guest CALL whose return address is at [rsp], so its frame base is rsp+8.
+    // Keep callback execution on the guest's real stack. The exception record,
+    // CONTEXT, and EXCEPTION_POINTERS live in a separate committed guest page,
+    // so callback home-space stores cannot overwrite them.
+    // A host import was entered through a guest CALL whose return address is
+    // at [rsp], so its frame base is rsp+8.
     const uint64_t frameRsp = rsp + (fromHostCall ? 8 : 0);
 
     std::vector<VectoredEntry> snapshot;

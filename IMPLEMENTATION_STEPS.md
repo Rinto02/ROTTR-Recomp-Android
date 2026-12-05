@@ -508,3 +508,24 @@ now honest:
 `python3 tools/check_stubs.py` went from 96 findings to 80, and the new host
 test `s47_audit_failures` pins every corrected value so a later edit cannot
 silently restore the fake success.
+
+
+### S53: keep exception data out of the guest callback shadow space
+- The 5 December phone report stops twice at
+  `rottr.exe!0x0000000000cc793c` after about 6.29 million instructions:
+  `mov rax, [rcx]` loads 1, then the next instruction faults reading address
+  `0x1`. The function compares the pointed-to exception code with
+  `0xE06D7363`, consistent with an exception filter inspecting
+  `EXCEPTION_POINTERS`.
+- `raiseGuestException` previously placed the EXCEPTION_RECORD, CONTEXT, and
+  EXCEPTION_POINTERS immediately below the raising RSP. For a guest filter
+  callback, the EXCEPTION_POINTERS object overlapped the Windows x64 32-byte
+  home area. A callee is allowed to use that area, so the exception-record
+  pointer could be overwritten before a later filter reads it.
+- Move the exception objects into a separately reserved and committed guest
+  page for the lifetime of dispatch. Run handlers on the original guest stack.
+- Extend `test_seh_dispatch` with a filter that writes to its home area before
+  reading `ExceptionRecord->ExceptionCode`, and exercise the host-import
+  `RaiseException` stack/return-address path.
+- Host test and Android CI results are recorded in the commit/CI run; phone
+  verification remains pending.

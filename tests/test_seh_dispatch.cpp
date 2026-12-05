@@ -39,8 +39,16 @@ std::vector<uint8_t> sehImage() {
 
     // __except body.
     builder.raw(0x420, {0xb8, 0x34, 0x12, 0x00, 0x00, 0xf4});
-    // Filter returning EXCEPTION_EXECUTE_HANDLER.
-    builder.raw(0x440, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});
+    // The filter legally uses its Windows x64 home space before reading
+    // EXCEPTION_POINTERS. The dispatcher must not store that structure there.
+    builder.raw(0x440, {
+        0x48,0xc7,0x44,0x24,0x10,0x01,0x00,0x00,0x00, // mov [rsp+10h], 1
+        0x48,0x8b,0x01,                               // mov rax, [rcx]
+        0x81,0x38,0x88,0x13,0x6d,0x40,               // cmp [rax], 406d1388h
+        0x75,0x06,                                   // jne return 0
+        0xb8,0x01,0x00,0x00,0x00,0xc3,               // return 1
+        0xb8,0x00,0x00,0x00,0x00,0xc3                // return 0
+    });
 
     // UNWIND_INFO: version 1, flag EXCEPTION_HANDLER, no codes.
     builder.raw(0x480, {0x09, 0x00, 0x00, 0x00});
@@ -98,14 +106,21 @@ int main() {
     rottr::setGuestModuleRegistry(&registry);
     rottr_cpu cpu{};
     const uint64_t exceptionAddress = image->base() + 0x1003;
-    rottr_cpu_reset(&cpu, exceptionAddress, guestBase + 0xff800U);
+    const uint64_t raiseRsp = guestBase + 0xff808U;
+    if (!expect(rottr_guest_write(memory, raiseRsp, &exceptionAddress,
+                                 sizeof(exceptionAddress)) == 0,
+                "write guest RaiseException return address"))
+        return 1;
+    // Simulate the guest CALL into RaiseException: [RSP] contains the return
+    // address and the caller's RSP is eight bytes above it.
+    rottr_cpu_reset(&cpu, image->base() + 0x1000, raiseRsp);
     const bool handled = rottr::raiseGuestException(
-            cpu, guest, 0x406d1388U, 0, exceptionAddress);
-    if (!expect(handled, "scope-table handler must claim the exception") ||
+            cpu, guest, 0x406d1388U, 0, 0, 0, 0, 0, true);
+    if (!expect(handled, "scope-table handler must claim the host-call exception") ||
         !expect(cpu.rip == image->base() + 0x1020,
                 "handler must jump to the __except target") ||
-        !expect(cpu.gpr[4] == guestBase + 0xff800U,
-                "handler must keep the raising frame's stack pointer"))
+        !expect(cpu.gpr[4] == raiseRsp + 8,
+                "handler must restore the caller's RSP after RaiseException"))
         return 1;
 
     const auto result = rottr::runX64Exec(cpu, guest, 8);
