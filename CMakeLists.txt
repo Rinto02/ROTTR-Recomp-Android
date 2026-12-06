@@ -692,6 +692,11 @@ add_executable(rottr_import_report tools/import_report.cpp)
 target_link_libraries(rottr_import_report PRIVATE rottr_core)
 target_compile_options(rottr_import_report PRIVATE -Wall -Wextra -Werror)
 
+# Desktop boot runner (no graphics): run ROTTR.exe from a game folder on a PC.
+add_executable(rottr_host_boot tools/host_boot.cpp)
+target_link_libraries(rottr_host_boot PRIVATE rottr_core)
+target_compile_options(rottr_host_boot PRIVATE -Wall -Wextra -Werror)
+
 add_executable(arm64_bench tools/arm64_bench.cpp)
 target_link_libraries(arm64_bench PRIVATE rottr_core)
 target_compile_options(arm64_bench PRIVATE -Wall -Wextra -Werror)
