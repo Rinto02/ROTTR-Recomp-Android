@@ -6093,16 +6093,9 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
             } else if (k >= 5 && k <= 8) {  // UNPCKLPS/HPS/LPD/HPD
                 uint8_t* lo = (k == 5 || k == 7) ? dst : (dst + 8);
                 uint8_t* sl = (k == 5 || k == 7) ? srcb : (srcb + 8);
-                if (k <= 6) {
-                    for (int j = 0; j < 2; ++j) {
-                        memcpy(out + j * 8, lo + j * 4, 4);
-                        memcpy(out + j * 8 + 4, sl + j * 4, 4);
-                    }
-                } else {
-                    for (int j = 0; j < 2; ++j) {
-                        memcpy(out + j * 8, lo + j * 8, 8);
-                        memcpy(out + j * 8 + 8, sl + j * 8, 8);
-                    }
+                for (int j = 0; j < 2; ++j) {
+                    memcpy(out + j * 8, lo + j * 4, 4);
+                    memcpy(out + j * 8 + 4, sl + j * 4, 4);
                 }
             } else if (k >= 9 && k <= 16) {  // PUNPCKL/H* and PUNPCKL/HQDQ
                 uint8_t* lo = (k % 2 == 1) ? dst : (dst + 8);
@@ -7181,7 +7174,7 @@ Executor::Flow Executor::execSse(ZydisMnemonic m) {
                     uint16_t sum = 0;
                     for (int b = 0; b < 4; ++b) {
                         const int ia = off1 + b;
-                        const int ib = off2 + (j * 4) + b;
+                        const int ib = (off2 + (j * 4) + b) & 15;
                         const int d = static_cast<int>(dst[ia]) - static_cast<int>(srcb[ib]);
                         sum += static_cast<uint16_t>(d < 0 ? -d : d);
                     }

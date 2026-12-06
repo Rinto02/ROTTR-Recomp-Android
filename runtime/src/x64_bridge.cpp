@@ -189,12 +189,12 @@ void writeSignalJsonString(int fd, const char* text, size_t maximum) {
 
 void writeSignalHex(int fd, uint64_t value) {
     static constexpr char digits[] = "0123456789abcdef";
-    char buffer[18] = {'"', '0', 'x'};
+    char buffer[20] = {'"', '0', 'x'};
     for (int i = 0; i < 16; ++i) {
         const unsigned shift = static_cast<unsigned>((15 - i) * 4);
         buffer[3 + i] = digits[(value >> shift) & 0xfU];
     }
-    buffer[17] = '"';
+    buffer[19] = '"';
     writeSignalBytes(fd, buffer, sizeof(buffer));
 }
 
