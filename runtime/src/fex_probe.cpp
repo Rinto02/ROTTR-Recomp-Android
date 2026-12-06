@@ -76,6 +76,9 @@ FexCoreProbe probeFexCore() {
 }
 
 void logFexProbe() {
+#ifdef ROTTR_BUILD_SHA
+    logBootReport("BUILD: commit " ROTTR_BUILD_SHA);
+#endif
     const FexCoreProbe probe = probeFexCore();
     std::string line = "S32: CPU backend=";
     line += cpuBackendName(activeCpuBackend());

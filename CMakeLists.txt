@@ -207,6 +207,15 @@ target_include_directories(rottr_core PUBLIC
 target_include_directories(rottr_core PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/runtime/src)
 target_compile_options(rottr_core PRIVATE -Wall -Wextra -Werror)
+execute_process(COMMAND git rev-parse --short=8 HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+    OUTPUT_VARIABLE ROTTR_BUILD_SHA OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT ROTTR_BUILD_SHA)
+    set(ROTTR_BUILD_SHA "unknown")
+endif()
+# Only fex_probe.cpp sees the commit id, so a new commit recompiles one file.
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/runtime/src/fex_probe.cpp
+    PROPERTIES COMPILE_DEFINITIONS ROTTR_BUILD_SHA="${ROTTR_BUILD_SHA}")
 target_link_libraries(rottr_core PUBLIC Zydis softfloat ${CMAKE_DL_LIBS})
 if(ROTTR_ANDROID_HOST_TESTS)
     # This host build lacks the NDK's liblog and Android modules; use portable fallbacks.
